@@ -31,7 +31,7 @@ N = 6
 
 # Re-arm: Acceleration register units are ~8.7 deg/s^2, 10 -> ~87 deg/s^2 (gentle).
 REARM_ACCEL = 10
-NORMAL_ACCEL = 40
+NORMAL_ACCEL = 120             # default of config "servo_accel": ~1050 deg/s^2, full speed in ~0.25 s
 NORMAL_GOAL_SPEED = 0          # 0 = servo max; the controller itself rate-limits the targets
 REARM_SETTLE_TICKS = 12        # re-arm is "done" when every joint is this close to its goal
 REARM_MAX_S = 30.0             # ...or after this long, whatever happens
@@ -560,6 +560,16 @@ class Arm:
             return mn + float(user) / 100.0 * (mx - mn)
         return float(user) * STEPS_PER_DEG + (mn + mx) / 2.0
 
+    def _accel(self) -> int:
+        """Acceleration register for normal motion (config "servo_accel", 1..254; one unit is
+        ~8.8 deg/s^2). The motor ramps to speed at this rate, so it sets how snappy short moves
+        feel; the controller's own speed limits still apply on top."""
+        try:
+            a = int(self.cfg.get("servo_accel", NORMAL_ACCEL))
+        except (TypeError, ValueError):
+            a = NORMAL_ACCEL
+        return min(254, max(1, a))
+
     def max_rate(self, k: int) -> float:
         """Max speed at 100 % in raw ticks/s."""
         if k == GRIPPER:
@@ -661,7 +671,7 @@ class Arm:
                 self._w(sid, "Lock", 1)
             if k == GRIPPER:   # RAM copy of the torque cap only reloads at power-up
                 self._w(sid, "Torque_Limit", GRIPPER_EEPROM_CONFIG["Max_Torque_Limit"])
-        self._sync_w("Acceleration", {s: NORMAL_ACCEL for s in self.ids})
+        self._sync_w("Acceleration", {s: self._accel() for s in self.ids})
         self._sync_w("Goal_Speed", {s: NORMAL_GOAL_SPEED for s in self.ids})
         self._config_pending = False
 
@@ -1018,7 +1028,7 @@ class Arm:
                          float(self.cfg.get("gripper_min_pct_tricks", 15)),
                          max_dps=float(self.cfg.get("max_joint_speed_dps", 240)),
                          max_grip_pps=float(self.cfg.get("max_gripper_speed_pps", 300)),
-                         interp=interp)
+                         interp=interp, lead_in_dps=float(self.cfg.get("lead_in_dps", 150)))
         return player
 
     # ============================================================================ the cycle
@@ -1193,7 +1203,7 @@ class Arm:
                     if self._rearm_since is not None:
                         # the re-arm's slow servo speed would make the follower lag: the
                         # controller already rate-limits every target
-                        self._sync_w("Acceleration", {s: NORMAL_ACCEL for s in self.ids})
+                        self._sync_w("Acceleration", {s: self._accel() for s in self.ids})
                         self._sync_w("Goal_Speed", {s: NORMAL_GOAL_SPEED for s in self.ids})
                         self._rearm_since = None
             else:
@@ -1232,7 +1242,7 @@ class Arm:
         settled = all(r is not None and g is not None and abs(r - g) <= REARM_SETTLE_TICKS
                       for r, g in zip(self.raw, self.goal_sent))
         if settled or now - self._rearm_since > REARM_MAX_S:
-            self._sync_w("Acceleration", {s: NORMAL_ACCEL for s in self.ids})
+            self._sync_w("Acceleration", {s: self._accel() for s in self.ids})
             self._sync_w("Goal_Speed", {s: NORMAL_GOAL_SPEED for s in self.ids})
             self._rearm_since = None
 

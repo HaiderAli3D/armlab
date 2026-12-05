@@ -495,3 +495,7 @@ Gentle looping moves an arm can be left doing.
 - After `select_pair`, non-zero `jog` messages from that client are ignored until it sends a zero jog or 0.6 s pass, so a key or stick still held from the old arm never moves the new one.
 - `_assign` remembers the pair a board actually got whenever it differs from the remembered one, so two boards never keep the same remembered pair.
 
+## Speed
+- Config `max_joint_speed_dps` (now 270): joint speed at 100 %. `servo_accel` (default 120, 1..254; one unit is about 8.8 deg/s^2) is written to every follower servo's Acceleration register for normal motion (re-arming still uses the gentle `REARM_ACCEL`). `lead_in_dps` (default 150): the top speed of a trick's lead-in from the current pose; `Player(..., lead_in_dps=None)` falls back to `LEAD_IN_DPS` (90).
+- Tricks are authored for 100 %: a keyframe with a very small `t` means "as fast as the arm allows", because the player stretches every segment so its peak speed never exceeds `max_joint_speed_dps` x speed. `server/tests/test_tricks.py` runs every built-in trick through the player and checks joint ranges, the speed limit, and that idle animations end where they start.
+

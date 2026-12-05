@@ -200,7 +200,8 @@ class Player:
 
     def __init__(self, keyframes, start_pose, speed_pct=100, grip_floor=0.0,
                  max_dps: float | None = None, max_grip_pps: float | None = None,
-                 interp: str = "cosine"):
+                 interp: str = "cosine", lead_in_dps: float | None = None):
+        lead_in = float(lead_in_dps) if lead_in_dps and lead_in_dps > 0 else LEAD_IN_DPS
         if interp not in INTERPS:
             raise ValueError(f"unknown interp {interp!r}")
         self.interp = interp
@@ -236,7 +237,7 @@ class Player:
 
         # Lead-in limits joint (not gripper) speed to LEAD_IN_DPS.
         max_delta = max(abs(poses[0][j] - start[j]) for j in range(N_JOINTS))
-        durs[0] = max(durs[0], max_delta / LEAD_IN_DPS, LEAD_IN_MIN_S)
+        durs[0] = max(durs[0], max_delta / lead_in, LEAD_IN_MIN_S)
 
         # Peak-velocity bound per segment (unscaled; the speed scaling below applies equally to
         # the durations and to the allowed speed, so it is enough to bound the 100 % timing).

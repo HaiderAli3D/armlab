@@ -149,3 +149,42 @@ def test_validate_rejects_bad():
         validate_trick({"keyframes": [{"pose": [1, 2], "t": 1}]})
     with pytest.raises(ValueError):
         validate_trick({"keyframes": [{"pose": None, "t": -1}]})
+
+
+def test_every_builtin_trick_is_valid_stays_in_range_and_idles_loop_cleanly():
+    """The shipped tricks: valid, inside the arm's joint ranges, never above the speed limit;
+    an idle animation ends where it starts (it loops) and stays gentle on the big joints."""
+    import json
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    cfg = json.loads((root / "config.json").read_text())
+    tricks = load_tricks(root / "tricks")
+    builtin = [t for t in tricks if t.get("builtin")]
+    assert len(builtin) >= 40 and len([t for t in builtin if t.get("idle")]) >= 14
+    assert len({t["id"] for t in builtin}) == len(builtin)
+    limit = [110, 72, 89, 60, 169]                       # degrees, inside the soft range
+    max_dps = float(cfg["max_joint_speed_dps"])
+    start = [0, -15, 15, 0, 0, 30]
+    for t in builtin:
+        validate_trick(t)
+        p = Player(t["keyframes"], start, 100, 15, max_dps=max_dps, max_grip_pps=300,
+                   interp=t.get("interp") or "cosine", lead_in_dps=cfg.get("lead_in_dps"))
+        prev, peak_big = start, 0.0
+        while True:
+            pose, _ = p.sample(0.02)
+            if pose is None:
+                break
+            assert all(abs(pose[j]) <= limit[j] for j in range(5)), t["id"]
+            step = [abs(pose[j] - prev[j]) / 0.02 for j in range(5)]
+            assert max(step) <= max_dps * 1.02, t["id"]
+            peak_big = max(peak_big, *step[:3])
+            prev = pose
+        if t.get("idle"):
+            assert all(abs(prev[j] - start[j]) < 0.5 for j in range(6)), t["id"]
+            assert peak_big <= 230, t["id"]              # base / shoulder / elbow never whip
+
+
+def test_lead_in_speed_is_configurable():
+    kf = [{"pose": [90, 0, 0, 0, 0], "grip": 30, "t": 0.1}]
+    assert Player(kf, [0] * 6, lead_in_dps=150).duration == pytest.approx(90 / 150)
+    assert Player(kf, [0] * 6).duration == pytest.approx(90 / LEAD_IN_DPS)
