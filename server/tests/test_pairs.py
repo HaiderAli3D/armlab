@@ -446,3 +446,23 @@ def test_auto_idle_waits_again_after_a_fault_and_never_overrides_a_takeover(tmp_
         await lab._idle_next(st)
         assert arm.snapshot()["playing"] is None and lab.idle is None
     asyncio.run(go())
+
+
+def test_websocket_only_from_our_own_page():
+    ok = app_mod.origin_allowed
+    assert ok(None, "localhost:8000")                                  # scripts, tests
+    assert ok("http://localhost:8000", "localhost:8000")
+    assert ok("http://127.0.0.1:5500", "localhost:8000")               # ?ws= with a local page
+    assert ok("http://192.168.1.20:8000", "192.168.1.20:8000")         # served on the LAN
+    assert not ok("https://evil.example", "localhost:8000")
+    assert not ok("http://192.168.1.99:8000", "192.168.1.20:8000")
+    assert not ok("null", "localhost:8000") and not ok("file://", "localhost:8000")
+    from fastapi.testclient import TestClient
+    c = cfg()
+    lab = ArmLab(Arm(app_mod.AbsentBus(sim=True), c), c, sim=True, list_ports=lambda: [])
+    with TestClient(app_mod.create_app(lab)) as tc:
+        with tc.websocket_connect("/ws") as ws:
+            assert ws.receive_json()["type"] == "hello"
+        with pytest.raises(Exception):
+            with tc.websocket_connect("/ws", headers={"origin": "https://evil.example"}) as ws:
+                ws.receive_json()

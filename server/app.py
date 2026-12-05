@@ -147,6 +147,26 @@ def pinned_ports(args, cfg: dict) -> dict:
     return pins
 
 
+def origin_allowed(origin: str | None, host: str | None) -> bool:
+    """May a websocket with this Origin header drive the arms? Browsers always send Origin, so
+    this stops any other web page open on this computer from connecting to the local server
+    (cross-site websocket hijacking). Allowed: no Origin (not a browser: scripts, tests), the
+    page served by this very server (Origin host == Host header), and pages on this computer
+    (localhost, for the ?ws= override with a static file server)."""
+    if not origin:
+        return True
+    from urllib.parse import urlsplit
+    try:
+        u = urlsplit(origin)
+    except ValueError:
+        return False
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return False
+    if u.hostname in ("localhost", "127.0.0.1", "::1"):
+        return True
+    return bool(host) and u.netloc.lower() == host.strip().lower()
+
+
 # --------------------------------------------------------------------------- per-client sender
 
 class Client:
@@ -622,6 +642,10 @@ class ArmLab:
             print(f"[armlab] heartbeat socket error: {e}")
 
     async def session(self, ws: WebSocket):
+        if not origin_allowed(ws.headers.get("origin"), ws.headers.get("host")):
+            print(f"[armlab] refused a connection from another web page ({ws.headers.get('origin')})")
+            await ws.close(code=1008)
+            return
         if ws.query_params.get("role") == "hb":
             await self.hb_session(ws)
             return
