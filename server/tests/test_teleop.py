@@ -344,3 +344,55 @@ def test_ease_flag_smooths_joins_in_a_linear_trick():
     assert early < 90 * 0.05                                     # eased in (linear would be 4.5)
     pl = Player(kfs[:1] + [dict(kfs[1], ease=False)], start, max_dps=240, interp="linear")
     assert pl.pose_at(pl._ends[0] + 0.05 * pl._durs[1])[0] == pytest.approx(4.5)
+
+
+# ============================================================================ gripper sync
+def _grip_rig(steps_per_s, sync=True):
+    cfg = dict(CONFIG, gripper_sync=sync)
+    fbus, lbus, arm, ld, clock, run, state = make_rig(cfg)
+    state["leader_on"] = False
+    arm.arm()
+    run(1.0)
+    # a gripper motor that travels only this fast (the sim honours Goal_Speed)
+    fbus._set(6, "Goal_Speed", int(steps_per_s))
+    return fbus, arm, run
+
+
+CLAP = [{"pose": [0, -15, 15, 0, 0], "grip": 20, "t": 0.5}] + \
+    [k for _ in range(4) for k in ({"pose": None, "grip": 85, "t": 0.15}, {"pose": None, "grip": 20, "t": 0.15})]
+
+
+def _swings(arm, run, kfs):
+    arm.play(kfs, "clap")
+    lo, hi, seen = [], [], []
+    while arm.snapshot()["state"] == "PLAYING":
+        run(0.02)
+        seen.append(arm.pose()[5])
+    return min(seen), max(seen), len(seen) * 0.02
+
+
+def test_slow_gripper_completes_every_swing_with_sync():
+    span = 3022 - 1532                               # SEED gripper limits
+    for pps in (50, 30):                             # the slower real gripper, and slower still
+        fbus, arm, run = _grip_rig(pps / 100 * span, sync=True)
+        lo, hi, secs = _swings(arm, run, CLAP)
+        assert hi >= 85 - 3, (pps, lo, hi)          # the gripper really opens ...
+        fbus2, arm2, run2 = _grip_rig(pps / 100 * span, sync=False)
+        lo2, hi2, secs2 = _swings(arm2, run2, CLAP)
+        assert hi2 < hi - 5 and secs2 < secs, (pps, hi2, hi)   # without sync it falls short
+
+
+def test_gripper_sync_never_waits_for_a_blocked_gripper():
+    fbus, arm, run = _grip_rig(1.0, sync=True)       # gripper effectively stuck (holding)
+    kfs = [{"pose": [0, -15, 15, 0, 0], "grip": 20, "t": 0.5}, {"pose": None, "grip": 90, "t": 0.3},
+           {"pose": [20, -15, 15, 0, 0], "grip": None, "t": 1.0}]
+    *_, secs = _swings(arm, run, kfs)
+    assert secs < 3.5                                # waits at most ~0.6 s per stalled move
+
+
+def test_fast_gripper_is_not_slowed_down():
+    fbus, arm, run = _grip_rig(3000.0, sync=True)
+    *_, fast = _swings(arm, run, CLAP)
+    fbus2, arm2, run2 = _grip_rig(3000.0, sync=False)
+    *_, plain = _swings(arm2, run2, CLAP)
+    assert fast <= plain * 1.15

@@ -26,7 +26,7 @@
   "speed_default_pct": 100,
   "speed_max_pct": 100,
   "max_joint_speed_dps": 270,
-  "max_gripper_speed_pps": 300,
+  "max_gripper_speed_pps": 100,
   "servo_accel": 120,
   "lead_in_dps": 150,
   "rearm_speed_dps": 60,
@@ -169,7 +169,7 @@
     "degrees": "All joint angles in the API, tricks and poses are LeRobot DEGREES convention: (raw - (min+max)/2) * 360/4096, measured on the servo. 'dir' is ONLY used by the 3D twin to map servo direction to URDF direction.",
     "rest_pose": "Derived from the arm's measured folded resting pose, pulled inside the soft range.",
     "leader": "Arms are detected live while the app runs (PROTOCOL.md 'Board detection & hot-plug'). known_boards maps a board's USB serial to its role (follower | leader | ignore); new boards are identified by their motor voltage (leader ~5 V, follower ~12 V) and remembered here. follower.usb_serial / leader.usb_serial are legacy (migrated into known_boards). 'port' (top level) is the legacy follower port. A board known as the leader is never driven. leader_map: follower = leader*scale + offset per joint (user units). See PROTOCOL.md 'Leader arm'.",
-    "speed": "max_joint_speed_dps is the top speed at 100 % (an STS3215 on 12 V manages about 270 deg/s with no load). servo_accel (1..254, one unit ~8.8 deg/s^2) is how hard the motors accelerate: higher = snappier and rougher. lead_in_dps is how fast the arm moves to a trick's first pose."
+    "speed": "max_joint_speed_dps is the top speed at 100 % (an STS3215 on 12 V manages about 270 deg/s with no load). max_gripper_speed_pps is the gripper's top speed in % of its travel per second, measured on a real SO-101 (arm A ~107 %/s; another arm's gripper only ~51 %/s): gripper sync (gripper_sync, on by default) slows a trick down while the gripper is still getting where it was sent, so a slower gripper still completes every move. servo_accel (1..254, one unit ~8.8 deg/s^2) is how hard the motors accelerate: higher = snappier and rougher. lead_in_dps is how fast the arm moves to a trick's first pose."
   },
   "range_slack_frac": 0.05,
   "range_slack_ticks": 50,

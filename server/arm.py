@@ -39,6 +39,16 @@ JOG_LEAD_S = 0.3               # a jog target never runs further than this ahead
 # Playback rate net: the Player already stretches segments so the eased peak velocity stays
 # within max speed x speed_pct; this small factor only absorbs rounding.
 PLAY_SPEED_CAP = 1.1
+# Gripper sync: grippers differ a lot between arms (measured 51 vs 107 %/s on two SO-101s, and
+# slower still when holding something), so a trick slows its own clock while the gripper is
+# still travelling to where it was sent. Every gripper move then completes on every arm.
+GRIP_SYNC_LAG_PCT = 4.0        # behind by more than this (% of the gripper's travel): slow down
+GRIP_SYNC_RANGE_PCT = 12.0     # ...reaching the slowest rate this much further behind
+GRIP_SYNC_MIN = 0.12           # slowest trick clock (fraction of real time)
+GRIP_SYNC_MOVING_PPS = 8.0     # the gripper counts as travelling above this speed (%/s)
+GRIP_SYNC_STALL_S = 0.6        # behind but not moving this long: it is blocked (holding
+                               # something) or done; stop waiting for it
+GRIP_SYNC_SMOOTH_S = 0.08      # the clock rate changes smoothly (no jerk on the other joints)
 SERVO_STALE_CYCLES = 3         # a servo silent this many cycles: its reading is marked unknown
 NO_REPLY_FAULT_CYCLES = 15     # ~0.3 s with a servo (or all of them) not answering -> FAULT
 MAX_REC_FRAMES = 3000          # recording from the leader: 5 min at 10 Hz
@@ -124,6 +134,9 @@ class Arm:
         self.play_name: str | None = None
         self.play_progress = 0.0
         self._play_loop: tuple | None = None       # (keyframes, interp) of a looping trick
+        self._grip_prev: float | None = None      # gripper sync state (see GRIP_SYNC_*)
+        self._grip_wait = 0.0
+        self.play_rate = 1.0
         self.last_hb = clock()
         self.alerts: list[str] = []
         self.rearm_preview: list[dict] | None = None
@@ -559,6 +572,34 @@ class Arm:
         if k == GRIPPER:
             return mn + float(user) / 100.0 * (mx - mn)
         return float(user) * STEPS_PER_DEG + (mn + mx) / 2.0
+
+    def _grip_sync(self, dt: float) -> float:
+        """Rate of the trick clock this cycle (1 = real time). Below 1 while the gripper is
+        behind its commanded position and still getting there (or has not started yet), so a
+        quick open / close is never cut short by the next keyframe. A gripper that does not
+        move for GRIP_SYNC_STALL_S is left alone: it is holding something, or blocked."""
+        want = 1.0
+        r = self.raw[GRIPPER]
+        mn, mx = self.lim[GRIPPER]
+        on = bool(self.cfg.get("gripper_sync", True))
+        if r is None or not on or dt <= 0 or mx <= mn:
+            self._grip_prev, self._grip_wait = None, 0.0
+        else:
+            span = float(mx - mn)
+            err = (self.cmd[GRIPPER] - r) / span * 100.0       # % still to go (signed)
+            prev, self._grip_prev = self._grip_prev, float(r)
+            vel = 0.0 if prev is None else (r - prev) / span * 100.0 / dt
+            if abs(err) <= GRIP_SYNC_LAG_PCT:
+                self._grip_wait = 0.0
+            else:
+                travelling = vel * err > 0 and abs(vel) >= GRIP_SYNC_MOVING_PPS
+                self._grip_wait = 0.0 if travelling else self._grip_wait + dt
+                if self._grip_wait < GRIP_SYNC_STALL_S:
+                    want = max(GRIP_SYNC_MIN,
+                               1.0 - (abs(err) - GRIP_SYNC_LAG_PCT) / GRIP_SYNC_RANGE_PCT)
+        a = min(1.0, dt / GRIP_SYNC_SMOOTH_S) if dt > 0 else 1.0
+        self.play_rate += (want - self.play_rate) * a
+        return self.play_rate
 
     def _accel(self) -> int:
         """Acceleration register for normal motion (config "servo_accel", 1..254; one unit is
@@ -1014,6 +1055,7 @@ class Arm:
         self.play_name = name
         self.play_progress = 0.0
         self._play_loop = (keyframes, interp) if loop else None
+        self._grip_prev, self._grip_wait, self.play_rate = None, 0.0, 1.0
         with self._lock:
             self.last_hb = self.clock()    # don't trip the watchdog on the first cycle
         self.alerts = []               # the user has moved on: drop stale auto-freeze reasons
@@ -1115,7 +1157,7 @@ class Arm:
         if self.state == "TELEOP":
             self._teleop_step(dt)
         elif self.state == "PLAYING" and self.player is not None:
-            pose, prog = self.player.sample(dt)
+            pose, prog = self.player.sample(dt * self._grip_sync(dt))
             if pose is None and self._play_loop is not None:
                 # looping (idle) trick: start again from where the arm is, no event
                 try:
