@@ -91,6 +91,7 @@ export default function init(ctx) {
         scLo: q('.sc-lo'), scHi: q('.sc-hi'),
         raw: q('.m-raw'), off: q('.m-off'), rng: q('.m-rng'), tmp: q('.m-tmp'), load: q('.m-load'),
         geom: null, dragging: false,
+        cancelDrag: null,       // set by wireDrag: drop a drag without sending anything
       };
       cards.push(c);
       card.querySelector('.jc-head').addEventListener('click', () => ctx.keys?.select?.(i));
@@ -161,6 +162,12 @@ export default function init(ctx) {
     };
     c.bar.addEventListener('pointerup', end);
     c.bar.addEventListener('pointercancel', end);
+    // Arm switch mid-drag: no trailing set_target (it would move the newly selected arm).
+    c.cancelDrag = () => {
+      clearTimeout(pendingTimer);
+      pendingTimer = null;
+      c.dragging = false;
+    };
   }
 
   // Immediate local feedback while dragging, before the server echoes the new target.
@@ -258,6 +265,14 @@ export default function init(ctx) {
   ctx.keys?.onSelect?.(markSelected);
   ctx.store.on('state', update);
   ctx.store.on('hello', () => { build(); if (lastState) update(lastState); });
+  // Another arm was selected: end any drag and start from empty cards, so no value, range or
+  // drag geometry of the old arm is shown (or dragged against) until the new arm's first frame.
+  ctx.store.on('pair', () => {
+    cards.forEach((c) => c.cancelDrag?.());
+    ctx.dragTarget = null;
+    lastState = null;
+    build();
+  });
   ctx.store.on('connection', (up) => rail.classList.toggle('stale', !up));
   rail.classList.toggle('stale', !ctx.ws.connected);
 }

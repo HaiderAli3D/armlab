@@ -29,6 +29,8 @@ export default function init(ctx) {
   let loop = false;
   let lastK = 0;
   let stopGhost = null;      // stop fn of the hover ghost preview
+  let armSeq = 0;            // bumped when another arm is selected (stale replies check it)
+  let myPair = ctx.pair;     // the arm the live state above belongs to
 
   // --- layout ---------------------------------------------------------------
   const banner = h('div.m-banner.m-banner-warn', { role: 'status' },
@@ -277,19 +279,21 @@ export default function init(ctx) {
     if (!leaderLive(s)) { ctx.ui.toast('The leader arm is not ready', 'warn'); return; }
     recBusy = true; syncRec(s);
     unghost();
+    const seq = armSeq;
     try {
       await ctx.ws.request({ cmd: 'record_start' });
-      wasRecording = true;
+      if (seq === armSeq) wasRecording = true;   // (not when the arm was switched meanwhile)
       ctx.sound?.blip?.(true);
     } catch (err) { ctx.ui.toast(`Could not record: ${err?.message || err}`, 'error'); } finally { recBusy = false; syncRec(ctx.store.state); }
   }
 
-  /** record_stop: also used when recording ended by itself (FREEZE, full...), to keep the take. */
-  async function fetchRecording(quiet = false) {
+  /** record_stop: also used when recording ended by itself (FREEZE, full...), to keep the take.
+   *  `pair` names the arm to ask when it is no longer the selected one (arm switch). */
+  async function fetchRecording(quiet = false, pair = null) {
     if (recBusy) return;
     recBusy = true; syncRec(ctx.store.state);
     try {
-      const r = await ctx.ws.request({ cmd: 'record_stop' });
+      const r = await ctx.ws.request(pair ? { cmd: 'record_stop', pair } : { cmd: 'record_stop' });
       const kfs = Array.isArray(r?.keyframes) ? r.keyframes.filter((k) => Array.isArray(k.pose)) : [];
       if (kfs.length < 2) { if (!quiet) ctx.ui.toast('Nothing recorded: move the leader while recording', 'warn'); return; }
       frames.push({ rec: true, keyframes: kfs, duration: Number(r.duration) || kfs.length * (kfs[0].t || 0.1), frames: r.frames ?? kfs.length, interp: r.interp || 'linear' });
@@ -392,6 +396,30 @@ export default function init(ctx) {
       cur = frames.findIndex((f) => (acc += dur(f)) >= tt);
     }
     strip.querySelectorAll('.m-frame').forEach((el, i) => el.classList.toggle('is-cur', i === cur));
+  });
+
+  // Another arm was selected. The filmstrip (unsaved work) stays; everything that mirrors the
+  // old arm's live state is reset so nothing is sent to the new arm by mistake: a running
+  // leader recording is stopped on the OLD arm and kept as a take, looping ends, and the
+  // banner / buttons fall back to "not teaching" until the new arm's first frame.
+  ctx.store.on('pair', (p) => {
+    const prev = myPair;
+    myPair = p || ctx.pair;
+    armSeq += 1;
+    const recording = wasRecording;
+    wasRecording = false;
+    if (recording && prev && prev !== myPair) fetchRecording(true, prev);
+    if (loop) { loop = false; syncLoop(); }
+    unghost();
+    banner.hidden = true;
+    root.classList.remove('is-teaching', 'is-recording');
+    startBtn.classList.remove('is-on');
+    startBtn.lastChild.textContent = 'Start teaching';
+    addBtn.disabled = true;
+    playBtn.hidden = false;
+    stopBtn.hidden = true;
+    strip.querySelectorAll('.m-frame.is-cur').forEach((el) => el.classList.remove('is-cur'));
+    syncRec(null);
   });
 
   ctx.store.on('event', (ev) => {

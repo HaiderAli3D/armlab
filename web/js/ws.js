@@ -11,6 +11,21 @@
 const HB_MS = 100;
 const REQ_TIMEOUT_MS = 15000;
 
+const PAIR_KEY = 'armlab.pair';
+// The selected pair lives in memory (so another tab cannot change it under this page) and is
+// remembered in localStorage for the next visit.
+let pairNow = 'A';
+try { pairNow = localStorage.getItem(PAIR_KEY) === 'B' ? 'B' : 'A'; } catch { /* ignore */ }
+/** 'A' | 'B': the leader -> follower pair this page controls (remembered per browser). */
+export function currentPair() { return pairNow; }
+/** Remember the selected pair. The switch itself is the server's select_pair (main.js). */
+export function setCurrentPair(pair) {
+  if (pair !== 'A' && pair !== 'B') return;
+  pairNow = pair;
+  try { localStorage.setItem(PAIR_KEY, pair); } catch { /* ignore */ }
+}
+
+/** Socket URL for the pair selected right now (computed again for every connect). */
 export function defaultWsUrl() {
   // ?ws=ws://host:port/ws overrides (handy when the page is served by a static server).
   const q = new URLSearchParams(location.search).get('ws');
@@ -22,20 +37,10 @@ export function defaultWsUrl() {
   return u.toString();
 }
 
-const PAIR_KEY = 'armlab.pair';
-/** 'A' | 'B': the leader -> follower pair this page shows (remembered per browser). */
-export function currentPair() {
-  try { return localStorage.getItem(PAIR_KEY) === 'B' ? 'B' : 'A'; } catch { return 'A'; }
-}
-/** Switch pair: remembered, then the page reloads so every panel starts clean on that pair. */
-export function switchPair(pair) {
-  if (pair !== 'A' && pair !== 'B') return;
-  if (pair === currentPair()) return;
-  try { localStorage.setItem(PAIR_KEY, pair); } catch { /* ignore */ }
-  location.reload();
-}
-
-export function createWS(url = defaultWsUrl()) {
+// url: a string, or a function returning one. It is asked again on every (re)connect, so a
+// dropped connection comes back on the pair the user selected in the meantime.
+export function createWS(url = defaultWsUrl) {
+  const urlNow = () => (typeof url === 'function' ? url() : url);
   const listeners = new Map(); // type -> Set<fn>
   const pending = new Map();   // req id -> {resolve, reject, timer}
   let sock = null;
@@ -47,7 +52,7 @@ export function createWS(url = defaultWsUrl()) {
   let hbWorker = null;
 
   function hbUrl() {
-    const u = new URL(url, location.href);
+    const u = new URL(urlNow(), location.href);
     u.searchParams.set('role', 'hb');
     return u.toString();
   }
@@ -72,7 +77,7 @@ export function createWS(url = defaultWsUrl()) {
 
   function connect() {
     try {
-      sock = new WebSocket(url);
+      sock = new WebSocket(urlNow());
     } catch (err) {
       scheduleReconnect();
       return;
@@ -156,7 +161,7 @@ export function createWS(url = defaultWsUrl()) {
     request,
     on,
     get connected() { return connected; },
-    url,
+    get url() { return urlNow(); },
     /** Register a function returning the current jog vector; it is re-sent with every heartbeat. */
     setJogProvider(fn) { jogProvider = fn; },
   };

@@ -1,11 +1,12 @@
 // main.js - boots ArmLab: builds the shared ctx and initialises every module.
 //
-// ctx = { config, ws, store, twin, sound, keys, ui }  (see PROTOCOL.md / module contract)
+// ctx = { config, ws, store, twin, sound, keys, ui, pair, selectPair }  (see PROTOCOL.md)
 // store events: 'state' (every state frame), 'event' (server events), 'hello' (config/tricks/
-// calibration (re)loaded, e.g. after a reconnect), 'connection' (bool).
+// calibration (re)loaded, e.g. after a reconnect or an arm switch), 'connection' (bool),
+// 'pair' (pair id: the page now controls another arm; store.state is null until its first frame).
 // Mode modules are imported dynamically so one broken module cannot take down the app.
 
-import { createWS, currentPair, switchPair } from './ws.js';
+import { createWS, currentPair, setCurrentPair } from './ws.js';
 import { createSound } from './sound.js';
 import { createKeys } from './keys.js';
 import { createUI } from './ui.js';
@@ -79,12 +80,48 @@ async function boot() {
   };
   ctx.store = store;
   ctx.pair = currentPair();
-  wirePairSwitch(ctx);
+
+  // ---------------- which arm this page controls ----------------
+  // All arms are drawn in the 3D view; clicking one (or its pill) selects it. The switch is
+  // live: the server sends the new pair's hello and from then on its state frames.
+  let pickedPair = null;   // the pair the user chose by hand in this page: never auto-switch away
+  let switching = null;    // the select_pair request in flight
+  function adoptPair(pair) {
+    if (pair === ctx.pair) return;
+    ctx.pair = pair;
+    setCurrentPair(pair);
+    ctx.dragTarget = null;
+    state = null;
+    ctx.ui.onPair?.(pair);
+    em.emit('pair', pair);
+  }
+  ctx.selectPair = async (pair, { auto = false } = {}) => {
+    if (pair !== 'A' && pair !== 'B') return false;
+    while (switching) { try { await switching; } catch { /* that switch reported itself */ } }
+    if (!auto) pickedPair = pair;
+    if (pair === ctx.pair) return true;
+    ctx.keys?.stopAllJog?.();   // a key held during the switch must not jog the other arm
+    const req = ctx.ws.request({ cmd: 'select_pair', pair });
+    switching = req;
+    try {
+      await req;
+      adoptPair(pair);          // usually done already: the new pair's hello comes before the reply
+      return true;
+    } catch (err) {
+      if (!auto) ctx.ui.toast(`Could not switch to arm ${pair}: ${err?.message || err}`, 'warn');
+      return false;
+    } finally {
+      if (switching === req) switching = null;
+    }
+  };
+  ctx.pairPicked = () => pickedPair;
   ctx.arms = createArmsPopover(ctx, [document.getElementById('conn'), document.getElementById('leaderChip')]);
 
   let gotHello;
   const helloPromise = new Promise((res) => { gotHello = res; });
   ctx.ws.on('hello', (msg) => {
+    // A hello of another pair is where the frames change over (the answer to select_pair).
+    if (msg.pair === 'A' || msg.pair === 'B') adoptPair(msg.pair);
     hello = msg;
     if (msg.config) {
       replaceContents(config, { ...DEFAULT_CONFIG, ...msg.config });
@@ -106,6 +143,16 @@ async function boot() {
     em.emit('connection', false);
   });
   ctx.ws.on('state', (msg) => {
+    if ((msg.pair === 'A' || msg.pair === 'B') && msg.pair !== ctx.pair) adoptPair(msg.pair);
+    // A server started before state.arms existed (it only needs a restart): build the arm list
+    // from state.pairs, so both arms still show and can be picked (the other one is not posed).
+    if (!Array.isArray(msg.arms) && Array.isArray(msg.pairs)) {
+      msg.arms = msg.pairs.map((p) => ({
+        pair: p.id, present: !!p.follower && p.follower !== 'ABSENT', state: p.follower,
+        torque: false, joints: null, leader: null,
+        teleop: !!p.teleop, playing: p.playing || null, idle: !!p.idle,
+      }));
+    }
     state = msg;
     em.emit('state', msg);
   });
@@ -139,6 +186,7 @@ async function boot() {
 
   // ---------------- app-level wiring ----------------
   wireStateToTwin(ctx);
+  wireAutoPair(ctx);
   wireEvents(ctx);
   store.on('state', (st) => ctx.ui.render(st));
 
@@ -187,58 +235,42 @@ async function tryFetchConfig(ctx, config, store) {
   } catch { /* static hosting / server down: keep defaults */ }
 }
 
-// Header "A | B" switch: shown once a second pair exists. The other pair keeps running while
-// this page looks at one; a dot marks a pair that is busy (teleop / playing / idling).
-function wirePairSwitch(ctx) {
-  const box = document.getElementById('pairSwitch');
-  if (!box) return;
-  const btns = [...box.querySelectorAll('.pair-btn')];
-  let picked = false;          // the user chose this pair in this page: never auto-switch away
-  btns.forEach((b) => b.addEventListener('click', () => {
-    try { sessionStorage.setItem('armlab.pairPicked', '1'); } catch { /* ignore */ }
-    switchPair(b.dataset.pair);
-  }));
-  try { picked = sessionStorage.getItem('armlab.pairPicked') === '1'; } catch { /* ignore */ }
-  let sig = '';
+// Nothing plugged into the selected pair's follower but another pair has one: control that one.
+// Only when that has been true for a while (boards are briefly unattached during a role
+// change), and never away from an arm the user picked by hand in this page.
+function wireAutoPair(ctx) {
   let emptySince = 0;
-  const render = (src) => {
-    const pairs = Array.isArray(src?.pairs) ? src.pairs : null;
-    if (!pairs) return;
-    const by = Object.fromEntries(pairs.map((p) => [p.id, p]));
-    const other = ctx.pair === 'A' ? 'B' : 'A';
-    // Nothing plugged into this pair but the other one has arms: look at that one. Only when
-    // that has been true for a while (boards are briefly unattached during a role change).
-    const empty = (by[ctx.pair]?.boards || 0) === 0 && (by[other]?.boards || 0) > 0;
+  ctx.store.on('state', (st) => {
+    const arms = Array.isArray(st.arms) ? st.arms : [];
+    const other = arms.find((a) => a.pair !== ctx.pair && a.present);
     const now = performance.now();
-    if (!empty || picked || now < (ctx.quietBoardsUntil || 0)) emptySince = 0;
+    // Only when NOTHING of this pair is plugged in (no follower and no leader): a follower
+    // whose cable is being reseated keeps the selection.
+    const mine = (Array.isArray(st.pairs) ? st.pairs : []).find((p) => p.id === ctx.pair);
+    const empty = !!mine && (mine.boards || 0) === 0 && !!other;
+    if (!empty || ctx.pairPicked() === ctx.pair || now < (ctx.quietBoardsUntil || 0)) emptySince = 0;
     else if (!emptySince) emptySince = now;
-    else if (now - emptySince > 2500) { switchPair(other); return; }
-    const show = ctx.pair === 'B' || (by.B?.boards || 0) > 0;
-    const s = JSON.stringify([show, pairs.map((p) => [p.boards, p.teleop, !!p.playing, p.idle])]);
-    if (s === sig) return;
-    sig = s;
-    box.hidden = !show;
-    document.body.classList.toggle('two-pairs', show);
-    document.body.dataset.pair = ctx.pair;
-    btns.forEach((b) => {
-      const p = by[b.dataset.pair] || {};
-      const on = b.dataset.pair === ctx.pair;
-      b.classList.toggle('is-on', on);
-      b.setAttribute('aria-pressed', String(on));
-      b.classList.toggle('is-empty', !(p.boards > 0));
-      b.classList.toggle('is-busy', !!(p.teleop || p.playing || p.idle));
-      const what = p.teleop ? 'leader is driving' : p.idle ? 'idling' : p.playing ? 'playing a trick' : (p.boards > 0 ? 'ready' : 'no arms plugged in');
-      b.title = `Pair ${b.dataset.pair}: ${what}${on ? ' (shown now)' : ' — click to switch'}`;
-    });
-  };
-  ctx.store.on('state', render);
-  ctx.store.on('hello', render);
+    else if (now - emptySince > 2500) {
+      emptySince = 0;
+      ctx.selectPair(other.pair, { auto: true }).then((ok) => { if (ok) ctx.ui.toast(`Now controlling arm ${other.pair}`, 'info'); });
+    }
+  });
+  ctx.store.on('pair', () => { emptySince = 0; });
+  ctx.store.on('connection', () => { emptySince = 0; });
 }
 
 // Live pose -> twin; target pose -> ghost (only when the target is meaningfully away).
+// Every pair's follower is drawn (setArms); the pose / ghost calls concern the selected pair.
 function wireStateToTwin(ctx) {
   let ghostOn = false;
+  let arms = null;           // last state.arms, to re-mark the selection at once on a switch
+  ctx.twin.onPick?.((p) => ctx.selectPair(p));   // click / tap on another arm in the 3D view
+  ctx.store.on('pair', (pair) => {
+    if (ghostOn) { ghostOn = false; ctx.twin.showGhost(false); }
+    if (arms) ctx.twin.setArms?.(arms, pair);
+  });
   ctx.store.on('state', (st) => {
+    if (Array.isArray(st.arms)) { arms = st.arms; ctx.twin.setArms?.(arms, ctx.pair); }
     // No follower plugged in: its faint twin rests folded (rest pose); the leader stays live.
     if (st.state === 'ABSENT') {
       const rp = ctx.config.rest_pose || {};

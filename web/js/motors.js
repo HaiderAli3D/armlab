@@ -54,6 +54,8 @@ export default function init(ctx) {
   let lastSig = '';
   let lastSimSig = '';
   let prevArmState = { follower: null, leader: null };
+  let pairSeq = 0;                                     // bumped when another pair is selected:
+  const stale = (seq) => seq !== pairSeq;              // ... replies asked before it are dropped
 
   const joints = () => ctx.config?.joints || [];
   const nick = (j) => joints()[j - 1]?.nick || joints()[j - 1]?.name || `joint ${j}`;
@@ -114,13 +116,15 @@ export default function init(ctx) {
     if (!armPresent(a)) return;
     if (['CALIBRATING', 'MOTOR_SETUP'].includes(armState(a))) return;
     scanning[a] = true; scanErr[a] = null; render(true);
+    const seq = pairSeq;
     try {
       const r = await ctx.ws.request({ cmd: 'motors_scan', arm: a, bauds });
+      if (stale(seq)) return;                            // the other pair's motors: not ours
       scans[a] = { ...r, at: Date.now(), bauds };
       if (bauds) { if (r?.ok) ctx.sound?.chime?.(); else ctx.sound?.blip?.(); }
     } catch (err) {
-      scanErr[a] = errText(err);
-    } finally { scanning[a] = false; render(true); }
+      if (!stale(seq)) scanErr[a] = errText(err);
+    } finally { if (!stale(seq)) { scanning[a] = false; render(true); } }
   }
   function autoScan() {
     if (!ctx.ws.connected) return;
@@ -132,10 +136,14 @@ export default function init(ctx) {
   async function act(cmd, extra = {}, { quiet = false } = {}) {
     if (acting) return null;
     acting = true; render(true);
-    try { return await ctx.ws.request({ cmd, ...extra }); } catch (err) {
-      if (!quiet) { ctx.sound?.bonk?.(0.3); ctx.ui.toast(errText(err), 'warn'); }
+    const seq = pairSeq;
+    try {
+      const r = await ctx.ws.request({ cmd, ...extra });
+      return stale(seq) ? null : r;                      // callers must not act on the old pair's reply
+    } catch (err) {
+      if (!quiet && !stale(seq)) { ctx.sound?.bonk?.(0.3); ctx.ui.toast(errText(err), 'warn'); }
       return null;
-    } finally { acting = false; render(true); }
+    } finally { if (!stale(seq)) { acting = false; render(true); } }
   }
 
   async function begin(method, fresh = false) {
@@ -150,8 +158,10 @@ export default function init(ctx) {
   async function check(bauds) {
     if (checking) return;
     checking = true; manualCheck = bauds; render(true);
+    const seq = pairSeq;
     try {
       const r = await ctx.ws.request({ cmd: 'motors_setup_check', bauds });
+      if (stale(seq)) return;
       const m = r?.motors_setup;
       if (m && !r?.busy) {
         const sig = `${m.arm}|${m.step}`;
@@ -165,8 +175,8 @@ export default function init(ctx) {
         if (r?.motors_setup?.phase === 'instruct' && r?.motors_setup?.hint) ctx.sound?.bonk?.(0.25);
       }
     } catch (err) {
-      if (bauds) ctx.ui.toast(errText(err), 'warn');
-    } finally { checking = false; manualCheck = false; render(true); }
+      if (bauds && !stale(seq)) ctx.ui.toast(errText(err), 'warn');
+    } finally { if (!stale(seq)) { checking = false; manualCheck = false; render(true); } }
   }
 
   const next = () => { clearTimeout(nextTimer); override = false; return act('motors_setup_next'); };
@@ -182,7 +192,9 @@ export default function init(ctx) {
     clearTimeout(nextTimer);
     const ms = session();
     const wasDone = ms?.phase === 'done';
+    const seq = pairSeq;
     const r = await act('motors_setup_cancel', { discard: false });
+    if (stale(seq)) return;
     if (r && !wasDone) ctx.ui.toast('Paused. Your progress is saved: press Resume any time.', 'info');
     view = 'home';
     scans[arm] = wasDone && ms?.done?.scan ? { ...ms.done.scan, at: Date.now() } : null;
@@ -191,19 +203,22 @@ export default function init(ctx) {
   }
   async function goCalibrate() {
     const a = session()?.arm || arm;
+    const seq = pairSeq;
     await cancel();
+    if (stale(seq)) return;
     ctx.ui.selectTab('calibrate');
     (ctx.cal || ctx.calApi)?.showArm?.(a);
   }
   async function fixBaud(w) {
     if (fixing) return;
     fixing = true; render(true);
+    const seq = pairSeq;
     try {
       const r = await ctx.ws.request({ cmd: 'motors_fix_baud', arm, id: w.id, baud: w.baud });
-      if (r?.scan) scans[arm] = { ...r.scan, at: Date.now() };
+      if (r?.scan && !stale(seq)) scans[arm] = { ...r.scan, at: Date.now() };
       ctx.sound?.chime?.();
       ctx.ui.toast(`Motor ${w.id} now talks at the right speed!`, 'ok');
-    } catch (err) { ctx.sound?.bonk?.(0.3); ctx.ui.toast(errText(err), 'warn'); } finally { fixing = false; render(true); }
+    } catch (err) { ctx.sound?.bonk?.(0.3); ctx.ui.toast(errText(err), 'warn'); } finally { if (!stale(seq)) { fixing = false; render(true); } }
   }
 
   // ---------------------------------------------------------------- copy (kid-friendly)
@@ -925,6 +940,23 @@ export default function init(ctx) {
     if (tabOpen() || ms) render(false);
   });
   ctx.store.on('hello', () => render(true));
+  // Another pair was selected (no page reload): every scan, flag, timer and wizard effect
+  // here belongs to the old pair's boards. Start clean; the Follower | Leader choice stays.
+  // (A setup session keeps running on the server and shows again when its pair is selected.)
+  ctx.store.on('pair', () => {
+    pairSeq += 1;
+    for (const a of ['follower', 'leader']) { scans[a] = null; scanning[a] = false; scanErr[a] = null; }
+    checking = false; manualCheck = false; acting = false; fixing = false;
+    clearInterval(autoTimer); autoTimer = null;
+    clearTimeout(nextTimer); nextTimer = null;
+    override = false;
+    seenKey = null; firstFrame = true;                 // no chime / confetti for a session already under way
+    Object.assign(hintGate, { step: null, manual: false, key: null, count: 0 });
+    hintRowShown = false;
+    prevArmState = { follower: null, leader: null };   // the first frame then re-scans (plugChanged)
+    view = 'home';
+    render(true);
+  });
   ctx.store.on('connection', (up) => {
     if (!up) { clearInterval(autoTimer); autoTimer = null; checking = false; acting = false; }
     render(true);

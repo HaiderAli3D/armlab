@@ -58,11 +58,6 @@
         <span class="brand-name">Arm<b>Lab</b></span>
       </div>
 
-      <div class="pair-switch" id="pairSwitch" role="group" aria-label="Which pair of arms" hidden>
-        <button type="button" class="pair-btn" data-pair="A" title="Pair A (leader A drives follower A)">A<i class="pair-busy"></i></button>
-        <button type="button" class="pair-btn" data-pair="B" title="Pair B (leader B drives follower B)">B<i class="pair-busy"></i></button>
-      </div>
-
       <button class="conn conn-follower" id="conn" data-conn="connecting" title="Follower arm (click for the Arms list)" aria-haspopup="dialog" aria-expanded="false">
         <span class="conn-dot"></span>
         <span class="conn-text">
@@ -141,6 +136,12 @@
           <span><i class="lg lg-trail"></i>Gripper trail</span>
           <span id="lgLeader" hidden><i class="lg lg-leader"></i>Leader arm</span>
         </div>
+      </div>
+
+      <!-- One pill per arm (shown with two or more arms): click a pill, or the arm itself in the 3D view -->
+      <div class="arm-tabs" id="armTabs" hidden>
+        <div class="arm-tabs-row" id="armTabsRow" role="group" aria-label="Which arm you control"></div>
+        <span class="arm-tabs-hint" id="armTabsHint" hidden>Click an arm to control it</span>
       </div>
 
       <div class="banner" id="banner" hidden>

@@ -461,11 +461,12 @@ Up to two leader -> follower **pairs**, `"A"` and `"B"`, run side by side: leade
 - A calibration wizard or motor setup on one pair does not block the other pair.
 
 ### Which pair a client talks to
-- Each websocket client has a pair (default `"A"`): `/ws?pair=B` at connect, or `{"cmd":"select_pair","pair":"A"|"B"}` (reply `{"pair"}`, and that pair's `hello` is sent). The page stores its pair in `localStorage["armlab.pair"]` and reloads on a switch.
+- Each websocket client has a pair (default `"A"`): `/ws?pair=B` at connect, or `{"cmd":"select_pair","pair":"A"|"B"}` (reply `{"pair"}`, and that pair's `hello` is sent). The page switches live with `select_pair` (no reload), remembers its pair in `localStorage["armlab.pair"]` and reconnects with `?pair=` of the pair selected at that moment.
 - Every command runs in the client's pair. A command may carry `"pair":"A"|"B"` to address the other pair (not for `set_board_role` / `sim_usb`, where `pair` is an argument).
 - `hello` and `state` are **that pair's** frames, in the single-pair shape, plus:
   - `"pair": "A"|"B"`,
   - `"pairs": [{"id":"A","follower":"HOLDING","leader":"LIVE","teleop":false,"playing":null,"idle":false,"boards":2}, ...]` (short status of both; `boards` = present attached boards),
+  - `"arms": [{"pair":"A","present":true,"state":"HOLDING","torque":true,"joints":[6 numbers]|null,"leader":{"state","joints":[6]}|null,"teleop":false,"playing":null,"idle":false}, ...]` (live pose of EVERY pair in user units; `present` false / `joints` null = no follower board; the page draws all of them),
   - `boards[i].pair`: `"A" | "B" | null` (the pair it is in, or remembered for; null for unknown / ignored boards).
 - Events of a pair's controllers, wizard and motor setup go only to the clients on that pair. `board` events and trick-library `saved` events go to everyone. `board` events carry `data.pair` and say "Follower arm B plugged in" for pair B.
 
@@ -476,7 +477,8 @@ Up to two leader -> follower **pairs**, `"A"` and `"B"`, run side by side: leade
 - Simulator: boards `SIMF2` (`SIM-2`, 12.2 V) and `SIML2` (`SIM-LEADER-2`, 5.0 V) are pair B. `--sim-arms` accepts `follower2`, `leader2`, `all`; `sim_usb` takes `"pair":"B"`.
 
 ### Frontend
-- Header `#pairSwitch` (`A | B`), shown when pair B has a board or is selected; a dot marks a busy pair (teleop / playing / idling). With nothing plugged into the shown pair and arms in the other, the page switches by itself (unless the user picked the pair in this tab).
+- All present followers are drawn in the 3D view in one row (A left, B right; `twin.setArms(state.arms, pair)`). The selected arm is the full-colour one; clicking another arm (`twin.onPick`) or its pill in the stage overlay `#armTabs` ("Arm A · Holding", shown with two or more arms; a pulsing dot marks teleop / playing / idling) calls `ctx.selectPair(pair)`: `select_pair`, then the store emits `'pair'` (state is null until the new pair's first frame) and `'hello'`. No reload.
+- With nothing plugged into the selected pair and a follower in the other for ~2.5 s, the page switches by itself (unless the user picked that pair by hand in this page).
 - Arms popover: a "Pair A / Pair B" select per board (when a second pair exists) and sim switches for all four sim boards.
 
 ## Idle animations
@@ -489,4 +491,7 @@ Gentle looping moves an arm can be left doing.
 - Idling ends on `stop`, `freeze`, `relax`, `arm`, `set_target`, `pose`, `play`, a non-zero `jog`, `teleop_start`, `record_start`, `teach_start`, `cal_begin`, motor setup, `reconnect`, a fault or a safety freeze. The `trick_done` between two shuffled idle tricks is not sent to clients.
 - Auto-idle: `{"cmd":"idle_auto","seconds":N}` (0 = off, max 3600) sets config `idle_after_s` (saved to config.json, both pairs). A pair whose follower is `HOLDING` with torque on and has had no command for that long starts a shuffle. It never switches the motors on by itself and never starts during a wizard / motor setup.
 - Idle tricks obey the same soft-range clamp and speed limits as every trick.
+- `{"cmd":"freeze","all":true}` freezes the follower of EVERY pair and ends their idle animations (the page's FREEZE button, Space and the gamepad send this); without `all` only the client's pair.
+- After `select_pair`, non-zero `jog` messages from that client are ignored until it sends a zero jog or 0.6 s pass, so a key or stick still held from the old arm never moves the new one.
+- `_assign` remembers the pair a board actually got whenever it differs from the remembered one, so two boards never keep the same remembered pair.
 

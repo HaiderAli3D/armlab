@@ -145,7 +145,7 @@ export default function init(ctx) {
 
   function updateReadout(s) {
     const j = s?.joints?.[sel];
-    if (!j) { fineVal.textContent = '--'; fineTgt.textContent = ''; return; }
+    if (!j) { fineVal.textContent = '--'; fineTgt.textContent = ''; fine.classList.remove('is-oor'); return; }
     fineVal.textContent = typeof j.pos === "number" ? `${j.pos.toFixed(1)}${unit(sel)}` : "--";
     fineTgt.textContent = typeof j.target === 'number' ? `target ${j.target.toFixed(1)}${unit(sel)}` : '';
     fine.classList.toggle('is-oor', !!j.out_of_range);
@@ -232,6 +232,14 @@ export default function init(ctx) {
     } catch { /* optional */ }
     updateReadout(s);
     updateLeader(s);
+  });
+
+  // Another arm was selected: blank the readout until its first frame (the selected joint and
+  // the step buttons are not arm-specific and stay); keys.js has dropped any held jog.
+  ctx.store.on('pair', () => {
+    jogVel = [0, 0, 0, 0, 0, 0];
+    paintKeys();
+    updateReadout(null);
   });
 
   // Follow keys.js selection (1-6 keys).

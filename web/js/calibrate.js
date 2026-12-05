@@ -32,6 +32,7 @@ export default function init(ctx) {
   const joints = ctx.config?.joints || [];
   let arm = 'follower';         // arm shown in the table / used for Export / Revert / new wizard
   let wizArm = null;            // arm of the running wizard (fixed at cal_begin)
+  let armSeq = 0;               // bumped when another pair is selected (stale replies check it)
   const jointsOf = (s, a) => (a === 'leader' ? leaderOf(s).joints || [] : s?.joints || []);
   const armName = (a) => (a === 'leader' ? 'leader' : 'follower');
 
@@ -138,13 +139,25 @@ export default function init(ctx) {
     });
   }
 
+  /** Blank the table (another pair was selected: its numbers come with its first frame). */
+  function clearTable() {
+    for (const r of rows) {
+      for (const k of ['offset', 'min', 'max', 'span', 'raw']) r[k].textContent = '-';
+      r.marker.style.left = '50%';
+      r.soft.hidden = true;
+      r.tr.classList.remove('is-oor');
+    }
+  }
+
   // --- export ---------------------------------------------------------------
   const exportOut = h('div.m-export', { hidden: true });
   const exportBtn = h('button.m-btn', { onclick: doExport }, h('span', { html: icon('download', 16) }), 'Export LeRobot JSON');
   async function doExport() {
     exportBtn.disabled = true;
+    const seq = armSeq;
     try {
       const r = await ctx.ws.request({ cmd: 'cal_export', arm });
+      if (seq !== armSeq) return;   // that was the other pair's file: don't show it here
       const text = JSON.stringify(r?.json ?? {}, null, 2);
       const copyBtn = h('button.m-btn.m-btn-ghost', {
         onclick: async () => {
@@ -218,7 +231,8 @@ export default function init(ctx) {
     sweep = null;
     openWizard(1);
     ctx.sound?.blip?.();
-    try { await send('cal_begin'); } catch (err) { fail('Re-calibrate')(err); closeWizard(); }
+    const seq = armSeq;
+    try { await send('cal_begin'); } catch (err) { fail('Re-calibrate')(err); if (seq === armSeq) closeWizard(); }
     syncSwitch(ctx.store.state);
   }
 
@@ -230,13 +244,15 @@ export default function init(ctx) {
   }
 
   async function setMiddle() {
-    try { await send('cal_middle'); goto(2); } catch (err) { fail('Set middle')(err); }
+    const seq = armSeq;
+    try { await send('cal_middle'); if (seq === armSeq) goto(2); } catch (err) { fail('Set middle')(err); }
   }
 
   async function done() {
+    const seq = armSeq;
     try {
       const r = await send('cal_done');
-      closeWizard();
+      if (seq === armSeq) closeWizard();
       // The server's "saved" event shows the "Calibration saved" toast.
       for (const w of r?.warnings || []) ctx.ui.toast(`Calibration warning: ${w}`, 'warn');
     } catch (err) { fail('Save')(err); }
@@ -365,6 +381,22 @@ export default function init(ctx) {
     syncSwitch(s);
     if (step === 2) renderSweep(false);
   });
+  // Another pair was selected: this panel now shows another arm. Close the wizard HERE only
+  // (no cal_cancel: the old arm's calibration keeps running on the server and is resumed by
+  // the block above when the user comes back to it), drop the old arm's export and numbers.
+  ctx.store.on('pair', () => {
+    armSeq += 1;
+    busy = false;
+    ending = false;
+    oldCal = null;
+    sweepRows = [];
+    if (step > 0) closeWizard();
+    exportOut.hidden = true;
+    exportOut.replaceChildren();
+    clearTable();
+    syncSwitch(ctx.store.state);
+  });
+
   ctx.store.on('event', (ev) => {
     // Something else (e.g. a reconnect) ended calibration under us: tell the user.
     if (ev.kind === 'leader' && !ev.data?.connected && step > 0 && wizArm === 'leader') ctx.ui.toast('Lost the leader during calibration - reconnect it, then use Revert to previous calibration if needed', 'error');

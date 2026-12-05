@@ -18,6 +18,7 @@
 // key (skip the built-in). Returns an unsubscribe function.
 
 const FINE = 0.25;
+const NO_JOG = '0,0,0,0,0,0';
 
 export function createKeys(ctx) {
   const handlers = new Map();     // key -> Set<fn>
@@ -26,7 +27,7 @@ export function createKeys(ctx) {
   const arrowHeld = { plus: false, minus: false };
   let shift = false;
   let selected = 0;
-  let lastSent = '0,0,0,0,0,0';
+  let lastSent = NO_JOG;
 
   function jointKeyMap() {
     // Rebuilt on demand so a late hello frame (new config) is picked up.
@@ -115,7 +116,7 @@ export function createKeys(ctx) {
 
   function freeze() {
     stopAllJog();
-    ctx.ws.send({ cmd: 'freeze' });
+    ctx.ws.send({ cmd: 'freeze', all: true });
     ctx.ui?.flashFreeze?.();
   }
 
@@ -201,6 +202,18 @@ export function createKeys(ctx) {
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopAllJog(); });
 
   ctx.ws.setJogProvider?.(() => (ctx.store?.state?.state === 'ABSENT' ? null : activeJog()));
+
+  // Another arm was selected (no page reload): a key held across the switch must never jog
+  // the new arm. Forget every held key (its key-up then does nothing, auto-repeat is ignored)
+  // and, if a jog was running, zero it on the new arm in case a heartbeat re-sent it there
+  // before the switch was confirmed. The server stops the old arm's jog itself.
+  ctx.store?.on?.('pair', () => {
+    const wasJogging = lastSent !== NO_JOG;
+    held.clear();
+    arrowHeld.plus = arrowHeld.minus = false;
+    lastSent = NO_JOG;
+    if (wasJogging) ctx.ws.send({ cmd: 'jog', vel: [0, 0, 0, 0, 0, 0] });
+  });
 
   return {
     onKey(key, fn) {

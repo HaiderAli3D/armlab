@@ -6,7 +6,10 @@
 //   mount: { drive, tricks, teach, calibrate, motors }   DOM containers for the mode modules
 //   selectTab(name), onTab(fn) -> unsub, tab (current name), cycleTab(+1|-1)
 //   plus internals used by main.js / keys.js: render(state), setConnection(bool, hello),
-//   flashFreeze(), nudgeSpeed(d), toggleShow(), toggleHelp(), syncMute(), modalOpen.
+//   flashFreeze(), nudgeSpeed(d), toggleShow(), toggleHelp(), syncMute(), modalOpen,
+//   onPair(pair) (main.js: the page now controls another arm).
+// The stage overlay #armTabs has one pill per arm; clicking a pill (or the arm itself in the
+// 3D view) selects the arm this page controls (ctx.selectPair).
 
 import { leaderOf, hasLeader, isTeleop, teleopLabel, toggleTeleop } from './leader.js';
 import { followerAbsent, boardsOf, boardNeedsAttention } from './arms.js';
@@ -15,6 +18,7 @@ const TABS = ['drive', 'tricks', 'teach', 'calibrate', 'motors'];
 const TAB_KEY = 'armlab.tab';
 const SHOW_KEY = 'armlab.show';
 const LEADER_TWIN_KEY = 'armlab.leaderTwin';
+const PICK_HINT_KEY = 'armlab.pickHint';
 
 const STATE_LABEL = {
   RELAXED: 'Relaxed', HOLDING: 'Holding', MOVING: 'Moving', PLAYING: 'Playing',
@@ -216,7 +220,7 @@ export function createUI(ctx) {
   }
   $('freezeBtn').addEventListener('click', () => {
     ctx.keys?.stopAllJog?.();
-    ctx.ws.send({ cmd: 'freeze' });
+    ctx.ws.send({ cmd: 'freeze', all: true });
     flashFreeze();
   });
 
@@ -259,6 +263,87 @@ export function createUI(ctx) {
     $('orbitBtn').setAttribute('aria-pressed', String(on));
     toast(on ? 'Idle auto-orbit on' : 'Idle auto-orbit off');
   });
+
+  // ---------------- arm pills (which arm this page controls) ----------------
+  const armTabs = $('armTabs');
+  const armTabsRow = $('armTabsRow');
+  const armTabsHint = $('armTabsHint');
+  const armPills = new Map();   // pair id -> { btn, word }, built once so focus survives updates
+  let lastArms = null;          // { arms, pairs } of the last state frame
+  let multiArm = false;         // two or more arms to choose from: chips say "Follower B"
+  let hintSeen = false;
+  try { hintSeen = localStorage.getItem(PICK_HINT_KEY) === '1'; } catch { /* ignore */ }
+  const pairTag = () => (multiArm || (ctx.pair && ctx.pair !== 'A') ? ` ${ctx.pair || 'A'}` : '');
+
+  function armPill(pair) {
+    let p = armPills.get(pair);
+    if (p) return p;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'arm-tab';
+    btn.dataset.pair = pair;
+    btn.innerHTML = `<i class="arm-tab-dot"></i><b>Arm ${escapeHtml(pair)}</b><span class="arm-tab-word"></span>`;
+    btn.addEventListener('click', () => ctx.selectPair?.(pair));
+    p = { btn, word: btn.querySelector('.arm-tab-word') };
+    armPills.set(pair, p);
+    // keep the pills in pair order (A left of B, like the arms in the 3D view)
+    const after = [...armTabsRow.children].find((el) => el.dataset.pair > pair);
+    armTabsRow.insertBefore(btn, after || null);
+    return p;
+  }
+  // [dot kind, friendly word] for one entry of state.arms
+  function armStatus(a, boards) {
+    if (!a.present) return ['off', boards > 0 ? 'No follower' : 'Not plugged in'];
+    if (a.teleop) return ['busy', 'Leader driving'];
+    if (a.idle) return ['busy', 'Idling'];
+    if (a.playing) return ['busy', 'Playing'];
+    if (a.state === 'FAULT' || a.state === 'DISCONNECTED') return ['fault', 'Fault'];
+    if (a.state === 'NEEDS_SETUP' || a.state === 'MOTOR_SETUP') return ['setup', STATE_LABEL[a.state]];
+    return [a.torque ? 'on' : 'ok', STATE_LABEL[a.state] || String(a.state || '').toLowerCase()];
+  }
+  function renderArmTabs(src) {
+    if (src && Array.isArray(src.arms)) lastArms = { arms: src.arms, pairs: src.pairs };
+    if (!armTabs) return;
+    const arms = lastArms?.arms || [];
+    const boards = Object.fromEntries((Array.isArray(lastArms?.pairs) ? lastArms.pairs : []).map((p) => [p.id, p.boards || 0]));
+    // An arm gets a pill when its follower is plugged in. So does the selected arm, and a pair
+    // with only its leader plugged in (it is not drawn in 3D, the pill is the way to reach it).
+    const shown = arms.filter((a) => a.present || a.pair === ctx.pair || boards[a.pair] > 0);
+    multiArm = shown.length >= 2;
+    const show = multiArm || (shown.length === 1 && ctx.pair !== 'A');
+    armTabs.hidden = !show;
+    document.body.classList.toggle('multi-arm', multiArm);
+    document.body.dataset.pair = ctx.pair || 'A';
+    const ids = new Set(shown.map((a) => a.pair));
+    for (const [id, p] of armPills) if (!ids.has(id)) p.btn.hidden = true;
+    if (!show) return;
+    for (const a of shown) {
+      const p = armPill(a.pair);
+      const on = a.pair === ctx.pair;
+      const [kind, word] = armStatus(a, boards[a.pair] || 0);
+      p.btn.hidden = false;
+      p.btn.setAttribute('aria-pressed', String(on));
+      if (p.btn.dataset.kind !== kind) p.btn.dataset.kind = kind;
+      if (p.word.textContent !== word) p.word.textContent = word;
+      const title = on ? `Arm ${a.pair}: you are controlling this arm` : `Arm ${a.pair} (${word.toLowerCase()}): click to control it`;
+      if (p.btn.title !== title) p.btn.title = title;
+    }
+    armTabsHint.hidden = hintSeen || !multiArm;
+  }
+  // main.js: the page now controls another arm. Frames of the old arm are forgotten; the
+  // pills re-mark at once (the first state frame of the new arm follows within a moment).
+  function onPair(pair) {
+    lastState = null;
+    dismissedAlerts = '';
+    speedTouchedAt = 0;
+    hideBanner();
+    $('playbar').hidden = true;
+    if (!hintSeen && ctx.pairPicked?.() === pair) {   // the user has found out how: hint done
+      hintSeen = true;
+      try { localStorage.setItem(PICK_HINT_KEY, '1'); } catch { /* ignore */ }
+    }
+    renderArmTabs(null);
+  }
 
   // ---------------- leader: chip, LEADER DRIVES button, 3D toggle ----------------
   const leaderChip = $('leaderChip');
@@ -307,6 +392,7 @@ export function createUI(ctx) {
     // motor power, not a fault (grey, not red).
     const lGuess = l.state === 'FAULT' && guessedBoard(st, 'leader');
     if (lGuess) [conn, label, sub] = ['absent', 'Leader?', 'no motor power'];
+    label = label.replace(/^Leader/, `Leader${pairTag()}`);   // "Leader B" when there are two arms
     leaderChip.dataset.conn = l.state === 'LIVE' && l.sim ? 'sim' : conn;
     const uncal = !!l.uncalibrated && l.state === 'LIVE';
     // The port line is hidden on narrow screens, so the warning goes on the label itself.
@@ -372,6 +458,7 @@ export function createUI(ctx) {
       armBtn.disabled = true;
       document.body.classList.remove('follower-absent');
       $('absentNote').hidden = true;
+      if (armTabs) armTabs.hidden = true;   // stale until the next state frame
       renderLeader(null);
     } else {
       $('offline').hidden = true;
@@ -391,11 +478,12 @@ export function createUI(ctx) {
     if (!ctx.ws?.connected && !helloInfo) return;
     const sim = !!(st?.sim ?? helloInfo?.sim);
     const s = st?.state;
-    let mode; let label = sim ? 'Follower (sim)' : 'Follower'; let sub;
+    const who = `Follower${pairTag()}`;   // "Follower B" when there are two arms
+    let mode; let label = sim ? `${who} (sim)` : who; let sub;
     const fGuess = s === 'FAULT' && guessedBoard(st, 'follower');
-    if (s === 'ABSENT') { mode = 'absent'; label = 'Follower'; sub = 'not plugged in'; }
-    else if (fGuess) { mode = 'absent'; label = 'Follower?'; sub = 'no motor power'; }
-    else if (s === 'FAULT' || s === 'DISCONNECTED') { mode = 'fault'; label = 'Follower fault'; sub = 'click for details'; }
+    if (s === 'ABSENT') { mode = 'absent'; label = who; sub = 'not plugged in'; }
+    else if (fGuess) { mode = 'absent'; label = `${who}?`; sub = 'no motor power'; }
+    else if (s === 'FAULT' || s === 'DISCONNECTED') { mode = 'fault'; label = `${who} fault`; sub = 'click for details'; }
     else if (s === 'NEEDS_SETUP' || s === 'MOTOR_SETUP') { mode = 'setup'; sub = s === 'NEEDS_SETUP' ? 'motors need numbering' : 'motor setup'; }
     else { mode = sim ? 'sim' : 'up'; sub = sim ? 'virtual arm' : (st?.port || helloInfo?.port || 'SO-101'); }
     conn.dataset.conn = mode;
@@ -433,6 +521,7 @@ export function createUI(ctx) {
     lastState = st;
     const cfg = ctx.config || {};
     setStatePill(st.state || 'DISCONNECTED');
+    renderArmTabs(st);
     renderFollower(st);
 
     // speed: follow the server unless the user just touched the slider
@@ -529,6 +618,7 @@ export function createUI(ctx) {
     get modalOpen() { return modalOpen; },
     render,
     setConnection,
+    onPair,
     setLoading(on) { $('stageLoading').hidden = !on; },
     flashFreeze,
     relax,

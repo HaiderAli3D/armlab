@@ -488,6 +488,26 @@ class ArmLab:
                         "idle": p.idle is not None, "boards": n})
         return out
 
+    def arms_frame(self, snaps: dict | None = None) -> list[dict]:
+        """Live pose of EVERY pair, in every state frame: the page draws all the arms in one
+        view and the user clicks the one to control (PROTOCOL.md "Pairs")."""
+        out = []
+        for pid, p in self.pairs.items():
+            snap = (snaps or {}).get(pid) or p.arm.snapshot()
+            state = snap.get("state")
+            ld = p.leader
+            lsnap = ld.snapshot() if ld is not None else None
+            out.append({
+                "pair": pid, "state": state, "present": state != "ABSENT",
+                "torque": bool(snap.get("torque")),
+                "joints": [j.get("pos") for j in snap.get("joints", [])] if state != "ABSENT" else None,
+                "leader": {"state": lsnap.get("state"),
+                           "joints": [j.get("pos") for j in lsnap.get("joints", [])]} if lsnap else None,
+                "teleop": state == "TELEOP",
+                "playing": (snap.get("playing") or {}).get("name"),
+                "idle": p.idle is not None})
+        return out
+
     # ---- frames
     def hello(self) -> dict:
         ld = self.leader
@@ -503,7 +523,7 @@ class ArmLab:
                 "leader_calibration": self.leader_calibration if ld else [],
                 "leader_uncalibrated": bool(ld) and leader_uncalibrated(self.leader_calibration),
                 "boards": self.boards_frame(),
-                "pair": _CUR_PAIR.get(), "pairs": self.pairs_frame()}
+                "pair": _CUR_PAIR.get(), "pairs": self.pairs_frame(), "arms": self.arms_frame()}
 
     def send_hello_all(self):
         cache: dict[str, dict] = {}
@@ -576,9 +596,9 @@ class ArmLab:
                     frames[pid] = self.state_frame(snaps[pid])
         if not frames:
             return
-        boards, pairs = self.boards_frame(), self.pairs_frame()
+        boards, pairs, arms = self.boards_frame(), self.pairs_frame(), self.arms_frame(snaps)
         for fr in frames.values():
-            fr["boards"], fr["pairs"] = boards, pairs
+            fr["boards"], fr["pairs"], fr["arms"] = boards, pairs, arms
         for c in list(self.clients):
             c.send(frames[getattr(c, "pair", "A")], droppable=True)
 
@@ -735,6 +755,9 @@ class ArmLab:
                 self.pairs[pid].arm.jog([0.0] * 6)
                 client.jogging = False
             client.pair = new
+            # A key / stick still held from driving the old arm must not move the new one:
+            # jogs from this client are ignored until it lets go (a zero jog) or a moment passes.
+            client.jog_hold_until = time.monotonic() + 0.6
             with self._as(new):
                 client.send(self.hello())
             if req is not None:
@@ -759,6 +782,12 @@ class ArmLab:
         # Hot path: no reply, no thread hop.
         if cmd == "jog":
             vel = msg.get("vel") or [0] * 6
+            if getattr(client, "jog_hold_until", 0.0):
+                if any(bool(v) for v in vel) and time.monotonic() < client.jog_hold_until:
+                    if req is not None:
+                        client.send({"type": "reply", "req": req, "ok": True, "data": {}})
+                    return
+                client.jog_hold_until = 0.0
             if any(bool(v) for v in vel):
                 self.last_active = time.monotonic()
                 if self.idle is not None:
@@ -877,7 +906,19 @@ class ArmLab:
         await self._call(self.arm.set_target, pose)
 
     async def cmd_freeze(self, msg):
-        await self._call(self.arm.freeze)
+        """FREEZE. With "all": every arm (the page's red button: all arms are on screen, so
+        the stop must not depend on which one happens to be selected)."""
+        if not msg.get("all"):
+            await self._call(self.arm.freeze)
+            return
+        for pid in PAIRS:
+            with self._as(pid):
+                await self._idle_takeover()
+                self.last_active = time.monotonic()
+                try:
+                    await self._call(self.arm.freeze)
+                except (ArmError, TimeoutError, OSError) as e:
+                    print(f"[armlab] freeze {pid}: {e}")
 
     async def cmd_relax(self, msg):
         await self._call(self.arm.relax)
@@ -1515,8 +1556,9 @@ class ArmLab:
                 if free is None:
                     break                   # a third board of this role: "conflict"
                 await self._attach(b, role, fallback=False, pid=free)
-                if b["key"] not in self.board_pairs:
-                    self._remember_pair(b, free)
+                # remembered even when it had another pair (that one was taken): two boards
+                # never keep the same remembered pair, so A / B do not depend on plug order
+                self._remember_pair(b, free)
                 changed = True
         # the blind guess (one board that never answered a probe) only ever fills pair A
         unknown = [b for b in present if b["claim"] is None and not b["attached"]]

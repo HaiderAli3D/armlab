@@ -17,7 +17,15 @@ CFG_PATH = Path(__file__).resolve().parents[2] / "config.json"
 
 
 def cfg():
-    return json.loads(CFG_PATH.read_text())
+    c = json.loads(CFG_PATH.read_text())
+    # config.json also holds what THIS computer learned about its boards: tests start from
+    # the two boards of the original setup, whatever has been plugged in since.
+    c["known_boards"] = {"5C94086722": "follower", "5B90151232": "leader"}
+    c["follower"] = dict(c.get("follower") or {}, usb_serial="5C94086722")
+    c["leader"] = dict(c.get("leader") or {}, usb_serial="5B90151232")
+    c.pop("board_pairs", None)
+    c.pop("idle_after_s", None)
+    return c
 
 
 def make_lab(tmp_path, monkeypatch, with_leader=True, sim=True, **kw):

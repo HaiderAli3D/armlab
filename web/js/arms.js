@@ -84,7 +84,7 @@ export function createArmsPopover(ctx, anchors) {
     ctx.quietBoardsUntil = performance.now() + 4000;
     try {
       const msg = { cmd: 'set_board_role', usb_serial: b.usb_serial || b.port, role };
-      // A board that had no pair yet joins the pair this page shows.
+      // A board that had no pair yet joins the pair this page controls.
       if (role !== 'ignore') msg.pair = pair || b.pair || ctx.pair || 'A';
       await ctx.ws.request(msg);
       ctx.sound?.blip?.(true);
@@ -96,7 +96,7 @@ export function createArmsPopover(ctx, anchors) {
     } finally { busy = false; render(true); }
   }
 
-  /** A second pair exists (a board in pair B, or this page shows pair B). */
+  /** A second pair exists (a board in pair B, or this page controls pair B). */
   function twoPairs() {
     const st = ctx.store.state || ctx.store.hello;
     return ctx.pair === 'B' || boardsOf(st).some((b) => b.pair === 'B')
@@ -209,6 +209,7 @@ export function createArmsPopover(ctx, anchors) {
   ctx.store?.on?.('state', () => render());
   ctx.store?.on?.('hello', () => render());
   ctx.store?.on?.('connection', () => render(true));
+  ctx.store?.on?.('pair', () => render(true));   // another arm selected: its status lines
 
   return { show, hide, toggle, render, get open() { return open; } };
 }

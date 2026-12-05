@@ -105,15 +105,21 @@ and Calibrate tabs work on the leader. Drive, Tricks and Teach say "Plug in the 
 If the follower is unplugged while the leader drives, teleop ends cleanly. If the leader is
 unplugged, the follower holds still and follows again when the leader is back.
 
-## 3b. Two pairs (2 leaders + 2 followers)
+## 3b. Several arms at once (2 followers, 2 leaders)
 
-Plug in a second follower and a second leader and they become **pair B** by themselves (the
-first set stays pair A). Leader A drives follower A, leader B drives follower B, both at the
-same time. An **A | B** switch appears at the top left: the whole page (drive, tricks, teach,
-calibrate, motors) is for the pair you picked, and the other pair keeps doing what it was
-doing (a dot on its button shows it is busy). Each board's pair is remembered by its USB
-serial (`board_pairs` in `config.json`); to move a board to the other pair, click an arm chip
-and change "Pair A / Pair B" next to it. A third follower (or leader) is listed but not used.
+Plug in a second follower (and, if you have one, a second leader) and it becomes **arm B** by
+itself; the first stays arm A. Leader A drives follower A, leader B drives follower B, both at
+the same time. Two followers with no leaders work too.
+
+**All the arms are drawn together in the 3D view, each in its own place.** Click an arm (or
+its "ARM A / ARM B" pill at the top of the view) to control it: the keys, joint cards and
+every tab (drive, tricks, teach, calibrate, motors) then belong to that arm. The other arm
+keeps doing what it was doing and keeps moving live on screen. **FREEZE (and Space) stops
+every arm**, whichever one is selected; RELAX and ARM act on the selected arm.
+
+Which board is A or B is remembered by its USB serial (`board_pairs` in `config.json`); to
+change it, click an arm chip in the header and pick "Pair A / Pair B" next to the board. A
+third follower (or leader) is listed but not used.
 
 ## 3c. Idle animations
 

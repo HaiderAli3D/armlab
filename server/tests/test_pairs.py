@@ -146,6 +146,10 @@ def test_each_client_gets_its_pairs_frames_and_commands(rig):
         assert (fb["pair"], fb["port"], fb["leader"]["port"]) == ("B", "COM5", "COM6")
         assert fa["state"] == "TELEOP" and fb["state"] == "TELEOP"
         assert [p["teleop"] for p in fa["pairs"]] == [True, True]
+        # every frame carries the live pose of BOTH pairs (all arms are drawn in one view)
+        assert fa["arms"] == fb["arms"] and [x["pair"] for x in fa["arms"]] == ["A", "B"]
+        assert all(x["present"] and len(x["joints"]) == 6 and len(x["leader"]["joints"]) == 6
+                   for x in fa["arms"])
         # an explicit "pair" on a command wins over the client's pair
         await rig.lab._handle(ca, {"cmd": "freeze", "pair": "B", "req": 5})
         assert b.arm.snapshot()["state"] == "HOLDING" and a.arm.snapshot()["state"] == "TELEOP"
@@ -517,3 +521,40 @@ def test_two_followers_and_no_leader_at_all(rig):
             hb = rig.lab.hello()
         assert hb["port"] == "COM5" and hb["leader"]["connected"] is False and len(hb["calibration"]) == 6
     asyncio.run(go())
+
+
+def test_freeze_all_and_no_jog_leak_on_select(rig):
+    a, b = four(rig)
+    c = client("A")
+    rig.lab.clients.add(c)
+
+    async def go():
+        await rig.lab._handle(c, {"cmd": "arm"})
+        await rig.lab._handle(c, {"cmd": "arm", "pair": "B"})
+        await rig.lab._handle(c, {"cmd": "play", "name": "wave"})
+        await rig.lab._handle(c, {"cmd": "idle_start", "pair": "B"})
+        await rig.lab._handle(c, {"cmd": "freeze", "all": True})
+        for p in (a, b):
+            p.arm.tick()
+            assert p.arm.snapshot()["state"] == "HOLDING" and p.idle is None
+        # a stick still held while the user clicks the other arm never moves that arm
+        await rig.lab._handle(c, {"cmd": "jog", "vel": [1, 0, 0, 0, 0, 0]})
+        await rig.lab._handle(c, {"cmd": "select_pair", "pair": "B"})
+        await rig.lab._handle(c, {"cmd": "jog", "vel": [1, 0, 0, 0, 0, 0]})
+        assert not any(b.arm.jog_vel) and not any(a.arm.jog_vel) and c.jogging is False
+        await rig.lab._handle(c, {"cmd": "jog", "vel": [0] * 6})          # let go ...
+        await rig.lab._handle(c, {"cmd": "jog", "vel": [1, 0, 0, 0, 0, 0]})   # ... then it drives B
+        assert b.arm.jog_vel[0] == 1.0 and not any(a.arm.jog_vel)
+    asyncio.run(go())
+
+
+def test_two_boards_never_keep_the_same_remembered_pair(tmp_path, monkeypatch):
+    c = cfg(known_boards={"FA": "follower", "FB": "follower"}, board_pairs={"FA": "A", "FB": "A"})
+    r = Rig(tmp_path, monkeypatch, c=c)
+    try:
+        r.plug("COM3", "FA", 12.2)
+        r.plug("COM5", "FB", 12.2)
+        r.poll()
+        assert json.loads(r.cpath.read_text())["board_pairs"] == {"FA": "A", "FB": "B"}
+    finally:
+        r.close()

@@ -36,6 +36,15 @@ export default function init(ctx) {
   let lastSend = 0;
   let prevButtons = [];
   let wasActive = false;
+  let waitNeutral = false;     // after an arm switch: no jog until the sticks were let go once
+
+  // Another arm was selected: a stick held across the switch must not drive the new arm.
+  ctx.store.on('pair', () => {
+    if (wasActive) ctx.ws.send({ cmd: 'jog', vel: [0, 0, 0, 0, 0, 0] });   // in case one slipped through
+    waitNeutral = lastVel.some((v) => v !== 0);
+    lastVel = [0, 0, 0, 0, 0, 0];
+    wasActive = false;
+  });
 
   window.addEventListener('gamepadconnected', (e) => {
     if (padIndex == null) padIndex = e.gamepad.index;
@@ -50,7 +59,7 @@ export default function init(ctx) {
     document.body.classList.remove('has-gamepad');
     // Safety: a lost controller must never leave the arm moving.
     ctx.ws.send({ cmd: 'jog', vel: [0, 0, 0, 0, 0, 0] });
-    ctx.ws.send({ cmd: 'freeze' });
+    ctx.ws.send({ cmd: 'freeze', all: true });
     lastVel = [0, 0, 0, 0, 0, 0];
     wasActive = false;
     ctx.ui.toast('Gamepad disconnected - arm frozen', 'warn');
@@ -63,7 +72,7 @@ export default function init(ctx) {
   }
 
   function onButtons(pad) {
-    if (edge(pad, B.B)) ctx.ws.send({ cmd: 'freeze' });
+    if (edge(pad, B.B)) ctx.ws.send({ cmd: 'freeze', all: true });
     if (edge(pad, B.A)) ctx.tricksApi?.playSelected?.();
     if (edge(pad, B.Y)) {
       ensureArmed(ctx, 'go to the Home pose').then((ok) => { if (ok) ctx.ws.send({ cmd: 'pose', name: 'home' }); });
@@ -103,7 +112,11 @@ export default function init(ctx) {
 
     // Don't jog while a dialog/text field has focus.
     const tag = document.activeElement?.tagName;
-    const vel = /^(INPUT|TEXTAREA|SELECT)$/.test(tag || '') ? [0, 0, 0, 0, 0, 0] : readVel(pad);
+    let vel = /^(INPUT|TEXTAREA|SELECT)$/.test(tag || '') ? [0, 0, 0, 0, 0, 0] : readVel(pad);
+    if (waitNeutral) {
+      if (vel.some((v) => v !== 0)) vel = [0, 0, 0, 0, 0, 0];
+      else waitNeutral = false;
+    }
     const active = vel.some((v) => v !== 0);
     const changed = vel.some((v, i) => v !== lastVel[i]);
 

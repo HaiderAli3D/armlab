@@ -24,31 +24,36 @@ export function jointNick(ctx, i) {
   return j?.nick || j?.name || `Joint ${i + 1}`;
 }
 
-let armInFlight = null;
+let armInFlight = null;   // { pair, promise }: the arm request in flight and the pair it is for
 
 /**
  * Make sure torque is on before a motion command: arms silently when relaxed (the server
  * eases any out-of-range joint back in on its own). Resolves true when the arm is holding.
  * The `why` argument is kept for callers; it is only used in the error toast.
+ * Resolves false when another arm (pair) was selected meanwhile, so the caller's follow-up
+ * command (play, pose, set_target...) never lands on the arm the user switched to.
  */
 export function ensureArmed(ctx, why = 'do that') {
   if (ctx.store.state?.torque) return Promise.resolve(true);
   // No follower plugged in: nothing to arm. Stay quiet; the stage and panels already say so.
   if (ctx.store.state?.state === 'ABSENT') return Promise.resolve(false);
-  if (armInFlight) return armInFlight;          // gamepad + click double-trigger guard
-  armInFlight = (async () => {
+  const pair = ctx.pair;
+  const samePair = () => ctx.pair === pair;
+  if (armInFlight?.pair === pair) return armInFlight.promise;   // gamepad + click double-trigger guard
+  const promise = (async () => {
     try {
       await ctx.ws.request({ cmd: 'arm', confirm: true });
-      await waitFor(() => ctx.store.state?.torque, 1500);
-      return !!ctx.store.state?.torque;
+      await waitFor(() => !samePair() || ctx.store.state?.torque, 1500);
+      return samePair() && !!ctx.store.state?.torque;
     } catch (err) {
-      ctx.ui.toast(`Could not ${why}: ${err?.message || err}`, 'error');
+      if (samePair()) ctx.ui.toast(`Could not ${why}: ${err?.message || err}`, 'error');
       return false;
     } finally {
-      armInFlight = null;
+      if (armInFlight?.promise === promise) armInFlight = null;
     }
   })();
-  return armInFlight;
+  armInFlight = { pair, promise };
+  return promise;
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -72,6 +77,7 @@ export default function init(ctx) {
   let tricks = Array.isArray(ctx.store.tricks) ? ctx.store.tricks.slice() : [];
   let selectedId = null;
   let busy = false;              // arming / play request in flight
+  let busySeq = 0;               // bumped on an arm switch: an older request no longer owns `busy`
   let stopPreview = null;
   let wasPlaying = false;
 
@@ -207,6 +213,7 @@ export default function init(ctx) {
     endPreview();
     if (ctx.store.state?.playing && !ctx.store.state?.idle) { ctx.ui.toast('A trick is already playing. Stop it first.', 'warn'); return; }
     busy = true;
+    const seq = busySeq;
     try {
       // The server arms a relaxed arm by itself; ensureArmed just keeps the UI in step.
       if (!(await ensureArmed(ctx, `play "${trick.name}"`))) return;
@@ -214,7 +221,7 @@ export default function init(ctx) {
     } catch (err) {
       ctx.ui.toast(`Could not play: ${err?.message || err}`, 'error');
     } finally {
-      busy = false;
+      if (seq === busySeq) busy = false;
     }
   }
 
@@ -231,13 +238,14 @@ export default function init(ctx) {
     endPreview();
     if (ctx.store.state?.playing && !cur) { ctx.ui.toast('A trick is already playing. Stop it first.', 'warn'); return; }
     busy = true;
+    const seq = busySeq;
     try {
       if (!(await ensureArmed(ctx, 'start idling'))) return;
       await ctx.ws.request(id === null ? { cmd: 'idle_start' } : { cmd: 'idle_start', name: id });
     } catch (err) {
       ctx.ui.toast(`Could not start idling: ${err?.message || err}`, 'error');
     } finally {
-      busy = false;
+      if (seq === busySeq) busy = false;
     }
   }
 
@@ -303,6 +311,22 @@ export default function init(ctx) {
     }
     wasPlaying = !!p;
     if (s.speed_pct !== lastSpeed) { lastSpeed = s.speed_pct; refreshDurations(); }
+  });
+
+  // Another arm was selected: what was playing / idling / arming belongs to the old arm. The
+  // tricks list and the selected tile are not arm-specific and stay.
+  ctx.store.on('pair', () => {
+    busySeq += 1;
+    busy = false;
+    endPreview();
+    wasPlaying = false;
+    lastSpeed = null;
+    statusBar.classList.remove('is-on');
+    hint.hidden = false;
+    progFill.style.width = '0%';
+    progName.textContent = '';
+    root.querySelectorAll('.m-tk-tile.is-playing, .m-tk-tile.is-idling')
+      .forEach((el) => el.classList.remove('is-playing', 'is-idling'));
   });
 
   // A fresh hello (e.g. after a reconnect) carries the current tricks list.
