@@ -473,3 +473,47 @@ def test_websocket_only_from_our_own_page():
         with pytest.raises(Exception):
             with tc.websocket_connect("/ws", headers={"origin": "https://evil.example"}) as ws:
                 ws.receive_json()
+
+
+def test_two_followers_and_no_leader_at_all(rig):
+    """Two followers, no leader plugged in: both are usable, each as its own pair."""
+    rig.plug("COM3", "FA", 12.2)
+    rig.plug("COM5", "FB", 12.1)
+    rig.poll()
+    a, b = rig.lab.pairs["A"], rig.lab.pairs["B"]
+    assert a.leader is None and b.leader is None
+    ca, cb = client("A"), client("B")
+    rig.lab.clients.update({ca, cb})
+
+    def reply(c, req):
+        return [m for m in c.sent if m.get("req") == req][0]
+
+    async def go():
+        for c in (ca, cb):
+            await rig.lab._handle(c, {"cmd": "arm", "req": 1})
+            await rig.lab._handle(c, {"cmd": "play", "name": "wave", "req": 2})
+            assert reply(c, 1)["ok"] and reply(c, 2)["ok"], c.sent
+        assert a.arm.snapshot()["state"] == "PLAYING" and b.arm.snapshot()["state"] == "PLAYING"
+        await rig.lab._handle(cb, {"cmd": "idle_start", "req": 3})
+        assert reply(cb, 3)["ok"] and b.idle is not None and a.idle is None
+        await rig.lab._handle(cb, {"cmd": "jog", "vel": [0.5, 0, 0, 0, 0, 0], "req": 4})
+        assert reply(cb, 4)["ok"]
+        # no leader: teleop / recording say so, nothing breaks
+        for cmd in ("teleop_start", "record_start"):
+            await rig.lab._handle(cb, {"cmd": cmd, "req": cmd})
+            r = reply(cb, cmd)
+            assert r["ok"] is False and "No leader" in r["error"]
+        await rig.lab._handle(cb, {"cmd": "cal_read", "arm": "follower", "req": 5})
+        assert len(reply(cb, 5)["data"]["calibration"]) == 6
+        await rig.lab._handle(cb, {"cmd": "recheck_arms", "req": 6})
+        assert "Follower B: OK" in reply(cb, 6)["data"]["summary"]
+        rig.lab.broadcast_once()
+        fa, fb = frames(ca)[-1], frames(cb)[-1]
+        assert (fa["port"], fb["port"]) == ("COM3", "COM5")
+        assert fa["leader"]["state"] == "ABSENT" and fb["leader"]["state"] == "ABSENT"
+        assert [p["boards"] for p in fb["pairs"]] == [1, 1]
+        h = frames(cb, "hello")[-1] if frames(cb, "hello") else None
+        with rig.lab._as("B"):
+            hb = rig.lab.hello()
+        assert hb["port"] == "COM5" and hb["leader"]["connected"] is False and len(hb["calibration"]) == 6
+    asyncio.run(go())

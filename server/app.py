@@ -480,7 +480,9 @@ class ArmLab:
             n = sum(1 for b in self.boards.values()
                     if b["present"] and b["attached"] and (b.get("pair") or "A") == pid)
             out.append({"id": pid, "follower": snap.get("state"),
-                        "leader": ld.state if ld is not None else "NONE",
+                        "leader": ld.state if ld is not None else (
+                            "ABSENT" if self.leader_wanted and self._list_ports is not None
+                            else "NONE"),
                         "teleop": snap.get("state") == "TELEOP",
                         "playing": (snap.get("playing") or {}).get("name"),
                         "idle": p.idle is not None, "boards": n})
