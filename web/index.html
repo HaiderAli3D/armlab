@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ArmLab</title>
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d0f13'/%3E%3Cpath d='M8 25h16M12 25l3-9 7-5' stroke='%23FF9F1C' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='15' cy='16' r='2.5' fill='%23FFD23F'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="css/modes.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./vendor/three/build/three.module.js",
+      "three/addons/": "./vendor/three/examples/jsm/",
+      "three/examples/jsm/": "./vendor/three/examples/jsm/",
+      "urdf-loader": "./vendor/urdf-loader/src/URDFLoader.js"
+    }
+  }
+  </script>
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <!-- Inline SVG icon sprite (referenced with <use href="#i-...">) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-logo" viewBox="0 0 32 32"><path d="M6 27h20M11 27l4-11 9-6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="15" cy="16" r="3" fill="currentColor"/><path d="M24 10l3-3M24 10l3 2" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><path d="M8 2.5h8l5.5 5.5v8L16 21.5H8L2.5 16V8z" fill="currentColor"/><rect x="7" y="10.6" width="10" height="2.8" rx="1" fill="#fff"/></symbol>
+      <symbol id="i-relax" viewBox="0 0 24 24"><path d="M4 15c3 0 3-4 6-4s3 4 6 4 3-4 4-4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+      <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M6.5 7a7.5 7.5 0 1 0 11 0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="M16 9.5l5 5M21 9.5l-5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.3 9.4a2.8 2.8 0 1 1 3.9 2.6c-.8.4-1.2 1-1.2 1.9v.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="17.2" r="1.25" fill="currentColor"/></symbol>
+      <symbol id="i-show" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 21h8M12 17v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-temp" viewBox="0 0 24 24"><path d="M10 4.5a2 2 0 0 1 4 0v9.2a4 4 0 1 1-4 0z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="17" r="1.8" fill="currentColor"/><path d="M12 15V9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-load" viewBox="0 0 24 24"><path d="M4 18a8 8 0 1 1 16 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 18l4.5-6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="18" r="1.8" fill="currentColor"/></symbol>
+      <symbol id="i-speed" viewBox="0 0 24 24"><path d="M3 13h4l2.5-6 4 12 2.5-6H21" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-drive" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="11" rx="5.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10.5v4M6 12.5h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="15.5" cy="11.2" r="1.2" fill="currentColor"/><circle cx="17.2" cy="13.8" r="1.2" fill="currentColor"/></symbol>
+      <symbol id="i-tricks" viewBox="0 0 24 24"><path d="M12 3l2.4 5.2 5.6.7-4.1 3.9 1 5.6L12 15.7l-4.9 2.7 1-5.6L4 8.9l5.6-.7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+      <symbol id="i-teach" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 6v12M16 6v12" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/></symbol>
+      <symbol id="i-cal" viewBox="0 0 24 24"><path d="M3 17h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M6 17v-3M10 17v-5M14 17v-3M18 17v-5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 4l2 3h-4z" fill="currentColor"/></symbol>
+      <symbol id="i-view" viewBox="0 0 24 24"><path d="M12 4l8 4.5v7L12 20l-8-4.5v-7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M4 8.5l8 4.5 8-4.5M12 13v7" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+      <symbol id="i-orbit" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="4.2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/><path d="M19.5 9.2l1.6-2.3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor"/></symbol>
+      <symbol id="i-square" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/></symbol>
+      <symbol id="i-leader" viewBox="0 0 24 24"><path d="M3 20h6M6 20V13l4-4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 20h6M18 20V13l-4-4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity=".55"/><path d="M10 6h4M12.6 4.4L14.2 6l-1.6 1.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-motors" viewBox="0 0 24 24"><rect x="3" y="7" width="13" height="12" rx="2.2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9.5" cy="7" r="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9.5" cy="7" r=".9" fill="currentColor"/><path d="M16 14h2.5a2.5 2.5 0 0 0 2.5-2.5V8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7 15.5h5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    </defs>
+  </svg>
+
+  <div class="app" id="app">
+    <!-- ============ TOP BAR ============ -->
+    <header class="topbar">
+      <div class="brand">
+        <svg class="brand-mark"><use href="#i-logo"/></svg>
+        <span class="brand-name">Arm<b>Lab</b></span>
+      </div>
+
+      <div class="pair-switch" id="pairSwitch" role="group" aria-label="Which pair of arms" hidden>
+        <button type="button" class="pair-btn" data-pair="A" title="Pair A (leader A drives follower A)">A<i class="pair-busy"></i></button>
+        <button type="button" class="pair-btn" data-pair="B" title="Pair B (leader B drives follower B)">B<i class="pair-busy"></i></button>
+      </div>
+
+      <button class="conn conn-follower" id="conn" data-conn="connecting" title="Follower arm (click for the Arms list)" aria-haspopup="dialog" aria-expanded="false">
+        <span class="conn-dot"></span>
+        <span class="conn-text">
+          <span class="conn-label" id="connLabel">Connecting…</span>
+          <span class="conn-port" id="connPort">SO-101</span>
+        </span>
+      </button>
+
+      <button class="conn conn-leader" id="leaderChip" data-conn="none" title="Leader arm (click for the Arms list)" aria-haspopup="dialog" aria-expanded="false">
+        <span class="conn-dot"></span>
+        <span class="conn-text">
+          <span class="conn-label" id="leaderLabel">No leader</span>
+          <span class="conn-port" id="leaderPort">click to search</span>
+        </span>
+      </button>
+
+      <button class="btn btn-small recheck-btn" id="recheckBtn" title="Look for the arms again and re-check their motors">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>
+        <span>Recheck arms</span>
+      </button>
+
+      <div class="state-pill" id="statePill" data-state="CONNECTING">
+        <span class="state-led"></span><span id="stateText">CONNECTING</span>
+      </div>
+
+      <label class="speed" title="Speed  ( - / = )">
+        <svg class="ic"><use href="#i-speed"/></svg>
+        <span class="speed-label">Speed</span>
+        <input type="range" id="speed" min="10" max="100" step="5" value="40" aria-label="Speed percent">
+        <output id="speedOut" class="speed-out">40%</output>
+      </label>
+
+      <div class="chips">
+        <div class="chip" id="tempChip" data-level="ok" title="Hottest servo">
+          <svg class="ic"><use href="#i-temp"/></svg><span class="chip-val">--</span>
+        </div>
+        <div class="chip" id="loadChip" data-level="ok" title="Highest servo load">
+          <svg class="ic"><use href="#i-load"/></svg><span class="chip-val">--</span>
+        </div>
+      </div>
+
+      <div class="spacer"></div>
+
+      <div class="tool-btns">
+        <button class="icon-btn" id="muteBtn" title="Sound on/off (M)" aria-label="Toggle sound"><svg><use href="#i-sound"/></svg></button>
+        <button class="icon-btn" id="showBtn" title="Show layout (`)" aria-label="Toggle show layout"><svg><use href="#i-show"/></svg></button>
+        <button class="icon-btn" id="helpBtn" title="Help (F1 or ?)" aria-label="Help"><svg><use href="#i-help"/></svg></button>
+      </div>
+
+      <button class="btn btn-leader" id="leaderBtn" hidden aria-pressed="false" title="Leader drives: the follower copies the leader arm (O)">
+        <svg class="ic"><use href="#i-leader"/></svg>
+        <span class="lb-text"><span class="lb-main">LEADER DRIVES</span><span class="lb-sub" id="leaderSub">off</span></span>
+        <kbd>O</kbd>
+      </button>
+      <button class="btn btn-arm" id="armBtn" title="Turn the motors on (safe re-arm)">
+        <svg class="ic"><use href="#i-power"/></svg><span id="armLabel">ARM</span>
+      </button>
+      <button class="btn btn-relax" id="relaxBtn" title="Motors go limp (Backspace)">
+        <svg class="ic"><use href="#i-relax"/></svg><span>RELAX</span>
+      </button>
+      <button class="btn btn-freeze" id="freezeBtn" title="Stop everything and hold (Space / Esc)">
+        <svg class="ic"><use href="#i-stop"/></svg><span>FREEZE</span><kbd>Space</kbd>
+      </button>
+    </header>
+
+    <!-- ============ STAGE (3D twin) ============ -->
+    <main class="stage" id="stage">
+      <div class="twin" id="twin"></div>
+      <div class="stage-loading" id="stageLoading"><span class="spinner"></span>Loading 3D model…</div>
+
+      <div class="stage-hud">
+        <div class="hud-title">Live twin</div>
+        <div class="hud-legend">
+          <span><i class="lg lg-live"></i>Robot</span>
+          <span><i class="lg lg-ghost"></i>Target / preview</span>
+          <span><i class="lg lg-trail"></i>Gripper trail</span>
+          <span id="lgLeader" hidden><i class="lg lg-leader"></i>Leader arm</span>
+        </div>
+      </div>
+
+      <div class="banner" id="banner" hidden>
+        <svg class="ic" id="bannerIcon"><use href="#i-stop"/></svg>
+        <div class="banner-text"><b id="bannerTitle"></b><span id="bannerMsg"></span></div>
+        <button class="btn btn-small" id="bannerBtn" hidden></button>
+      </div>
+
+      <div class="absent-note" id="absentNote" hidden>
+        <svg class="ic"><use href="#i-plug"/></svg>
+        <div><b>Plug in the follower arm</b><span>USB cable and 12 V power. It shows up here by itself.</span></div>
+      </div>
+
+      <div class="offline" id="offline">
+        <span class="spinner"></span>
+        <div><b>Connecting to the ArmLab server…</b><span>Showing the twin at its default pose until live data arrives.</span></div>
+      </div>
+
+      <div class="playbar" id="playbar" hidden>
+        <svg class="ic"><use href="#i-play"/></svg>
+        <span class="playbar-name" id="playName"></span>
+        <div class="playbar-track"><div class="playbar-fill" id="playFill"></div></div>
+        <button class="btn btn-small" id="playStop"><svg class="ic"><use href="#i-square"/></svg>Stop</button>
+      </div>
+
+
+      <div class="view-btns">
+        <button class="icon-btn" id="leaderTwinBtn" title="Show / hide the leader arm in 3D" aria-pressed="true" hidden><svg><use href="#i-leader"/></svg></button>
+        <button class="icon-btn" id="orbitBtn" title="Idle auto-orbit on/off" aria-pressed="true"><svg><use href="#i-orbit"/></svg></button>
+        <button class="icon-btn" id="viewBtn" title="Reset camera"><svg><use href="#i-view"/></svg></button>
+      </div>
+    </main>
+
+    <!-- ============ JOINT RAIL ============ -->
+    <aside class="rail" id="rail" aria-label="Joints"></aside>
+
+    <!-- ============ MODE DOCK ============ -->
+    <section class="dock" id="dock">
+      <nav class="tabs" role="tablist">
+        <button role="tab" class="tab" data-tab="drive" aria-selected="true"><svg><use href="#i-drive"/></svg>Drive</button>
+        <button role="tab" class="tab" data-tab="tricks" aria-selected="false"><svg><use href="#i-tricks"/></svg>Tricks</button>
+        <button role="tab" class="tab" data-tab="teach" aria-selected="false"><svg><use href="#i-teach"/></svg>Teach</button>
+        <button role="tab" class="tab" data-tab="calibrate" aria-selected="false"><svg><use href="#i-cal"/></svg>Calibrate</button>
+        <button role="tab" class="tab" data-tab="motors" aria-selected="false"><svg><use href="#i-motors"/></svg>Motors</button>
+        <span class="tabs-hint"><kbd>Tab</kbd> switch</span>
+      </nav>
+      <div class="panels">
+        <div class="panel" role="tabpanel" id="mount-drive" data-panel="drive"></div>
+        <div class="panel" role="tabpanel" id="mount-tricks" data-panel="tricks" hidden></div>
+        <div class="panel" role="tabpanel" id="mount-teach" data-panel="teach" hidden></div>
+        <div class="panel" role="tabpanel" id="mount-calibrate" data-panel="calibrate" hidden></div>
+        <div class="panel" role="tabpanel" id="mount-motors" data-panel="motors" hidden></div>
+      </div>
+    </section>
+  </div>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <div class="freeze-flash" id="freezeFlash"></div>
+
+  <!-- Confirm dialog (ui.confirm) -->
+  <div class="modal-backdrop" id="modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <h2 id="modalTitle"></h2>
+      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="modalCancel">Cancel</button>
+        <button class="btn btn-primary" id="modalOk">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Help overlay -->
+  <div class="modal-backdrop help" id="help" hidden>
+    <div class="modal help-card" role="dialog" aria-label="Keyboard help">
+      <h2>Keyboard</h2>
+      <div class="help-grid">
+        <section>
+          <h3>Move joints</h3>
+          <ul id="helpJog"></ul>
+          <p class="help-note">Hold <kbd>Shift</kbd> for fine moves. <kbd>1</kbd>–<kbd>6</kbd> pick a joint, then use the arrow keys.</p>
+        </section>
+        <section>
+          <h3>Safety</h3>
+          <ul>
+            <li><kbd>Space</kbd> or <kbd>Esc</kbd><span>FREEZE: stop and hold</span></li>
+            <li><kbd>Backspace</kbd> or <span class="kbd-like">RELAX</span><span>motors go limp</span></li>
+            <li><span class="kbd-like">ARM</span><span>motors on, safely</span></li>
+          </ul>
+          <h3>Speed &amp; poses</h3>
+          <ul>
+            <li><kbd>-</kbd> <kbd>=</kbd><span>slower / faster</span></li>
+            <li><kbd>Home</kbd><span>home pose</span></li>
+            <li><kbd>End</kbd><span>rest pose</span></li>
+          </ul>
+        </section>
+        <section>
+          <h3>Modes</h3>
+          <ul>
+            <li><kbd>Tab</kbd><span>next tab</span></li>
+            <li><kbd>O</kbd><span>leader drives on / off</span></li>
+            <li><kbd>P</kbd><span>play</span></li>
+            <li><kbd>K</kbd><span>add keyframe (Teach / leader)</span></li>
+            <li><kbd>L</kbd><span>loop (Teach)</span></li>
+            <li><kbd>Delete</kbd><span>remove keyframe</span></li>
+          </ul>
+          <h3>Screen</h3>
+          <ul>
+            <li><kbd>`</kbd><span>big "show" layout</span></li>
+            <li><kbd>M</kbd><span>sound on / off</span></li>
+            <li><kbd>F1</kbd> <kbd>?</kbd><span>this help</span></li>
+          </ul>
+        </section>
+      </div>
+      <div class="modal-actions"><button class="btn btn-primary" id="helpClose">Got it</button></div>
+    </div>
+  </div>
+</body>
+</html>

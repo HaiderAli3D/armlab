@@ -1,0 +1,38 @@
+name: Build installer
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install packages
+        run: pip install -r requirements.txt
+      - name: Tests
+        run: python -m pytest server/tests -q
+      - name: Build the installer zip
+        run: python tools/build_installer.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ArmLab-Installer
+          path: dist/ArmLab-Installer.zip
+      - name: Publish as the "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver="$(git log -1 --format='%cd %h' --date=format:'%Y-%m-%d %H:%M')"
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest dist/ArmLab-Installer.zip \
+            --title "ArmLab installer ($ver)" \
+            --notes "Built automatically from commit ${GITHUB_SHA}." \
+            --target "${GITHUB_SHA}"

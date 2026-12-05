@@ -1,0 +1,151 @@
+[
+  {"id": "home", "name": "Home", "icon": "home", "desc": "Every joint to the middle of its range", "builtin": true, "keyframes": [
+    {"pose": [0, 0, 0, 0, 0], "grip": 30, "t": 1.2}
+  ]},
+  {"id": "ready", "name": "Ready", "icon": "ready", "desc": "Ready pose, safe above the table", "builtin": true, "keyframes": [
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.9}
+  ]},
+  {"id": "rest", "name": "Rest", "icon": "rest", "desc": "Fold up to the resting pose", "builtin": true, "keyframes": [
+    {"pose": [4, -70, 88, 36, 0], "grip": 5, "t": 1.5}
+  ]},
+  {"id": "wave", "name": "Wave hello", "icon": "wave", "desc": "Says hi with a wrist wiggle", "builtin": true, "keyframes": [
+    {"pose": [0, -30, 40, -20, 0], "grip": 60, "t": 0.72},
+    {"pose": [null, null, null, null, 30], "grip": null, "t": 0.24},
+    {"pose": [null, null, null, null, -30], "grip": null, "t": 0.36},
+    {"pose": [null, null, null, null, 30], "grip": null, "t": 0.36},
+    {"pose": [null, null, null, null, -30], "grip": null, "t": 0.36},
+    {"pose": [null, null, null, null, 0], "grip": null, "t": 0.24},
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.72}
+  ]},
+  {"id": "nod", "name": "Nod yes", "icon": "nod", "desc": "Nods its wrist: yes!", "builtin": true, "keyframes": [
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6},
+    {"pose": [null, null, null, 20, null], "grip": null, "t": 0.24},
+    {"pose": [null, null, null, -10, null], "grip": null, "t": 0.24},
+    {"pose": [null, null, null, 20, null], "grip": null, "t": 0.24},
+    {"pose": [null, null, null, -10, null], "grip": null, "t": 0.24},
+    {"pose": [null, null, null, 0, null], "grip": null, "t": 0.24}
+  ]},
+  {"id": "shake", "name": "Shake no", "icon": "shake", "desc": "Shakes its base: no!", "builtin": true, "keyframes": [
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6},
+    {"pose": [-15, null, null, null, null], "grip": null, "t": 0.24},
+    {"pose": [15, null, null, null, null], "grip": null, "t": 0.36},
+    {"pose": [-15, null, null, null, null], "grip": null, "t": 0.36},
+    {"pose": [15, null, null, null, null], "grip": null, "t": 0.36},
+    {"pose": [0, null, null, null, null], "grip": null, "t": 0.24}
+  ]},
+  {"id": "bow", "name": "Bow", "icon": "bow", "desc": "Takes a polite bow", "builtin": true, "keyframes": [
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6},
+    {"pose": [0, 20, 25, 25, 0], "grip": 30, "t": 0.9},
+    {"pose": null, "grip": null, "t": 0.6},
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.9}
+  ]},
+  {"id": "look_around", "name": "Look around", "icon": "look", "desc": "Scans the room left and right", "builtin": true, "keyframes": [
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6},
+    {"pose": [-45, -15, 15, -10, 0], "grip": null, "t": 0.9},
+    {"pose": [-45, -15, 15, 10, 0], "grip": null, "t": 0.36},
+    {"pose": [45, -15, 15, 10, 0], "grip": null, "t": 1.5},
+    {"pose": [45, -15, 15, -10, 0], "grip": null, "t": 0.36},
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.9}
+  ]},
+  {"id": "chomp", "name": "Chomp", "icon": "chomp", "desc": "Snaps the gripper like a hungry crocodile", "builtin": true, "keyframes": [
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6},
+    {"pose": null, "grip": 70, "t": 0.24},
+    {"pose": null, "grip": 15, "t": 0.18},
+    {"pose": null, "grip": 70, "t": 0.18},
+    {"pose": null, "grip": 15, "t": 0.18},
+    {"pose": null, "grip": 70, "t": 0.18},
+    {"pose": null, "grip": 30, "t": 0.24}
+  ]},
+  {"id": "dance", "name": "Dance", "icon": "dance", "desc": "A little robot boogie", "builtin": true, "keyframes": [
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6},
+    {"pose": [20, -10, 10, 15, 30], "grip": 60, "t": 0.36},
+    {"pose": [-20, -20, 20, -15, -30], "grip": 20, "t": 0.36},
+    {"pose": [20, -10, 10, 15, 30], "grip": 60, "t": 0.36},
+    {"pose": [-20, -20, 20, -15, -30], "grip": 20, "t": 0.36},
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.48}
+  ]},
+  {"id": "stretch", "name": "Stretch", "icon": "stretch", "desc": "Reaches up for a big stretch", "builtin": true, "keyframes": [
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6},
+    {"pose": [0, -35, -25, -20, 0], "grip": 80, "t": 1.2},
+    {"pose": null, "grip": null, "t": 0.48},
+    {"pose": [0, -35, -25, -20, 25], "grip": 80, "t": 0.36},
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.2}
+  ]},
+  {"id": "tada", "name": "Ta-da!", "icon": "tada", "desc": "Shows off with a flourish", "builtin": true, "keyframes": [
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6},
+    {"pose": [30, -20, -30, 0, 0], "grip": 90, "t": 0.72},
+    {"pose": [null, null, null, 10, null], "grip": null, "t": 0.18},
+    {"pose": [null, null, null, 0, null], "grip": null, "t": 0.18},
+    {"pose": null, "grip": null, "t": 0.48},
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.72}
+  ]},
+  {"id": "pick_place", "name": "Pick & place", "icon": "pick", "desc": "Picks something up on the right, puts it down on the left", "builtin": true, "keyframes": [
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6},
+    {"pose": null, "grip": 80, "t": 0.36},
+    {"pose": [-30, 10, 20, 30, 0], "grip": null, "t": 0.9},
+    {"pose": [-30, 20, 15, 35, 0], "grip": null, "t": 0.6},
+    {"pose": null, "grip": 20, "t": 0.48},
+    {"pose": [-30, 0, 20, 25, 0], "grip": null, "t": 0.6},
+    {"pose": [30, 0, 20, 25, 0], "grip": null, "t": 1.2},
+    {"pose": [30, 20, 15, 35, 0], "grip": null, "t": 0.6},
+    {"pose": null, "grip": 80, "t": 0.36},
+    {"pose": [30, 0, 20, 25, 0], "grip": null, "t": 0.48},
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.9}
+  ]},
+  {"id": "idle_breathe", "name": "Breathe", "icon": "wiggle", "idle": true, "desc": "Slow, calm breathing", "builtin": true,
+   "keyframes": [
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
+    {"pose": [null, -21, 22, -4, null], "grip": null, "t": 2.6},
+    {"pose": [null, -15, 15, 0, null], "grip": null, "t": 2.8},
+    {"pose": null, "grip": null, "t": 0.6}
+  ]},
+  {"id": "idle_look", "name": "Look about", "icon": "eye", "idle": true, "desc": "Looks slowly around the room", "builtin": true,
+   "keyframes": [
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
+    {"pose": [-28, -17, 17, -6, 0], "grip": null, "t": 3.2},
+    {"pose": null, "grip": null, "t": 1.2},
+    {"pose": [22, -15, 15, 6, 0], "grip": null, "t": 4.2},
+    {"pose": null, "grip": null, "t": 1.0},
+    {"pose": [0, -15, 15, 0, 0], "grip": null, "t": 2.6},
+    {"pose": null, "grip": null, "t": 1.0}
+  ]},
+  {"id": "idle_sway", "name": "Sway", "icon": "dance", "idle": true, "desc": "Rocks gently from side to side", "builtin": true,
+   "keyframes": [
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
+    {"pose": [-10, -15, 15, 0, 14], "grip": null, "t": 2.0},
+    {"pose": [10, -15, 15, 0, -14], "grip": null, "t": 3.2},
+    {"pose": [-10, -15, 15, 0, 14], "grip": null, "t": 3.2},
+    {"pose": [0, -15, 15, 0, 0], "grip": null, "t": 2.0}
+  ]},
+  {"id": "idle_curious", "name": "Curious", "icon": "search", "idle": true, "desc": "Tilts its head and has a think", "builtin": true,
+   "keyframes": [
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
+    {"pose": [8, -19, 20, -10, 24], "grip": 45, "t": 2.2},
+    {"pose": null, "grip": null, "t": 1.6},
+    {"pose": [-8, -19, 20, -10, -24], "grip": 30, "t": 2.8},
+    {"pose": null, "grip": null, "t": 1.6},
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 2.2},
+    {"pose": null, "grip": null, "t": 0.8}
+  ]},
+  {"id": "idle_sleepy", "name": "Sleepy", "icon": "rest", "idle": true, "desc": "Nods off, then wakes up again", "builtin": true,
+   "keyframes": [
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
+    {"pose": [0, -10, 26, 22, 0], "grip": 20, "t": 4.0},
+    {"pose": null, "grip": null, "t": 2.5},
+    {"pose": [0, -8, 30, 28, 0], "grip": null, "t": 2.0},
+    {"pose": null, "grip": null, "t": 1.5},
+    {"pose": [0, -17, 14, -4, 0], "grip": 35, "t": 1.4},
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.2},
+    {"pose": null, "grip": null, "t": 1.5}
+  ]},
+  {"id": "idle_fidget", "name": "Fidget", "icon": "hand", "idle": true, "desc": "Opens and closes its gripper, bored", "builtin": true,
+   "keyframes": [
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
+    {"pose": [null, null, null, 6, 10], "grip": 55, "t": 1.4},
+    {"pose": null, "grip": 28, "t": 1.2},
+    {"pose": [null, null, null, 6, -10], "grip": 55, "t": 1.4},
+    {"pose": null, "grip": 28, "t": 1.2},
+    {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.4},
+    {"pose": null, "grip": null, "t": 2.0}
+  ]}
+]

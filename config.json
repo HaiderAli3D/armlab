@@ -1,0 +1,176 @@
+{
+  "port": "auto",
+  "follower": {
+    "port": "auto",
+    "usb_serial": "5C94086722"
+  },
+  "leader": {
+    "port": "auto",
+    "usb_serial": "5B90151232",
+    "enabled": true,
+    "loop_hz": 100,
+    "stale_ms": 150
+  },
+  "known_boards": {
+    "5C94086722": "follower",
+    "5B90151232": "leader"
+  },
+  "baud": 1000000,
+  "usb_vids": [
+    "1A86",
+    "0403",
+    "10C4"
+  ],
+  "loop_hz": 50,
+  "broadcast_hz": 30,
+  "speed_default_pct": 100,
+  "speed_max_pct": 100,
+  "max_joint_speed_dps": 240,
+  "max_gripper_speed_pps": 300,
+  "rearm_speed_dps": 60,
+  "soft_margin_frac": 0.03,
+  "gripper_min_pct_tricks": 15,
+  "load_warn_pct": 50,
+  "load_crit_pct": 75,
+  "load_crit_secs": 1.5,
+  "load_autofreeze": false,
+  "heartbeat_timeout_s": 0.3,
+  "leader_map": [
+    {
+      "scale": 1,
+      "offset": 0
+    },
+    {
+      "scale": 1,
+      "offset": 0
+    },
+    {
+      "scale": 1,
+      "offset": 0
+    },
+    {
+      "scale": 1,
+      "offset": 0
+    },
+    {
+      "scale": 1,
+      "offset": 0
+    },
+    {
+      "scale": 1,
+      "offset": 0
+    }
+  ],
+  "teleop_catchup_tol_deg": 3,
+  "record_hz": 10,
+  "rest_pose": {
+    "pose": [
+      4,
+      -70,
+      88,
+      36,
+      0
+    ],
+    "grip": 5
+  },
+  "ready_pose": {
+    "pose": [
+      0,
+      -15,
+      15,
+      0,
+      0
+    ],
+    "grip": 30
+  },
+  "joints": [
+    {
+      "id": 1,
+      "name": "shoulder_pan",
+      "nick": "Base rotation",
+      "color": "#FF5A5F",
+      "keys": [
+        "q",
+        "a"
+      ],
+      "dir": 1,
+      "urdf_joint": "shoulder_pan",
+      "full_turn": false
+    },
+    {
+      "id": 2,
+      "name": "shoulder_lift",
+      "nick": "Shoulder lift",
+      "color": "#FF9F1C",
+      "keys": [
+        "w",
+        "s"
+      ],
+      "dir": 1,
+      "urdf_joint": "shoulder_lift",
+      "full_turn": false
+    },
+    {
+      "id": 3,
+      "name": "elbow_flex",
+      "nick": "Elbow",
+      "color": "#FFD23F",
+      "keys": [
+        "e",
+        "d"
+      ],
+      "dir": 1,
+      "urdf_joint": "elbow_flex",
+      "full_turn": false
+    },
+    {
+      "id": 4,
+      "name": "wrist_flex",
+      "nick": "Wrist flex",
+      "color": "#3DDC97",
+      "keys": [
+        "r",
+        "f"
+      ],
+      "dir": 1,
+      "urdf_joint": "wrist_flex",
+      "full_turn": false
+    },
+    {
+      "id": 5,
+      "name": "wrist_roll",
+      "nick": "Wrist roll",
+      "color": "#4D9DE0",
+      "keys": [
+        "t",
+        "g"
+      ],
+      "dir": 1,
+      "urdf_joint": "wrist_roll",
+      "full_turn": true
+    },
+    {
+      "id": 6,
+      "name": "gripper",
+      "nick": "Gripper",
+      "color": "#B983FF",
+      "keys": [
+        "y",
+        "h"
+      ],
+      "dir": 1,
+      "urdf_joint": "gripper",
+      "full_turn": false
+    }
+  ],
+  "_notes": {
+    "degrees": "All joint angles in the API, tricks and poses are LeRobot DEGREES convention: (raw - (min+max)/2) * 360/4096, measured on the servo. 'dir' is ONLY used by the 3D twin to map servo direction to URDF direction.",
+    "rest_pose": "Derived from the arm's measured folded resting pose, pulled inside the soft range.",
+    "leader": "Arms are detected live while the app runs (PROTOCOL.md 'Board detection & hot-plug'). known_boards maps a board's USB serial to its role (follower | leader | ignore); new boards are identified by their motor voltage (leader ~5 V, follower ~12 V) and remembered here. follower.usb_serial / leader.usb_serial are legacy (migrated into known_boards). 'port' (top level) is the legacy follower port. A board known as the leader is never driven. leader_map: follower = leader*scale + offset per joint (user units). See PROTOCOL.md 'Leader arm'."
+  },
+  "range_slack_frac": 0.05,
+  "range_slack_ticks": 50,
+  "board_pairs": {
+    "5C94086722": "A"
+  }
+}

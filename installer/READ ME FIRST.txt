@@ -1,0 +1,50 @@
+ArmLab - one-click install
+==========================
+
+You need wifi for the first install (it downloads about 40 MB).
+The install itself needs no admin rights. Your arm can be plugged in or not.
+
+
+WINDOWS
+-------
+1. Right-click the zip > "Extract All..." > Extract.
+2. Open the extracted folder and double-click "Install ArmLab - Windows".
+   If a blue "Windows protected your PC" box appears: click "More info" > "Run anyway".
+3. Wait for the browser to open. Keep the black window open while you use ArmLab.
+
+Next time: double-click "ArmLab" on your Desktop.
+
+
+MAC
+---
+1. Double-click the zip to extract it (Safari may have done this already).
+2. Double-click "Install ArmLab - Mac".
+   If the Mac says it "cannot be opened" or "could not verify" it:
+     - Click "Done" (or "OK").
+     - Open System Settings > Privacy & Security, scroll down, click "Open Anyway",
+       then double-click the installer again and click "Open Anyway" / "Open".
+       (Newer Macs ask for your Mac login password here.)
+     - (Older macOS: right-click the installer > Open > Open.)
+   If the Mac asks to let Terminal use your Downloads or Desktop folder, click "Allow".
+3. Wait for the browser to open. Keep the Terminal window open while you use ArmLab.
+
+Next time: double-click "ArmLab" on your Desktop.
+
+Still stuck on a Mac, or no admin password (work or school Mac)? Open Terminal
+(Spotlight: type Terminal), type   bash   and a space, drag "Install ArmLab - Mac"
+into the Terminal window, then press Enter.
+
+Clicked "Don't Allow" by mistake, or see "Operation not permitted"? In Finder, drag
+the ArmLab-Installer folder out of Downloads into your home folder (Go > Home),
+then run the installer from there.
+
+
+GOOD TO KNOW
+------------
+- No arm plugged in? ArmLab still opens. Plug the arm in and ArmLab finds it;
+  if it doesn't, double-click "ArmLab" again.
+- Double-clicking "ArmLab" while it is already open restarts it (fixes most hiccups).
+- To stop ArmLab, close its window. (Support the arm and press RELAX first.)
+- Run the installer again any time to repair or update. Your calibration, arm settings
+  and saved tricks are kept.
+- Installed in: Windows  %LOCALAPPDATA%\ArmLab      Mac  ~/ArmLab

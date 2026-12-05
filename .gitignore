@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+
+# Build outputs
+dist/
+ArmLab.exe
+*.tmp
+
+# This computer's own data (never shipped, never committed)
+calibration/*
+!calibration/.gitkeep
+tricks/user/*
+!tricks/user/.gitkeep

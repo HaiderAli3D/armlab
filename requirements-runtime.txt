@@ -1,0 +1,6 @@
+# What ArmLab needs to run (the one-click installer installs exactly this).
+# websockets is required: uvicorn needs a WebSocket library to serve /ws.
+pyserial>=3.5
+fastapi>=0.110
+uvicorn>=0.29
+websockets>=12

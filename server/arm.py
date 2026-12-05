@@ -1,0 +1,1294 @@
+"""Arm controller: the ONLY user of the servo bus (PROTOCOL.md invariant 6).
+
+A loop thread runs at config.loop_hz. Each cycle it
+  1. runs queued commands (anything that touches the bus or changes motion state),
+  2. sync-reads Present_Position..Present_Current (one 15-byte block per servo),
+  3. applies the safety watchdogs (jog watchdog, optional load auto-freeze; no temperature
+     handling: the servo firmware has its own over-temperature cutoff),
+  4. integrates the commanded target (jog / set_target / trick playback) with speed limits,
+  5. clamps every goal to the soft range in raw ticks and sync-writes Goal_Position.
+
+Public methods are thread-safe; methods that need the bus are executed inside the loop thread
+(via a queue) and block the caller until done. Units follow PROTOCOL.md: joints 0..4 in degrees
+from the calibrated middle, gripper (index 5) in % open.
+"""
+from __future__ import annotations
+
+import copy
+import math
+import queue
+import threading
+import time
+from collections import deque
+from concurrent.futures import Future
+from typing import Callable, Protocol
+
+from .feetech import REG, decode_sm, encode_sm
+
+STEPS_PER_DEG = 4096.0 / 360.0
+GRIPPER = 5
+N = 6
+
+# Re-arm: Acceleration register units are ~8.7 deg/s^2, 10 -> ~87 deg/s^2 (gentle).
+REARM_ACCEL = 10
+NORMAL_ACCEL = 40
+NORMAL_GOAL_SPEED = 0          # 0 = servo max; the controller itself rate-limits the targets
+REARM_SETTLE_TICKS = 12        # re-arm is "done" when every joint is this close to its goal
+REARM_MAX_S = 30.0             # ...or after this long, whatever happens
+JOG_LEAD_S = 0.3               # a jog target never runs further than this ahead of the joint
+# Playback rate net: the Player already stretches segments so the eased peak velocity stays
+# within max speed x speed_pct; this small factor only absorbs rounding.
+PLAY_SPEED_CAP = 1.1
+SERVO_STALE_CYCLES = 3         # a servo silent this many cycles: its reading is marked unknown
+NO_REPLY_FAULT_CYCLES = 15     # ~0.3 s with a servo (or all of them) not answering -> FAULT
+MAX_REC_FRAMES = 3000          # recording from the leader: 5 min at 10 Hz
+EEPROM_CONFIG = {              # applied to every servo on connect (only if different)
+    "Return_Delay_Time": 0,
+    "P_Coefficient": 16,
+    "I_Coefficient": 0,
+    "D_Coefficient": 32,
+}
+GRIPPER_EEPROM_CONFIG = {      # LeRobot-style gripper protection
+    "Max_Torque_Limit": 500,
+    "Protection_Current": 250,
+    "Overload_Torque": 25,
+}
+
+# The 15-byte status block starting at Present_Position (56).
+BLOCK_ADDR, BLOCK_LEN = REG["Present_Position"][0], 15
+
+
+class PlayerLike(Protocol):
+    """What Arm needs from tricks.Player (see PROTOCOL.md).
+
+    Constructed as Player(keyframes, start_pose, speed_pct, grip_floor) with start_pose the
+    current pose in user units (6 values). sample(dt) is called once per control cycle with the
+    seconds elapsed since the previous call and returns (pose6 | None, progress 0..1);
+    pose None means the trick is finished. Entries of pose6 may be None (= keep).
+    """
+
+    def sample(self, dt: float) -> tuple[list[float | None] | None, float]: ...
+
+
+class ArmError(Exception):
+    """A command was refused (wrong state, invalid input). Message is UI-friendly."""
+
+
+# Motor setup (PROTOCOL.md "Motor setup"): the arm is connected but its servo IDs need work.
+SETUP_STATES = ("NEEDS_SETUP", "MOTOR_SETUP")
+NUMBER_FIRST = "Number the motors first (Motors tab)"
+# Hot-plug (PROTOCOL.md "Board detection & hot-plug"): no follower board plugged in.
+PLUG_FOLLOWER = "Plug in the follower arm"
+RETRY_S = 2.0                  # FAULT auto-retry period (when auto_retry is on)
+FULL_CHECK_S = 10.0            # a retry re-runs the full bus check at least this often
+
+
+class Arm:
+    def __init__(self, bus, config: dict, clock: Callable[[], float] = time.monotonic,
+                 player_factory: Callable[..., PlayerLike] | None = None):
+        self.bus = bus
+        self.cfg = config
+        self.clock = clock
+        self._player_factory = player_factory
+        joints = config["joints"]
+        self.ids = [int(j["id"]) for j in joints]
+        self.names = [j.get("nick") or j.get("name") or f"joint {k + 1}" for k, j in enumerate(joints)]
+        self.loop_hz = float(config.get("loop_hz", 50))
+        self.margin = float(config.get("soft_margin_frac", 0.03))
+
+        self._lock = threading.RLock()
+        self._q: queue.Queue = queue.Queue()
+        self._thread: threading.Thread | None = None
+        self._running = False
+
+        # calibration (raw ticks, read from the servos on connect)
+        self.lim = [(0, 4095)] * N
+        self.offset = [0] * N
+        # live readings
+        self.raw: list[int | None] = [None] * N
+        self.vel = [0] * N
+        self.load = [0.0] * N
+        self.volt = [0.0] * N
+        self.temp = [0] * N
+        self.current_ma = [0.0] * N
+        self.moving = [False] * N
+        self.torque = [0] * N            # last value written / read back per servo
+        # control state
+        self.state = "DISCONNECTED"
+        self.cmd: list[float] = [2048.0] * N       # commanded target (raw, float)
+        self.goal: list[float | None] = [None] * N  # set_target destination (raw)
+        self.goal_sent: list[int | None] = [None] * N
+        self.jog_vel = [0.0] * N
+        self.speed_pct = float(config.get("speed_default_pct", 100))
+        self.player: PlayerLike | None = None
+        self.play_name: str | None = None
+        self.play_progress = 0.0
+        self._play_loop: tuple | None = None       # (keyframes, interp) of a looping trick
+        self.last_hb = clock()
+        self.alerts: list[str] = []
+        self.rearm_preview: list[dict] | None = None
+        self.fault_msg: str | None = None
+        self.setup_summary: dict | None = None   # ScanResult while NEEDS_SETUP
+        self._rearm_since: float | None = None
+        self._config_pending = False
+        self._load_since: list[float | None] = [None] * N
+        self._at_limit = [False] * N
+        self._miss = [0] * N              # consecutive sync-read misses per servo
+        self.full_turn = [bool(j.get("full_turn", False)) for j in joints]
+        self.last_jog = clock()           # last jog message: the jog watchdog's own heartbeat
+        self._last_cycle: float | None = None
+        self._t0 = clock()
+        self._events: deque = deque(maxlen=200)
+        self.on_event: Callable[[dict], None] | None = None   # called from the loop thread
+        # teleop (leader drives) + recording
+        self.leader = None                # Leader object while in TELEOP (read via frame() only)
+        self.tele_phase = "catchup"
+        self.tele_stale = False
+        self.tele_err: float | None = None
+        self._tele_stale_since: float | None = None
+        self.recording = False
+        self.rec_buf: list[list[float]] = []
+        self._rec_last: float | None = None
+        # hot-plug (set by app.py; tests leave them off)
+        self.auto_retry = False           # FAULT: reconnect by itself every RETRY_S
+        self.expect_role: str | None = None   # "follower": check motor voltage before writing
+        self.wrong_role: str | None = None    # the voltage check found another arm's board
+        self.board_volt: float | None = None  # median motor voltage seen on connect
+        self._last_try: float | None = None
+        self._last_missing: list[int] | None = None
+        self._last_scan: float | None = None
+        self._retrying = False
+        if getattr(type(bus), "absent", False):
+            self.state = "ABSENT"
+        self._snap: dict = {}
+        self._publish()
+
+    # ============================================================================ lifecycle
+    def start(self) -> None:
+        """Spawn the loop thread; it connects first (initial state RELAXED, torque untouched
+        unless it was already on, see _do_connect)."""
+        if self._thread is not None:
+            return
+        self._running = True
+        self._thread = threading.Thread(target=self._loop, name="arm-loop", daemon=True)
+        self._thread.start()
+
+    def stop(self, relax: bool = False) -> None:
+        """Stop the loop. Freezes (holds) or relaxes first, then closes the bus."""
+        try:
+            self._submit(self._do_relax if relax else (lambda: self._do_freeze(None, quiet=True)),
+                         timeout=2.0)
+        except Exception:
+            pass
+        self._running = False
+        if self._thread is not None and self._thread is not threading.current_thread():
+            self._thread.join(timeout=2.0)
+        self._thread = None
+        try:
+            self.bus.close()
+        except Exception:
+            pass
+
+    def _loop(self) -> None:
+        self._run_cmd(self._do_connect, None)
+        period = 1.0 / self.loop_hz
+        nxt = time.perf_counter()
+        while self._running:
+            self.tick()
+            nxt += period
+            delay = nxt - time.perf_counter()
+            if delay > 0:
+                time.sleep(delay)
+            elif delay < -period:      # fell behind (e.g. long run_exclusive): don't burst
+                nxt = time.perf_counter()
+
+    # ============================================================================ commands
+    def _submit(self, fn: Callable, timeout: float | None = 2.0):
+        """Run fn inside the controller thread and return its result (re-raising errors).
+        With no loop thread (tests, or before start()) the caller acts as the controller."""
+        if self._thread is None or threading.current_thread() is self._thread:
+            fut: Future = Future()
+            self._run_cmd(fn, fut)
+            return fut.result()
+        fut = Future()
+        self._q.put((fn, fut))
+        return fut.result(timeout=timeout)
+
+    def _run_cmd(self, fn, fut: Future | None) -> None:
+        try:
+            res = fn()
+        except OSError as e:          # serial trouble -> FAULT, and tell the caller
+            if self.state in SETUP_STATES:   # motor setup: report it, don't fault
+                if fut:
+                    fut.set_exception(ArmError(f"serial error: {e}"))
+                self._publish()
+                return
+            self._fault(e)
+            if fut:
+                fut.set_exception(ArmError(f"serial error: {e}"))
+            return
+        except BaseException as e:
+            if fut:
+                fut.set_exception(e)
+            return
+        finally:
+            self._publish()   # state frames reflect the command immediately
+        if fut:
+            fut.set_result(res)
+
+    def connect(self) -> None:
+        self._submit(self._do_connect, timeout=5.0)
+
+    def reconnect(self) -> None:
+        self._submit(self._do_reconnect, timeout=5.0)
+
+    def jog(self, vel) -> None:
+        """6 values in -1..1 (fraction of max speed). Stays active until changed or until the
+        jog messages stop (jog watchdog). Also counts as a heartbeat. Does not arm by itself:
+        callers that want "jog while relaxed arms first" call ensure_armed() (see app.py)."""
+        v = []
+        for k in range(N):
+            x = float(vel[k]) if k < len(vel) and vel[k] is not None else 0.0
+            v.append(0.0 if not math.isfinite(x) else max(-1.0, min(1.0, x)))
+        with self._lock:
+            self.jog_vel = v
+            now = self.clock()
+            self.last_hb = now
+            # Invariant 4 for jogs keys off jog messages only: the client that started a jog
+            # re-sends it with every heartbeat, so another tab's plain {"cmd":"hb"} can never
+            # keep a stalled tab's jog alive.
+            self.last_jog = now
+
+    def heartbeat(self) -> None:
+        with self._lock:
+            self.last_hb = self.clock()
+
+    def set_speed(self, pct) -> float:
+        hi = float(self.cfg.get("speed_max_pct", 100))
+        with self._lock:
+            self.speed_pct = max(10.0, min(hi, float(pct)))
+            return self.speed_pct
+
+    def set_target(self, pose) -> None:
+        """pose: 6 values in user units, None = keep. Cancels jog / playback."""
+        self._submit(lambda: self._do_set_target(pose))
+
+    def freeze(self) -> None:
+        try:
+            self._submit(lambda: self._do_freeze("Frozen"))
+        except TimeoutError:
+            pass
+
+    def relax(self) -> None:
+        self._submit(self._do_relax)
+
+    def arm(self, confirm: bool = True) -> dict:
+        """Torque on. ``confirm`` is accepted for compatibility and ignored: arming never asks
+        any more (out-of-range joints are eased back in at rearm_speed_dps)."""
+        return self._submit(self._do_arm)
+
+    def ensure_armed(self) -> bool:
+        """Arm if relaxed/teaching (no-op when already holding). Returns True if it armed."""
+        return self._submit(self._auto_arm)
+
+    def play(self, keyframes, name: str = "trick", interp: str = "cosine", loop: bool = False,
+             guard=None) -> None:
+        """loop=True: when the trick ends it starts again from where the arm is (idle
+        animations); no trick_done event until something else stops it. ``guard``: checked on
+        the controller thread right before the trick starts (False -> ArmError, nothing moves)."""
+        def go():
+            if guard is not None and not guard():
+                raise ArmError("cancelled")
+            self._do_play(keyframes, name, interp, loop)
+        self._submit(go)
+
+    def stop_play(self) -> None:
+        self._submit(lambda: self._do_freeze(None, quiet=True, tele_reason="stop"))
+
+    # ---- teleop (PROTOCOL.md "Leader arm")
+    def teleop_start(self, leader) -> dict:
+        """Leader drives: auto-arm, catch up to the leader slowly, then follow it."""
+        return self._submit(lambda: self._do_teleop_start(leader))
+
+    def teleop_stop(self, reason: str = "stop") -> dict:
+        def go():
+            if self.state == "TELEOP":
+                self._end_teleop(reason)
+                self.cmd = [self.clamp_raw(k, c) for k, c in enumerate(self.cmd)]
+            return {}
+        return self._submit(go)
+
+    def record_start(self) -> None:
+        def go():
+            if self.state != "TELEOP":
+                raise ArmError("Start teleop first")
+            self.rec_buf = []
+            self._rec_last = None
+            self.recording = True
+        self._submit(go)
+
+    def record_stop(self) -> dict:
+        def go():
+            self.recording = False
+            buf = list(self.rec_buf)
+            if not buf:
+                raise ArmError("Nothing recorded")
+            t = round(1.0 / self._record_hz(), 3)
+            kfs = [{"pose": [round(v, 1) for v in p[:5]], "grip": round(p[5], 1), "t": t}
+                   for p in buf]
+            return {"keyframes": kfs, "interp": "linear",
+                    "duration": round(len(kfs) * t, 2), "frames": len(kfs)}
+        return self._submit(go)
+
+    def switch_bus(self, bus) -> None:
+        """swap_arms: let go of the current board (relax) and connect to another one."""
+        def go():
+            if self.state == "TELEOP":
+                self._end_teleop("stop")
+            if self.torque_on or self.state == "TEACH":
+                try:
+                    self._do_relax()
+                except (ArmError, OSError):
+                    pass
+            self._cancel_motion()
+            try:
+                self.bus.close()
+            except Exception:
+                pass
+            self.bus = bus
+            self._do_connect()
+        self._submit(go, timeout=10.0)
+
+    def attach(self, bus) -> None:
+        """A follower board was plugged in: adopt this (freshly made) bus and connect."""
+        self.switch_bus(bus)
+
+    def detach(self, relax: bool = False) -> None:
+        """The follower board left (or was given another role): end teleop / tricks / teach,
+        close the bus (relax first only when ``relax`` and the board is still there), state
+        ABSENT. Never raises for a dead port."""
+        def go():
+            from .ports import AbsentBus
+            self._end_teleop("unplugged")
+            if relax and (self.torque_on or self.state == "TEACH"):
+                try:
+                    self._do_relax()
+                except (ArmError, OSError):
+                    pass
+            self._cancel_motion()
+            self.rearm_preview = None
+            self._rearm_since = None
+            try:
+                self.bus.close()
+            except Exception:
+                pass
+            self.bus = AbsentBus(sim=bool(getattr(self.bus, "is_sim", False)))
+            with self._lock:
+                self.raw = [None] * N
+                # nothing of the old board may be shown for an arm that is not plugged in
+                self.vel = [0] * N
+                self.load = [0.0] * N
+                self.volt = [0.0] * N
+                self.temp = [0] * N
+                self.current_ma = [0.0] * N
+                self.moving = [False] * N
+            self.lim = [(0, 4095)] * N
+            self.offset = [0] * N
+            self.torque = [0] * N
+            self.fault_msg = None
+            self.setup_summary = None
+            self.wrong_role = None
+            self.board_volt = None
+            self.expect_role = None
+            self._last_missing = None
+            self._last_scan = None
+            self.state = "ABSENT"
+        self._submit(go, timeout=10.0)
+
+    def teach_start(self) -> None:
+        """Relax and enter TEACH (move the arm by hand, read poses with pose())."""
+        self._submit(lambda: self._do_relax(state="TEACH"))
+
+    def set_calibrating(self, on: bool) -> None:
+        """Enter (relaxed, no goal writes, arm() refused) or leave CALIBRATING."""
+        def go():
+            if on:
+                if self.state == "ABSENT":
+                    raise ArmError(PLUG_FOLLOWER)
+                if self.state in SETUP_STATES:
+                    raise ArmError(NUMBER_FIRST)
+                self._do_relax(state="CALIBRATING")
+            else:
+                self._load_limits()
+                if self.state == "CALIBRATING":
+                    self.state = "RELAXED"
+        self._submit(go)
+
+    def run_exclusive(self, fn: Callable, timeout: float | None = 60.0):
+        """Run fn(bus) inside the loop thread between cycles (for calibration) and return its
+        result. Limits/offsets are re-read afterwards since fn may have changed EEPROM."""
+        def go():
+            if self.state == "ABSENT":
+                raise ArmError(PLUG_FOLLOWER)
+            try:
+                return fn(self.bus)
+            finally:
+                if self.state not in SETUP_STATES:   # ids may be anything during motor setup
+                    try:
+                        self._load_limits()
+                    except OSError:
+                        pass
+        return self._submit(go, timeout=timeout)
+
+    # ---- motor setup (PROTOCOL.md "Motor setup")
+    def enter_motor_setup(self) -> None:
+        """Torque 0 on every motor (the arm DROPS: rest it on the table), normal loop paused."""
+        def go():
+            if self.state == "CALIBRATING":
+                raise ArmError("Finish or cancel calibration first")
+            if self.state == "ABSENT":
+                raise ArmError(PLUG_FOLLOWER)
+            self._end_teleop("setup")
+            self._cancel_motion()
+            self.rearm_preview = None
+            self._rearm_since = None
+            try:
+                if not getattr(self.bus, "is_open", True):
+                    self.bus.open()
+            except OSError as e:
+                raise ArmError(f"Can't open the board: {e}") from None
+            from .motor_setup import relax_all
+            try:
+                relax_all(self.bus)
+                for sid in self.ids:
+                    self._w(sid, "Torque_Enable", 0)
+            except OSError:
+                pass
+            self.torque = [0] * N
+            hold = getattr(self.bus, "set_drift_hold", None)
+            if hold:
+                hold(True)
+            with self._lock:
+                self.raw = [None] * N
+            self.setup_summary = None
+            self.fault_msg = None
+            self.state = "MOTOR_SETUP"
+        self._submit(go, timeout=10.0)
+
+    def exit_motor_setup(self, missing_ok: bool = False) -> None:
+        """Back to normal: reconnect (-> RELAXED / HOLDING / NEEDS_SETUP / FAULT).
+        missing_ok (end of the "loose motors" method, arm not built yet): if only some motors
+        answer, go to NEEDS_SETUP with the scan as summary instead of FAULT (no alarm)."""
+        def go():
+            hold = getattr(self.bus, "set_drift_hold", None)
+            if hold:
+                hold(False)
+            if self.state == "MOTOR_SETUP":
+                self.state = "DISCONNECTED"
+            try:
+                self._do_reconnect()
+            except OSError:
+                if not missing_ok or not getattr(self.bus, "ping_raw", None):
+                    raise
+                from .motor_setup import connect_check
+                scan = connect_check(self.bus, tuple(self.ids))   # OSError here -> FAULT
+                if not scan["motors"]:
+                    raise
+                with self._lock:
+                    self.raw = [None] * N
+                self.torque = [0] * N
+                self.fault_msg = None
+                self.setup_summary = scan
+                self.state = "NEEDS_SETUP"
+                self._emit("fault", "Arm motors are numbered: build the arm and plug everything in",
+                           {"setup": True, "error": None})
+        self._submit(go, timeout=10.0)
+
+    def set_setup_summary(self, res: dict | None) -> None:
+        """Store a fresh scan result while NEEDS_SETUP (lock only)."""
+        with self._lock:
+            if self.state == "NEEDS_SETUP":
+                self.setup_summary = res
+        self._publish()
+
+    def pose(self) -> list[float | None]:
+        """Current measured pose in user units."""
+        with self._lock:
+            return [None if self.raw[k] is None else round(self.to_user(k, self.raw[k]), 2)
+                    for k in range(N)]
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return copy.deepcopy(self._snap)
+
+    def drain_events(self) -> list[dict]:
+        out = []
+        with self._lock:
+            while self._events:
+                out.append(self._events.popleft())
+        return out
+
+    # ============================================================================ units
+    def soft_range(self, k: int) -> tuple[int, int]:
+        mn, mx = self.lim[k]
+        m = self.margin * (mx - mn)
+        return int(mn + m), int(mx - m)
+
+    def range_ok(self, k: int, raw: float) -> bool:
+        """For the OUT OF RANGE badge only: calibrated limits plus slack (a joint resting at its
+        end stop, or a calibration a few ticks short, is normal). Wrist roll is full-turn."""
+        if self.full_turn[k]:
+            return True
+        mn, mx = self.lim[k]
+        slack = max(float(self.cfg.get("range_slack_ticks", 50)),
+                    float(self.cfg.get("range_slack_frac", 0.05)) * (mx - mn))
+        return mn - slack <= raw <= mx + slack
+
+    def clamp_raw(self, k: int, raw: float) -> float:
+        lo, hi = self.soft_range(k)
+        return min(max(raw, lo), hi)
+
+    def to_user(self, k: int, raw: float) -> float:
+        mn, mx = self.lim[k]
+        if k == GRIPPER:
+            return (raw - mn) / (mx - mn) * 100.0 if mx > mn else 0.0
+        return (raw - (mn + mx) / 2.0) / STEPS_PER_DEG
+
+    def to_raw(self, k: int, user: float) -> float:
+        mn, mx = self.lim[k]
+        if k == GRIPPER:
+            return mn + float(user) / 100.0 * (mx - mn)
+        return float(user) * STEPS_PER_DEG + (mn + mx) / 2.0
+
+    def max_rate(self, k: int) -> float:
+        """Max speed at 100 % in raw ticks/s."""
+        if k == GRIPPER:
+            mn, mx = self.lim[k]
+            return float(self.cfg.get("max_gripper_speed_pps", 300)) / 100.0 * (mx - mn)
+        return float(self.cfg.get("max_joint_speed_dps", 240)) * STEPS_PER_DEG
+
+    @property
+    def torque_on(self) -> bool:
+        return self.state in ("HOLDING", "MOVING", "PLAYING", "TELEOP")
+
+    def _record_hz(self) -> float:
+        try:
+            hz = float(self.cfg.get("record_hz", 10) or 10)
+        except (TypeError, ValueError):
+            hz = 10.0
+        return hz if math.isfinite(hz) and hz > 0 else 10.0
+
+    def _leader_cfg(self) -> dict:
+        lc = self.cfg.get("leader")
+        return lc if isinstance(lc, dict) else {}
+
+    # ============================================================================ events
+    def _emit(self, kind: str, msg: str, data: dict | None = None) -> None:
+        ev = {"type": "event", "kind": kind, "msg": msg, "data": data or {}}
+        with self._lock:
+            self._events.append(ev)
+        if self.on_event:
+            try:
+                self.on_event(ev)
+            except Exception:
+                pass
+
+    def _alert(self, msg: str) -> None:
+        if not self.alerts or self.alerts[-1] != msg:
+            self.alerts = (self.alerts + [msg])[-5:]
+
+    def _fault(self, err) -> None:
+        self._end_teleop("fault")
+        if self.state == "ABSENT":
+            return
+        self._close_quietly()            # serial trouble: never reuse this handle
+        if self.wrong_role:              # not our board: the app re-assigns it, no alarm
+            self.state = "FAULT"
+            self.fault_msg = str(err)
+            return
+        self.state = "FAULT"
+        self.fault_msg = str(err)
+        with self._lock:
+            self.jog_vel = [0.0] * N
+        self.player = None
+        self.goal = [None] * N
+        self._emit("fault", f"Lost contact with the arm: {err}", {"error": str(err)})
+
+    # ============================================================================ bus helpers
+    def _w(self, sid: int, name: str, value: int) -> bool:
+        addr, size = REG[name]
+        return self.bus.write(sid, addr, int(value), size)
+
+    def _r(self, sid: int, name: str) -> int | None:
+        addr, size = REG[name]
+        return self.bus.read(sid, addr, size)
+
+    def _sync_w(self, name: str, values: dict) -> None:
+        addr, size = REG[name]
+        self.bus.sync_write(addr, size, {s: int(v) for s, v in values.items()})
+
+    def _set_torque(self, value: int) -> None:
+        assert value in (0, 1, 2)
+        for k, sid in enumerate(self.ids):
+            self._w(sid, "Torque_Enable", value)
+            self.torque[k] = value
+
+    def _load_limits(self) -> None:
+        for k, sid in enumerate(self.ids):
+            mn, mx = self._r(sid, "Min_Position_Limit"), self._r(sid, "Max_Position_Limit")
+            off = self._r(sid, "Homing_Offset")
+            if mn is None or mx is None:
+                raise OSError(f"cannot read limits of servo {sid}")
+            if mx <= mn:          # uncalibrated / multi-turn servo: use the full circle
+                mn, mx = 0, 4095
+            self.lim[k] = (mn, mx)
+            self.offset[k] = decode_sm(off or 0, 11)
+
+    def _apply_config(self) -> None:
+        """PID / return delay / gripper protection (EEPROM, only written when different, with
+        torque off and Lock=0 ... Lock=1), then normal RAM motion settings."""
+        for k, sid in enumerate(self.ids):
+            want = dict(EEPROM_CONFIG)
+            if k == GRIPPER:
+                want.update(GRIPPER_EEPROM_CONFIG)
+            diff = {n: v for n, v in want.items() if self._r(sid, n) != v}
+            if diff:
+                self._w(sid, "Torque_Enable", 0)
+                self.torque[k] = 0
+                self._w(sid, "Lock", 0)
+                for n, v in diff.items():
+                    self._w(sid, n, v)
+                self._w(sid, "Lock", 1)
+            if k == GRIPPER:   # RAM copy of the torque cap only reloads at power-up
+                self._w(sid, "Torque_Limit", GRIPPER_EEPROM_CONFIG["Max_Torque_Limit"])
+        self._sync_w("Acceleration", {s: NORMAL_ACCEL for s in self.ids})
+        self._sync_w("Goal_Speed", {s: NORMAL_GOAL_SPEED for s in self.ids})
+        self._config_pending = False
+
+    def _read_state(self) -> None:
+        data = self.bus.sync_read_bytes(self.ids, BLOCK_ADDR, BLOCK_LEN) or {}
+        with self._lock:
+            for k, sid in enumerate(self.ids):
+                b = data.get(sid)
+                if b is None:
+                    # Per-servo bookkeeping: a single servo (or a cable tail) can go silent
+                    # while the others answer. Its last reading must not pass for live data.
+                    self._miss[k] += 1
+                    if self._miss[k] == SERVO_STALE_CYCLES:
+                        self.raw[k] = None
+                        self.moving[k] = False
+                    continue
+                self._miss[k] = 0
+                le = lambda o: b[o] | (b[o + 1] << 8)  # noqa: E731
+                self.raw[k] = max(0, min(4095, decode_sm(le(0), 15)))
+                self.vel[k] = decode_sm(le(2), 15)
+                self.load[k] = decode_sm(le(4), 10) / 10.0
+                self.volt[k] = b[6] / 10.0
+                self.temp[k] = b[7]
+                self.moving[k] = bool(b[10])
+                self.current_ma[k] = le(13) * 6.5
+        silent = [sid for k, sid in enumerate(self.ids) if self._miss[k] >= NO_REPLY_FAULT_CYCLES]
+        if len(silent) == N:
+            raise OSError("no servo is answering (power off or cable unplugged?)")
+        if silent:
+            raise OSError(f"servo(s) {silent} stopped answering (loose cable?)")
+
+    # ============================================================================ command bodies
+    def _do_connect(self) -> None:
+        self._last_try = self.clock()
+        with self._lock:
+            self.jog_vel = [0.0] * N
+        if getattr(type(self.bus), "absent", False):
+            self.state = "ABSENT"
+            self.fault_msg = None
+            self.setup_summary = None
+            return
+        self.state = "DISCONNECTED"
+        self.fault_msg = None
+        self.setup_summary = None
+        self._miss = [0] * N
+        try:
+            self.bus.open()
+            missing = [sid for sid in self.ids if not self.bus.ping(sid)]
+        except OSError:
+            self._close_quietly()            # a stale handle is never reused
+            raise
+        if missing:
+            if (self._retrying and missing == self._last_missing and self._last_scan is not None
+                    and self.clock() - self._last_scan < FULL_CHECK_S):
+                # quick retry: same silent motors as the last full check a moment ago
+                if len(missing) == N:
+                    raise OSError("no servo is answering (power off or cable unplugged?)")
+                raise OSError(f"servo(s) {missing} not answering")
+            self._last_missing = missing
+            self._last_scan = self.clock()
+            self._connect_check(missing)      # raises (FAULT) or sets NEEDS_SETUP
+            return
+        self._last_missing = None
+        self._check_board_volt()
+        self._load_limits()
+        self._read_state()
+        if any(r is None for r in self.raw):
+            raise OSError("could not read positions")
+        torques = [self._r(sid, "Torque_Enable") for sid in self.ids]
+        self.torque = [t or 0 for t in torques]
+        if any(t == 1 for t in torques):
+            # Torque was already on (app restarted while holding): do NOT drop the arm.
+            # Hold in place safely (re-arm style) and defer the EEPROM config to the next arm().
+            self._config_pending = True
+            self._hold_here_slowly()
+            self.state = "HOLDING"
+            self._emit("armed", "Arm was already powered: holding position", {})
+        else:
+            self._apply_config()
+            self.state = "RELAXED"
+        self.cmd = [float(r) for r in self.raw]
+        if self.state == "HOLDING":
+            self.cmd = [self.clamp_raw(k, r) for k, r in enumerate(self.raw)]
+
+    def _close_quietly(self) -> None:
+        try:
+            self.bus.close()
+        except Exception:
+            pass
+
+    def _check_board_volt(self) -> None:
+        """expect_role set (board given the follower role without proof): read the motor
+        voltage BEFORE any write; a ~5 V board is a leader and must not be configured/driven."""
+        if not self.expect_role:
+            return
+        from .ports import role_from_volts
+        volts = []
+        for sid in self.ids:
+            v = self._r(sid, "Present_Voltage")
+            if v:
+                volts.append(v / 10.0)
+        role, med = role_from_volts(volts)
+        self.board_volt = med
+        if role is not None and role != self.expect_role:
+            self.wrong_role = role
+            raise OSError(f"this board looks like the {role} arm ({med} V)")
+
+    def _retry_connect(self) -> None:
+        """FAULT auto-retry (auto_retry on): reconnect quietly; still failing -> FAULT with the
+        new message but no new event."""
+        self._close_quietly()
+        self._retrying = True
+        try:
+            self._do_connect()
+        except OSError as e:
+            self._close_quietly()
+            if self.state not in SETUP_STATES:
+                self.state = "FAULT"
+                self.fault_msg = str(e)
+        finally:
+            self._retrying = False
+
+    def _connect_check(self, missing: list[int]) -> None:
+        """Some of ids 1..6 don't answer: scan the bus. Shared numbers or odd ids -> NEEDS_SETUP
+        (nothing written, no retry); nothing at all or just missing motors -> OSError (FAULT)."""
+        from .motor_setup import connect_check
+        scan = getattr(self.bus, "ping_raw", None) and connect_check(self.bus, tuple(self.ids))
+        if not scan or (not scan["motors"] and not scan["duplicates"]):
+            if len(missing) == N:
+                raise OSError("no servo is answering (power off or cable unplugged?)")
+            raise OSError(f"servo(s) {missing} not answering")
+        if not scan["duplicates"] and not scan["unexpected_ids"]:
+            raise OSError(f"servo(s) {missing} not answering")
+        with self._lock:
+            self.raw = [None] * N
+        self.torque = [0] * N
+        self.setup_summary = scan
+        self.state = "NEEDS_SETUP"
+        self._emit("fault", "Arm motors need numbering (Motors tab)", {"setup": True, "error": None})
+
+    def _do_reconnect(self) -> None:
+        with self._lock:
+            self.jog_vel = [0.0] * N
+        self.player = None
+        self._last_missing = None           # a manual reconnect always runs the full check
+        self._close_quietly()
+        self._do_connect()
+
+    def _hold_here_slowly(self) -> list[int]:
+        """Invariant 2: slow speed/accel, Goal_Position = present clamped to the soft range."""
+        slow = int(round(float(self.cfg.get("rearm_speed_dps", 60)) * STEPS_PER_DEG))
+        self._sync_w("Goal_Speed", {s: encode_sm(slow, 15) for s in self.ids})
+        self._sync_w("Acceleration", {s: REARM_ACCEL for s in self.ids})
+        if any(r is None for r in self.raw):     # never hold at a stale/unknown position
+            raise OSError("lost the position of a servo")
+        goals = [int(round(self.clamp_raw(k, self.raw[k]))) for k in range(N)]
+        self._sync_w("Goal_Position", {s: encode_sm(g, 15) for s, g in zip(self.ids, goals)})
+        self.goal_sent = list(goals)
+        self._rearm_since = self.clock()
+        return goals
+
+    def _auto_arm(self) -> bool:
+        """Motion commands arm a relaxed arm on their own (no "press ARM first")."""
+        if self.torque_on:
+            return False
+        if self.state == "ABSENT":
+            raise ArmError(PLUG_FOLLOWER)
+        if self.state in SETUP_STATES:
+            raise ArmError(NUMBER_FIRST)
+        if self.state not in ("RELAXED", "TEACH"):
+            raise ArmError(f"Can't move while {self.state.lower()}")
+        self._do_arm()
+        return True
+
+    def _require_torque(self, what: str) -> None:
+        if not self.torque_on:
+            self._auto_arm()
+
+    def _cancel_motion(self) -> None:
+        with self._lock:
+            self.jog_vel = [0.0] * N
+        self.goal = [None] * N
+        self.player = None
+        self.play_name = None
+        self._play_loop = None
+
+    def _do_teleop_start(self, leader) -> dict:
+        if self.state == "ABSENT":
+            raise ArmError(PLUG_FOLLOWER)
+        if self.state in SETUP_STATES:
+            raise ArmError(NUMBER_FIRST)
+        if self.state in ("CALIBRATING", "FAULT", "DISCONNECTED"):
+            raise ArmError(f"Can't start teleop while {self.state.lower()}")
+        if leader is None or getattr(leader, "state", None) != "LIVE":
+            raise ArmError("No leader arm connected")
+        if self.state == "TELEOP":
+            self.leader = leader
+            return {"phase": self.tele_phase, "armed": False}
+        armed = self._auto_arm()
+        self._cancel_motion()
+        self.leader = leader
+        self.tele_phase = "catchup"
+        self.tele_stale = False
+        self.tele_err = None
+        self._tele_stale_since = None
+        self.recording = False
+        self.state = "TELEOP"
+        self._emit("teleop", "Leader drives", {"active": True, "reason": None})
+        return {"phase": "catchup", "armed": armed}
+
+    def _end_teleop(self, reason: str) -> None:
+        """Leave TELEOP (no-op otherwise). The recording stops; its buffer is kept."""
+        if self.state != "TELEOP":
+            return
+        self.recording = False
+        self.leader = None
+        self.tele_err = None
+        self.tele_stale = False
+        self._tele_stale_since = None
+        self.state = "HOLDING"
+        self._emit("teleop", "Leader released", {"active": False, "reason": reason})
+
+    def _do_set_target(self, pose) -> None:
+        self._end_teleop("move")
+        self._require_torque("move")
+        if self.state == "PLAYING":
+            self._cancel_motion()
+        with self._lock:
+            self.jog_vel = [0.0] * N
+        for k in range(N):
+            if k < len(pose) and pose[k] is not None:
+                u = float(pose[k])
+                if math.isfinite(u):
+                    self.goal[k] = self.clamp_raw(k, self.to_raw(k, u))
+        if any(g is not None for g in self.goal):
+            self.state = "MOVING"
+
+    def _do_freeze(self, reason: str | None, quiet: bool = False, tele_reason: str = "freeze") -> None:
+        self._end_teleop(tele_reason)
+        was_playing = self.player is not None
+        self._cancel_motion()
+        if self.state == "ABSENT":          # nothing plugged in: a quiet no-op
+            return
+        if self.torque_on and self.state not in ("FAULT", "DISCONNECTED"):
+            self.cmd = [self.clamp_raw(k, self.raw[k] if self.raw[k] is not None else self.cmd[k])
+                        for k in range(N)]
+            self._write_goals()
+            self.state = "HOLDING"
+        if reason and reason != "Frozen":
+            self._alert(reason)
+        if not quiet:
+            self._emit("freeze", reason or "Frozen", {"was_playing": was_playing})
+
+    def _do_relax(self, state: str = "RELAXED") -> None:
+        if self.state == "ABSENT":
+            if state == "RELAXED":
+                return
+            raise ArmError(PLUG_FOLLOWER)
+        if self.state in SETUP_STATES:      # torque is already 0 everywhere
+            if state == "RELAXED":
+                return
+            raise ArmError(NUMBER_FIRST)
+        self._end_teleop("calibrate" if state == "CALIBRATING" else "relax")
+        self._cancel_motion()
+        self.rearm_preview = None
+        self._rearm_since = None
+        if self.state in ("FAULT", "DISCONNECTED"):
+            raise ArmError("Not connected")
+        # Prefer damping (2: joints move by hand but don't drop). Verify by read-back; any
+        # servo that didn't take it falls back to plain torque-off.
+        damping = True
+        for k, sid in enumerate(self.ids):
+            self._w(sid, "Torque_Enable", 2)
+            if self._r(sid, "Torque_Enable") == 2:
+                self.torque[k] = 2
+            else:
+                damping = False
+                self._w(sid, "Torque_Enable", 0)
+                self.torque[k] = 0
+        self.alerts = []   # deliberate relax/teach/calibrate: old auto-freeze reasons are stale
+        self.state = state
+        self._emit("relax", "Relaxed (damping)" if damping else "Relaxed", {"damping": damping})
+
+    def _do_arm(self, confirm: bool = True) -> dict:
+        if self.state == "ABSENT":
+            raise ArmError(PLUG_FOLLOWER)
+        if self.state in SETUP_STATES:
+            raise ArmError(NUMBER_FIRST)
+        if self.state in ("FAULT", "DISCONNECTED", "CALIBRATING"):
+            raise ArmError(f"Can't arm while {self.state.lower()}")
+        if self.torque_on:
+            return {"needs_confirm": False, "moves": []}
+        self._read_state()   # fresh positions
+        moves = []
+        for k in range(N):
+            r = self.raw[k]
+            if r is None:
+                raise ArmError(f"No position for {self.names[k]}")
+            c = self.clamp_raw(k, r)
+            if c != r:
+                moves.append({"joint": k, "from": round(self.to_user(k, r), 1),
+                              "to": round(self.to_user(k, c), 1)})
+        if self._config_pending:
+            self._apply_config()
+        goals = self._hold_here_slowly()        # Goal_Position BEFORE torque (invariant 2)
+        failed = []
+        for k, sid in enumerate(self.ids):
+            # A lost ack doesn't mean the write failed: retry once, then trust a read-back.
+            if (self._w(sid, "Torque_Enable", 1) or self._w(sid, "Torque_Enable", 1)
+                    or self._r(sid, "Torque_Enable") == 1):
+                self.torque[k] = 1
+            else:
+                failed.append(sid)
+        if failed:
+            # Back to the relax path (damping where supported, per-servo fallback to 0) rather
+            # than a blanket torque 0, which would drop an arm that was resting on damping.
+            self._do_relax(state=self.state if self.state in ("RELAXED", "TEACH") else "RELAXED")
+            raise ArmError(f"Servo(s) {failed} did not accept torque-on; arm left relaxed")
+        self.cmd = [float(g) for g in goals]
+        self.goal = [None] * N
+        self.rearm_preview = None
+        self.alerts = []
+        with self._lock:
+            self.jog_vel = [0.0] * N
+        self.state = "HOLDING"
+        self._emit("armed", "Armed" + (" - moving joints back into range" if moves else ""),
+                   {"moves": moves})
+        return {"needs_confirm": False, "moves": moves}
+
+    def _do_play(self, keyframes, name: str, interp: str = "cosine", loop: bool = False) -> None:
+        if not keyframes:
+            raise ArmError("Trick has no keyframes")
+        if interp not in ("cosine", "linear"):
+            raise ValueError(f"unknown interp {interp!r}")
+        self._end_teleop("move")
+        self._require_torque("play")
+        player = self._make_player(keyframes, interp)
+        self._cancel_motion()
+        self.player = player
+        self.play_name = name
+        self.play_progress = 0.0
+        self._play_loop = (keyframes, interp) if loop else None
+        with self._lock:
+            self.last_hb = self.clock()    # don't trip the watchdog on the first cycle
+        self.alerts = []               # the user has moved on: drop stale auto-freeze reasons
+        self.state = "PLAYING"
+
+    def _make_player(self, keyframes, interp: str):
+        factory = self._player_factory
+        if factory is None:
+            from .tricks import Player as factory  # lazy: tricks.py is another module's job
+        start = [round(self.to_user(k, self.cmd[k]), 3) for k in range(N)]
+        player = factory(keyframes, start, self.speed_pct,
+                         float(self.cfg.get("gripper_min_pct_tricks", 15)),
+                         max_dps=float(self.cfg.get("max_joint_speed_dps", 240)),
+                         max_grip_pps=float(self.cfg.get("max_gripper_speed_pps", 300)),
+                         interp=interp)
+        return player
+
+    # ============================================================================ the cycle
+    def tick(self) -> None:
+        """One control cycle (the loop thread calls this; tests may call it directly)."""
+        now = self.clock()
+        dt = 0.0 if self._last_cycle is None else max(0.0, min(0.1, now - self._last_cycle))
+        self._last_cycle = now
+        while True:
+            try:
+                fn, fut = self._q.get_nowait()
+            except queue.Empty:
+                break
+            self._run_cmd(fn, fut)
+        if (self.state == "FAULT" and self.auto_retry and not self.wrong_role
+                and (self._last_try is None or now - self._last_try >= RETRY_S)):
+            self._retry_connect()
+        if self.state not in ("FAULT", "DISCONNECTED", "ABSENT") + SETUP_STATES:
+            try:
+                self._read_state()
+                self._safety(now)
+                self._integrate(dt)
+                if self.torque_on:
+                    self._write_goals()
+                self._rearm_progress(now)
+            except OSError as e:
+                self._fault(e)
+        self._publish()
+
+    def _safety(self, now: float) -> None:
+        timeout = float(self.cfg.get("heartbeat_timeout_s", 0.3))
+        with self._lock:
+            jogging = any(v != 0.0 for v in self.jog_vel)
+            jog_age = now - self.last_jog
+        # Tricks keep playing without a heartbeat (e.g. hidden tab); only jogs time out.
+        if jogging and jog_age > timeout:
+            # Jog watchdog: a held key whose release got lost stops quietly (no banner/toast).
+            if self.torque_on:
+                self._do_freeze(None, quiet=True)
+            else:
+                with self._lock:
+                    self.jog_vel = [0.0] * N
+        if not self.torque_on:
+            self._load_since = [None] * N
+            return
+        if not self.cfg.get("load_autofreeze", False):
+            # Load is reported (warn colours) but never stops the arm.
+            self._load_since = [None] * N
+            return
+        lcrit = float(self.cfg.get("load_crit_pct", 75))
+        lsecs = float(self.cfg.get("load_crit_secs", 1.5))
+        for k in range(N):
+            if abs(self.load[k]) >= lcrit:
+                if self._load_since[k] is None:
+                    self._load_since[k] = now
+                elif now - self._load_since[k] >= lsecs:
+                    self._load_since = [None] * N
+                    self._do_freeze(f"{self.names[k]} overloaded ({abs(self.load[k]):.0f}%)")
+                    self._emit("alarm", f"{self.names[k]} is straining", {"joint": k, "load": self.load[k]})
+                    return
+            else:
+                self._load_since[k] = None
+
+    def _toward(self, k: int, target: float, rate: float, dt: float) -> bool:
+        """Move cmd[k] toward target by at most rate*dt. True when reached."""
+        d = target - self.cmd[k]
+        step = rate * dt
+        if abs(d) <= step:
+            self.cmd[k] = target
+            return True
+        self.cmd[k] += math.copysign(step, d)
+        return False
+
+    def _integrate(self, dt: float) -> None:
+        if not self.torque_on:
+            # relaxed: the target follows the arm so arming / teaching never jumps
+            self.cmd = [float(r) if r is not None else c for r, c in zip(self.raw, self.cmd)]
+            return
+        with self._lock:
+            scale = self.speed_pct / 100.0
+            jog = list(self.jog_vel)
+        if self.state == "TELEOP" and any(v != 0.0 for v in jog):
+            self._end_teleop("move")          # a jog takes over (state MOVING below)
+        if self.state == "TELEOP":
+            self._teleop_step(dt)
+        elif self.state == "PLAYING" and self.player is not None:
+            pose, prog = self.player.sample(dt)
+            if pose is None and self._play_loop is not None:
+                # looping (idle) trick: start again from where the arm is, no event
+                try:
+                    self.player = self._make_player(*self._play_loop)
+                    self.play_progress = 0.0
+                except Exception:
+                    self._play_loop = None
+            elif pose is None:
+                name = self.play_name
+                self.player, self.play_name = None, None
+                self.state = "HOLDING"
+                self._emit("trick_done", f"{name} done", {"name": name})
+            else:
+                self.play_progress = float(prog)
+                floor = float(self.cfg.get("gripper_min_pct_tricks", 15))
+                for k in range(N):
+                    if k < len(pose) and pose[k] is not None:
+                        u = max(float(pose[k]), floor) if k == GRIPPER else float(pose[k])
+                        self._toward(k, self.clamp_raw(k, self.to_raw(k, u)),
+                                     self.max_rate(k) * scale * PLAY_SPEED_CAP, dt)
+        elif any(v != 0.0 for v in jog):
+            self.goal = [None] * N
+            self.state = "MOVING"
+            for k in range(N):
+                if jog[k] == 0.0:
+                    continue
+                rate = self.max_rate(k) * scale
+                nxt = self.cmd[k] + jog[k] * rate * dt
+                if self.raw[k] is not None:   # don't wind up far ahead of a stalled joint
+                    lead = rate * JOG_LEAD_S + 20
+                    nxt = min(max(nxt, self.raw[k] - lead), self.raw[k] + lead)
+                lo, hi = self.soft_range(k)
+                hit = nxt <= lo or nxt >= hi
+                if hit and not self._at_limit[k]:
+                    self._emit("limit", f"{self.names[k]} reached its limit", {"joint": k})
+                self._at_limit[k] = hit
+                self.cmd[k] = nxt
+        elif any(g is not None for g in self.goal):
+            for k in range(N):
+                if self.goal[k] is not None and self._toward(k, self.goal[k], self.max_rate(k) * scale, dt):
+                    self.goal[k] = None
+            self.state = "MOVING" if any(g is not None for g in self.goal) else "HOLDING"
+        elif self.state == "MOVING":
+            self.state = "HOLDING"
+        # invariant 3: every goal is clamped to the soft range
+        self.cmd = [self.clamp_raw(k, c) for k, c in enumerate(self.cmd)]
+
+    def _teleop_step(self, dt: float) -> None:
+        """One TELEOP cycle (PROTOCOL.md "TELEOP"). Reads the leader only via frame()."""
+        now = self.clock()
+        lc = self._leader_cfg()
+        stale_s = float(lc.get("stale_ms", 150) or 150) / 1000.0
+        fr = self.leader.frame() if self.leader is not None else None
+        stale = (fr is None or fr[1] > stale_s or len(fr[0]) < N
+                 or any(v is None or not math.isfinite(v) for v in fr[0][:N]))
+        if stale:
+            # Hold: cmd unchanged (goals keep being written). A long gap -> catch up again.
+            self.tele_stale = True
+            self.tele_err = None
+            if self._tele_stale_since is None:
+                self._tele_stale_since = now
+            elif now - self._tele_stale_since >= stale_s:
+                self.tele_phase = "catchup"
+        else:
+            from .leader import leader_map
+            lmap = leader_map(self.cfg)
+            self.tele_stale = False
+            self._tele_stale_since = None
+            pose = fr[0]
+            target = [self.clamp_raw(k, self.to_raw(k, pose[k] * lmap[k]["scale"] + lmap[k]["offset"]))
+                      for k in range(N)]
+            if self.tele_phase == "catchup":
+                rearm = float(self.cfg.get("rearm_speed_dps", 60))
+                tol = float(self.cfg.get("teleop_catchup_tol_deg", 3))
+                for k in range(N):
+                    if k == GRIPPER:
+                        mn, mx = self.lim[k]
+                        rate = rearm / 100.0 * (mx - mn)
+                    else:
+                        rate = rearm * STEPS_PER_DEG
+                    self._toward(k, target[k], rate, dt)
+                if all(abs(self.to_user(k, self.cmd[k]) - self.to_user(k, target[k])) <= tol
+                       for k in range(N)):
+                    self.tele_phase = "follow"
+                    if self._rearm_since is not None:
+                        # the re-arm's slow servo speed would make the follower lag: the
+                        # controller already rate-limits every target
+                        self._sync_w("Acceleration", {s: NORMAL_ACCEL for s in self.ids})
+                        self._sync_w("Goal_Speed", {s: NORMAL_GOAL_SPEED for s in self.ids})
+                        self._rearm_since = None
+            else:
+                for k in range(N):
+                    self._toward(k, target[k], self.max_rate(k), dt)
+            errs = [abs(self.to_user(k, self.raw[k]) - self.to_user(k, target[k]))
+                    for k in range(GRIPPER) if self.raw[k] is not None]
+            self.tele_err = round(max(errs), 1) if len(errs) == GRIPPER else None
+        # Record only what the user performs: the catch-up glide toward the leader is not part
+        # of the take (PROTOCOL.md "Recording").
+        if self.recording and self.tele_phase == "follow":
+            self._record_sample(now)
+
+    def _record_sample(self, now: float) -> None:
+        hz = self._record_hz()
+        if self._rec_last is not None and now - self._rec_last < 1.0 / hz - 0.5 / self.loop_hz:
+            return
+        p = self.pose()
+        if any(v is None for v in p):
+            return
+        self._rec_last = now
+        self.rec_buf.append([float(v) for v in p])
+        if len(self.rec_buf) >= MAX_REC_FRAMES:
+            self.recording = False
+            self._emit("teleop", "Recording full", {"active": True, "reason": "full"})
+
+    def _write_goals(self) -> None:
+        goals = [int(round(self.clamp_raw(k, self.cmd[k]))) for k in range(N)]
+        self._sync_w("Goal_Position", {s: encode_sm(g, 15) for s, g in zip(self.ids, goals)})
+        self.goal_sent = goals
+
+    def _rearm_progress(self, now: float) -> None:
+        """After a safe re-arm, restore normal speed/accel once every joint has arrived."""
+        if self._rearm_since is None or not self.torque_on:
+            return
+        settled = all(r is not None and g is not None and abs(r - g) <= REARM_SETTLE_TICKS
+                      for r, g in zip(self.raw, self.goal_sent))
+        if settled or now - self._rearm_since > REARM_MAX_S:
+            self._sync_w("Acceleration", {s: NORMAL_ACCEL for s in self.ids})
+            self._sync_w("Goal_Speed", {s: NORMAL_GOAL_SPEED for s in self.ids})
+            self._rearm_since = None
+
+    # ============================================================================ state frame
+    def _publish(self) -> None:
+        lwarn = float(self.cfg.get("load_warn_pct", 50))
+        joints = []
+        absent = self.state == "ABSENT"      # no board: no readings, no limits (shown as --)
+        for k, sid in enumerate(self.ids):
+            mn, mx = self.lim[k]
+            lo, hi = self.soft_range(k)
+            r = self.raw[k]
+            oor = r is not None and not self.range_ok(k, r)
+            warn = ("comm" if self._miss[k] >= SERVO_STALE_CYCLES else
+                    "load" if abs(self.load[k]) >= lwarn else
+                    "range" if oor else None)
+            tgt = self.cmd[k] if self.torque_on else r
+            joints.append({
+                "id": sid,
+                "raw": r,
+                "pos": None if r is None else round(self.to_user(k, r), 2),
+                "target": None if tgt is None else round(self.to_user(k, tgt), 2),
+                "goal_raw": self.goal_sent[k] if self.torque_on else r,
+                "min": mn, "max": mx, "soft_min": lo, "soft_max": hi,
+                "offset": None if absent else self.offset[k],
+                "temp": None if absent else self.temp[k],
+                "load": None if absent else self.load[k],
+                "volt": None if absent else self.volt[k],
+                "current_ma": None if absent else round(self.current_ma[k]),
+                "moving": False if absent else self.moving[k],
+                "out_of_range": oor,
+                "warn": warn,
+            })
+        snap = {
+            "type": "state",
+            "t": round(self.clock() - self._t0, 3),
+            "state": self.state,
+            "torque": any(t == 1 for t in self.torque),
+            "damping": self.state in ("RELAXED", "TEACH", "CALIBRATING") and any(t == 2 for t in self.torque),
+            "speed_pct": self.speed_pct,
+            "port": getattr(self.bus, "port", None),
+            "sim": bool(getattr(self.bus, "is_sim", False)),
+            "joints": joints,
+            "playing": ({"name": self.play_name, "progress": round(self.play_progress, 3),
+                         "loop": self._play_loop is not None}
+                        if self.state == "PLAYING" else None),
+            "alerts": list(self.alerts),
+            "rearm_preview": copy.deepcopy(self.rearm_preview),
+            "rearming": self._rearm_since is not None,
+            "fault": self.fault_msg if self.state == "FAULT" else None,
+            "setup_summary": copy.deepcopy(self.setup_summary) if self.state == "NEEDS_SETUP" else None,
+            "teleop": ({"phase": self.tele_phase, "stale": self.tele_stale,
+                        "err_deg": None if self.tele_stale else self.tele_err,
+                        "recording": self.recording, "frames": len(self.rec_buf),
+                        "rec_s": round(len(self.rec_buf) / self._record_hz(), 1)}
+                       if self.state == "TELEOP" else None),
+        }
+        with self._lock:
+            self._snap = snap
