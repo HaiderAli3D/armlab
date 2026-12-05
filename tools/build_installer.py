@@ -74,11 +74,29 @@ def version() -> str:
                               check=True).stdout.strip()
     try:
         v = git("log", "-1", "--format=%cd %h", "--date=format:%Y-%m-%d %H:%M")
-        if git("status", "--porcelain"):
+        # config.json changes by itself (the app remembers this computer's boards in it)
+        if git("status", "--porcelain", "--", ".", ":!config.json"):
             v += " +changes"
         return v
     except (OSError, subprocess.CalledProcessError):
         return "unknown"
+
+
+def clean_config(data: bytes) -> bytes:
+    """config.json as shipped: without what THIS computer learned about its own arm boards
+    (their USB serials, roles and pairs) and its personal settings."""
+    import json
+    cfg = json.loads(data.decode("utf-8"))
+    cfg["known_boards"] = {}
+    cfg.pop("board_pairs", None)
+    cfg.pop("idle_after_s", None)
+    for role in ("follower", "leader"):
+        if isinstance(cfg.get(role), dict):
+            cfg[role].pop("usb_serial", None)
+            cfg[role]["port"] = "auto"
+    cfg["port"] = "auto"
+    return (json.dumps(cfg, indent=2) + "
+").encode("utf-8")
 
 
 def normalise(data: bytes, eol: str | None) -> bytes:
@@ -122,7 +140,8 @@ def main() -> int:
         for d in EMPTY_DIRS:
             add_dir(z, f"{TOP}/app/{d}")
         for path, rel in app_files():
-            add_bytes(z, str(PurePosixPath(TOP, "app", rel)), path.read_bytes(), FILE_MODE)
+            data = clean_config(path.read_bytes()) if rel == "config.json" else path.read_bytes()
+            add_bytes(z, str(PurePosixPath(TOP, "app", rel)), data, FILE_MODE)
             count += 1
         ver = version()
         add_bytes(z, f"{TOP}/app/VERSION", (ver + "\n").encode("utf-8"), FILE_MODE)
