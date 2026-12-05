@@ -147,24 +147,54 @@ def pinned_ports(args, cfg: dict) -> dict:
     return pins
 
 
-def origin_allowed(origin: str | None, host: str | None) -> bool:
+LOOPBACK = ("localhost", "127.0.0.1", "::1")
+
+
+def local_hosts(bind_host: str | None) -> set[str]:
+    """Names a browser may legitimately use for this server: loopback always; when the server
+    is bound to the network (--host), also that address / this computer's name and addresses."""
+    import socket
+    hosts = set(LOOPBACK)
+    b = (bind_host or "127.0.0.1").strip().lower()
+    if b in LOOPBACK:
+        return hosts
+    if b not in ("0.0.0.0", "::", ""):
+        hosts.add(b)
+    try:
+        name = socket.gethostname()
+        hosts.add(name.lower())
+        hosts.update(a.lower() for a in socket.gethostbyname_ex(name)[2])
+    except OSError:
+        pass
+    return hosts
+
+
+def origin_allowed(origin: str | None, hosts=LOOPBACK, port: int | None = None,
+                   extra=()) -> bool:
     """May a websocket with this Origin header drive the arms? Browsers always send Origin, so
     this stops any other web page open on this computer from connecting to the local server
-    (cross-site websocket hijacking). Allowed: no Origin (not a browser: scripts, tests), the
-    page served by this very server (Origin host == Host header), and pages on this computer
-    (localhost, for the ?ws= override with a static file server)."""
+    (cross-site websocket hijacking). The Origin is compared with what THIS server knows about
+    itself (its own names and port, fixed at start), never with the request's Host header, so a
+    foreign name pointed at this computer (DNS rebinding) is refused too. No Origin = not a
+    browser (scripts, tests): allowed, such a program already runs on this computer.
+    ``extra``: exact origins allowed on top (--allow-origin)."""
     if not origin:
+        return True
+    if origin in extra:
         return True
     from urllib.parse import urlsplit
     try:
         u = urlsplit(origin)
+        o_port = u.port
     except ValueError:
         return False
     if u.scheme not in ("http", "https") or not u.hostname:
         return False
-    if u.hostname in ("localhost", "127.0.0.1", "::1"):
+    if u.hostname.lower() not in hosts:
+        return False
+    if port is None:
         return True
-    return bool(host) and u.netloc.lower() == host.strip().lower()
+    return (o_port or (443 if u.scheme == "https" else 80)) == port
 
 
 # --------------------------------------------------------------------------- per-client sender
@@ -266,6 +296,10 @@ class ArmLab:
                 self.pairs[pid]._ms_saved = ms.load_saved(p_dir)
         self.cfg = cfg
         self.sim = sim
+        # who may open the control socket (see origin_allowed); main() narrows it to our port
+        self.origin_hosts: set[str] = set(LOOPBACK)
+        self.origin_port: int | None = None
+        self.origin_extra: tuple = ()
         self.port = getattr(arm.bus, "port", None)
         self.leader = leader
         self.leader_wanted = leader_wanted
@@ -642,8 +676,10 @@ class ArmLab:
             print(f"[armlab] heartbeat socket error: {e}")
 
     async def session(self, ws: WebSocket):
-        if not origin_allowed(ws.headers.get("origin"), ws.headers.get("host")):
-            print(f"[armlab] refused a connection from another web page ({ws.headers.get('origin')})")
+        if not origin_allowed(ws.headers.get("origin"), self.origin_hosts, self.origin_port,
+                              self.origin_extra):
+            shown = "".join(ch for ch in (ws.headers.get("origin") or "")[:100] if ch.isprintable())
+            print(f"[armlab] refused a connection from another web page ({shown!r})")
             await ws.close(code=1008)
             return
         if ws.query_params.get("role") == "hb":
@@ -2271,6 +2307,9 @@ def main(argv=None):
                     help="simulator: which sim boards are plugged in at start "
                          "(follower,leader | leader | follower | none; follower2 / leader2 "
                          "= the second pair, all = all four)")
+    ap.add_argument("--allow-origin", action="append", default=[], metavar="URL",
+                    help="also accept the page served from this origin, e.g. http://localhost:5500 "
+                         "(only needed when the web page is served by another server, ?ws=)")
     args = ap.parse_args(argv)
 
     cfg = load_config()
@@ -2291,6 +2330,9 @@ def main(argv=None):
                  sim_arms=parse_sim_arms(args.sim_arms) if sim else None,
                  sim_opts={"fresh_follower": args.sim_fresh_follower,
                            "fresh_leader": args.sim_fresh_leader})
+    lab.origin_hosts = local_hosts(args.host)
+    lab.origin_port = args.http_port
+    lab.origin_extra = tuple(o.rstrip("/") for o in args.allow_origin)
     desc = "simulator" if sim else "arm boards detected live (plug them in any time)"
     app = create_app(lab)
 

@@ -450,13 +450,20 @@ def test_auto_idle_waits_again_after_a_fault_and_never_overrides_a_takeover(tmp_
 
 def test_websocket_only_from_our_own_page():
     ok = app_mod.origin_allowed
-    assert ok(None, "localhost:8000")                                  # scripts, tests
-    assert ok("http://localhost:8000", "localhost:8000")
-    assert ok("http://127.0.0.1:5500", "localhost:8000")               # ?ws= with a local page
-    assert ok("http://192.168.1.20:8000", "192.168.1.20:8000")         # served on the LAN
-    assert not ok("https://evil.example", "localhost:8000")
-    assert not ok("http://192.168.1.99:8000", "192.168.1.20:8000")
-    assert not ok("null", "localhost:8000") and not ok("file://", "localhost:8000")
+    hosts = app_mod.local_hosts("127.0.0.1")
+    assert hosts == {"localhost", "127.0.0.1", "::1"}
+    assert ok(None, hosts, 8000)                                       # scripts, tests
+    assert ok("http://localhost:8000", hosts, 8000) and ok("http://127.0.0.1:8000", hosts, 8000)
+    assert not ok("http://localhost:5500", hosts, 8000)                # another local server...
+    assert ok("http://localhost:5500", hosts, 8000, ("http://localhost:5500",))   # ...unless allowed
+    assert not ok("https://evil.example", hosts, 8000)
+    # DNS rebinding: a foreign name that resolves to this computer, on our port
+    assert not ok("http://evil.example:8000", hosts, 8000)
+    assert not ok("null", hosts, 8000) and not ok("file://", hosts, 8000)
+    assert not ok("http://localhost:99999", hosts, 8000)
+    lan = app_mod.local_hosts("0.0.0.0")
+    assert {"localhost", "127.0.0.1"} <= lan and "0.0.0.0" not in lan
+    assert "192.168.7.7" in app_mod.local_hosts("192.168.7.7")
     from fastapi.testclient import TestClient
     c = cfg()
     lab = ArmLab(Arm(app_mod.AbsentBus(sim=True), c), c, sim=True, list_ports=lambda: [])

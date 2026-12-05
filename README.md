@@ -69,6 +69,7 @@ Command-line options (run from the `armlab` folder, or pass them to `start.bat`)
 | `--leader COM16` | Pick the leader's serial port yourself |
 | `--no-leader` | Run without a leader arm, even if one is plugged in |
 | `--http-port 8000` | Web port |
+| `--allow-origin URL` | Only when the web page is served by another server (`?ws=`): also accept that page, e.g. `http://localhost:5500`. Other web pages can never connect |
 | `--no-browser` | Don't open a browser tab |
 | `--sim-fresh-leader` / `--sim-fresh-follower` | Simulator: that arm's 6 motors all start on ID 1, like new motors (to rehearse the Motors tab) |
 | `--sim-arms follower,leader` | Simulator: which virtual arms are plugged in at start (`leader`, `follower` or `none`; default both; `follower2` / `leader2` add the second pair, `all` = all four). Plug and unplug them later from the Arms popover |
