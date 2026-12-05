@@ -95,8 +95,7 @@ def clean_config(data: bytes) -> bytes:
             cfg[role].pop("usb_serial", None)
             cfg[role]["port"] = "auto"
     cfg["port"] = "auto"
-    return (json.dumps(cfg, indent=2) + "
-").encode("utf-8")
+    return (json.dumps(cfg, indent=2) + chr(10)).encode("utf-8")
 
 
 def normalise(data: bytes, eol: str | None) -> bytes:
