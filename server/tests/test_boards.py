@@ -27,6 +27,8 @@ def cfg(**over):
     c["leader"] = dict(c["leader"], port="auto")
     c["leader"].pop("usb_serial", None)
     c["known_boards"] = {}
+    c.pop("board_pairs", None)      # this computer's own boards never leak into tests
+    c.pop("idle_after_s", None)
     c.update(over)
     return c
 
