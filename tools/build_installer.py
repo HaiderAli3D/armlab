@@ -74,12 +74,24 @@ def version() -> str:
                               check=True).stdout.strip()
     try:
         v = git("log", "-1", "--format=%cd %h", "--date=format:%Y-%m-%d %H:%M")
-        # config.json changes by itself (the app remembers this computer's boards in it)
+        # config.json is left out of this check because the zip never takes it from the
+        # working folder: committed_config() ships the committed one (the app rewrites the
+        # working copy by itself to remember this computer's boards)
         if git("status", "--porcelain", "--", ".", ":!config.json"):
             v += " +changes"
         return v
     except (OSError, subprocess.CalledProcessError):
         return "unknown"
+
+
+def committed_config(path: Path) -> bytes:
+    """config.json exactly as committed (so the zip matches its version stamp); the working
+    file only when this is not a git checkout."""
+    try:
+        return subprocess.run(["git", "show", "HEAD:config.json"], cwd=ARMLAB,
+                              capture_output=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return path.read_bytes()
 
 
 def clean_config(data: bytes) -> bytes:
@@ -139,7 +151,7 @@ def main() -> int:
         for d in EMPTY_DIRS:
             add_dir(z, f"{TOP}/app/{d}")
         for path, rel in app_files():
-            data = clean_config(path.read_bytes()) if rel == "config.json" else path.read_bytes()
+            data = clean_config(committed_config(path)) if rel == "config.json" else path.read_bytes()
             add_bytes(z, str(PurePosixPath(TOP, "app", rel)), data, FILE_MODE)
             count += 1
         ver = version()
