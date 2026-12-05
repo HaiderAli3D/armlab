@@ -11,7 +11,7 @@ import { createSound } from './sound.js';
 import { createKeys } from './keys.js';
 import { createUI } from './ui.js';
 import { createTwin, createNullTwin } from './twin.js';
-import initJoints from './joints.js';
+import initJoints, { rawToUser } from './joints.js';
 import { createArmsPopover } from './arms.js';
 
 // Fallback used until (or if never) the server's hello frame arrives. Mirrors config.json.
@@ -186,6 +186,7 @@ async function boot() {
 
   // ---------------- app-level wiring ----------------
   wireStateToTwin(ctx);
+  wireTwinDrag(ctx);
   wireAutoPair(ctx);
   wireEvents(ctx);
   store.on('state', (st) => ctx.ui.render(st));
@@ -295,6 +296,50 @@ function wireStateToTwin(ctx) {
   });
   ctx.store.on('connection', (up) => {
     if (!up && ghostOn) { ghostOn = false; ctx.twin.showGhost(false); }
+  });
+}
+
+// Dragging a joint or the IK handle in the 3D view -> set_target (same path as the range bars:
+// 50 ms throttle with a trailing final send; ctx.dragTarget shows it on the ghost meanwhile).
+function wireTwinDrag(ctx) {
+  const SEND_MS = 50;
+  let lastSend = 0;
+  let pending = null;
+  let st = null;
+  let warned = false;
+  const send = (pose) => {
+    clearTimeout(pending);
+    pending = null;
+    lastSend = performance.now();
+    ctx.ws.send({ cmd: 'set_target', pose: pose.map((v) => (v == null ? null : Math.round(v * 10) / 10)) });
+  };
+  ctx.twin.onDrag?.(({ pose, final }) => {
+    if (st && (st.state === 'TELEOP' || st.state === 'ABSENT')) {
+      if (!warned) { warned = true; ctx.ui.toast(st.state === 'TELEOP' ? 'Stop teleop to drag the arm' : 'No follower arm plugged in', 'warn'); }
+      ctx.dragTarget = null;
+      return;
+    }
+    ctx.dragTarget = final ? null : pose;
+    if (final) { send(pose); warned = false; return; }
+    const wait = SEND_MS - (performance.now() - lastSend);
+    if (wait <= 0) send(pose);
+    else { clearTimeout(pending); pending = setTimeout(() => send(pose), wait); }
+  });
+  ctx.store.on('pair', () => {
+    clearTimeout(pending);
+    pending = null;
+    ctx.twin.cancelDrag?.();
+    ctx.dragTarget = null;
+  });
+  ctx.store.on('state', (s) => {
+    st = s;
+    const js = s.joints;
+    if (!Array.isArray(js) || js.length !== 6) return;
+    ctx.twin.setLimits?.(js.map((j, i) => {
+      const lo = j.soft_min ?? j.min, hi = j.soft_max ?? j.max;
+      if (lo == null || hi == null || j.min == null || j.max == null) return null;
+      return [rawToUser(i, lo, j.min, j.max), rawToUser(i, hi, j.min, j.max)];
+    }));
   });
 }
 

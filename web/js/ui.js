@@ -257,6 +257,12 @@ export function createUI(ctx) {
   // ---------------- stage overlays ----------------
   $('playStop').addEventListener('click', () => ctx.ws.send({ cmd: 'stop' }));
   $('viewBtn').addEventListener('click', () => ctx.twin?.resetView());
+  $('ikBtn')?.addEventListener('click', () => {
+    const on = !ctx.twin?.ikHandle;
+    ctx.twin?.setIkHandle?.(on);
+    $('ikBtn').setAttribute('aria-pressed', String(on));
+    toast(on ? 'IK handle on' : 'IK handle off');
+  });
   $('orbitBtn').addEventListener('click', () => {
     const on = !ctx.twin?.autoOrbit;
     ctx.twin?.setAutoOrbit(on);

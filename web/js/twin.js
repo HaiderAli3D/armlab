@@ -16,7 +16,10 @@
 //                                              pair is the main robot (setPose/showGhost/... always
 //                                              concern it); the others are muted, clickable copies.
 //   onPick(fn) -> off()                        fn(pairId) when a non-selected arm is clicked/tapped
-//   userToUrdf(i, value) -> radians
+//   userToUrdf(i, value) -> radians, urdfToUser(i, rad) -> user units
+//   onDrag(fn) -> off()                        fn({pose, final}) while a joint of the selected arm or
+//                                              the IK handle (sphere at the tip) is dragged in 3D
+//   cancelDrag(), setLimits([[lo,hi]x6]), setIkHandle(bool)
 //   resetView(), retint(), ready (Promise), dispose()
 
 import * as THREE from 'three';
@@ -721,6 +724,274 @@ export function createTwin(container, config) {
   canvasEl.addEventListener('pointercancel', onPtrCancel);
   canvasEl.addEventListener('pointerleave', onPtrLeave);
 
+  // ---------- direct manipulation: drag a joint, or drag the IK handle at the tip ----------
+  // Grabbing a printed part of the selected arm rotates the joint that moves it; the sphere
+  // at the gripper tip is an IK target (joints 1-4 solved, Shift = vertical only). Both only
+  // preview on the ghost and report through onDrag(fn) -> fn({pose: user6 with nulls, final});
+  // main.js turns that into set_target, exactly like dragging a range bar.
+  const dragFns = new Set();
+  let limits = null;           // [[lo, hi] x6] in user units, from the server's soft limits
+  let ikOn = true;
+  let drag = null;             // active drag state, see startJointDrag / startIkDrag
+  const dragPose = DEFAULT_POSE.slice();
+  const ikHandle = new THREE.Mesh(
+    new THREE.SphereGeometry(0.012, 24, 16),
+    new THREE.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.55, depthTest: false, toneMapped: false }),
+  );
+  ikHandle.renderOrder = 20;
+  ikHandle.visible = false;
+  scene.add(ikHandle);
+  const IK_OK = new THREE.Color('#ffb347');
+  const IK_BAD = new THREE.Color('#ff5a5a');
+
+  function urdfToUser(i, rad) {
+    const j = (config.joints || [])[i] || {};
+    const dir = j.dir === -1 ? -1 : 1;
+    if (i === 5) {
+      const jt = live?.joints?.gripper;
+      const lo = jt?.limit?.lower ?? GRIP_LOWER;
+      const hi = jt?.limit?.upper ?? GRIP_UPPER;
+      const pct = ((rad - lo) / (hi - lo)) * 100;
+      return dir === -1 ? 100 - pct : pct;
+    }
+    return dir * rad * 180 / Math.PI;
+  }
+  function limitOf(i) {
+    const l = limits?.[i];
+    if (l && Number.isFinite(l[0]) && Number.isFinite(l[1])) return [Math.min(l[0], l[1]), Math.max(l[0], l[1])];
+    if (i === 5) return [0, 100];
+    const jt = live?.joints?.[URDF_JOINTS[i]];
+    if (jt?.limit && jt.limit.lower !== jt.limit.upper) {
+      const a = urdfToUser(i, jt.limit.lower), b = urdfToUser(i, jt.limit.upper);
+      return [Math.min(a, b), Math.max(a, b)];
+    }
+    return [-180, 180];
+  }
+  const clampJ = (i, v) => { const [lo, hi] = limitOf(i); return Math.max(lo, Math.min(hi, v)); };
+
+  function emitDrag(pose, final) {
+    for (const fn of [...dragFns]) {
+      try { fn({ pose: pose.slice(), final }); } catch (err) { console.error('[twin] onDrag handler failed', err); }
+    }
+  }
+
+  // Hidden robot used only by the IK solver (never added to the scene).
+  let solver = null;
+  let solverTip = null;
+  const solverGroup = new THREE.Group();
+  ready.then(() => loadRobot(false)).then((r) => {
+    if (disposed) return;
+    solver = r;
+    solverGroup.add(r);
+    solverTip = r.links.gripper_frame_link || r.links.gripper_link;
+  }).catch((err) => console.warn('[twin] IK solver model failed', err));
+
+  const _p = new THREE.Vector3();
+  function solverTipAt(q, base) {
+    for (let i = 0; i < 4; i++) base[i] = q[i];
+    applyPose(solver, base);
+    solverGroup.updateMatrixWorld(true);
+    return solverTip.getWorldPosition(_p).clone();
+  }
+  /** Damped least squares on joints 0-3 (user degrees) toward a world target. */
+  function solveIK(target, seed) {
+    if (!solver || !solverTip) return null;
+    solverGroup.position.copy(mainGroup.position);
+    const base = seed.slice();
+    const q = seed.slice(0, 4).map((v, i) => clampJ(i, v));
+    const D = 0.06;          // finite-difference step, degrees
+    const LAMBDA2 = 0.05 * 0.05;
+    let err = Infinity;
+    const toRad = Math.PI / 180;
+    for (let it = 0; it < 40; it++) {
+      const p = solverTipAt(q, base);
+      const e = target.clone().sub(p);
+      err = e.length();
+      if (err < 0.0005) break;
+      // Jacobian columns in m/rad
+      const J = [];
+      for (let k = 0; k < 4; k++) {
+        const qq = q.slice(); qq[k] += D;
+        J.push(solverTipAt(qq, base).sub(p).divideScalar(D * toRad));
+      }
+      // A = J J^T + lambda^2 I (3x3)
+      const a = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+      for (const c of J) {
+        const v = [c.x, c.y, c.z];
+        for (let r = 0; r < 3; r++) for (let s = 0; s < 3; s++) a[r * 3 + s] += v[r] * v[s];
+      }
+      a[0] += LAMBDA2; a[4] += LAMBDA2; a[8] += LAMBDA2;
+      const m = new THREE.Matrix3().set(...a);
+      if (Math.abs(m.determinant()) < 1e-12) break;
+      const y = e.clone().applyMatrix3(m.invert());
+      let maxStep = 0;
+      const dq = J.map((c) => c.dot(y) / toRad);   // degrees
+      for (const d of dq) maxStep = Math.max(maxStep, Math.abs(d));
+      const s = maxStep > 8 ? 8 / maxStep : 1;
+      for (let k = 0; k < 4; k++) q[k] = clampJ(k, q[k] + dq[k] * s);
+    }
+    err = target.distanceTo(solverTipAt(q, base));
+    return { q, err };
+  }
+
+  function canDrag() { return !!live && !followerDim && !disposed; }
+
+  function setNdc(clientX, clientY) {
+    const r = canvasEl.getBoundingClientRect();
+    if (!r.width || !r.height) return false;
+    ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+    return true;
+  }
+  /** What a pointer at (x, y) would grab: {kind:'ik'} | {kind:'joint', ji} | null. */
+  function grabAt(clientX, clientY) {
+    if (!canDrag() || !setNdc(clientX, clientY)) return null;
+    if (ikHandle.visible && raycaster.intersectObject(ikHandle, false).length) return { kind: 'ik' };
+    const hit = raycaster.intersectObject(live, true)[0];
+    for (let o = hit?.object; o && o !== live; o = o.parent) {
+      if (o.isURDFLink && o.name in LINK_JOINT) {
+        const ji = LINK_JOINT[o.name];
+        return ji >= 0 ? { kind: 'joint', ji, point: hit.point } : null;
+      }
+    }
+    return null;
+  }
+
+  const plane = new THREE.Plane();
+  const hitV = new THREE.Vector3();
+  function rayOnPlane() { return raycaster.ray.intersectPlane(plane, hitV) ? hitV.clone() : null; }
+
+  function beginDrag(e, d) {
+    drag = { ...d, pointerId: e.pointerId, x0: e.clientX, y0: e.clientY };
+    for (let i = 0; i < 6; i++) dragPose[i] = livePose[i];
+    controls.enabled = false;
+    controls.autoRotate = false;
+    lastInteract = performance.now();
+    canvasEl.setPointerCapture?.(e.pointerId);
+    canvasEl.style.cursor = 'grabbing';
+    if (ghost) ghost.visible = true;
+  }
+
+  function startJointDrag(e, g) {
+    const jt = live.joints[URDF_JOINTS[g.ji]];
+    if (!jt) return false;
+    live.updateMatrixWorld(true);
+    const origin = jt.getWorldPosition(new THREE.Vector3());
+    const axis = jt.axis.clone().transformDirection(jt.matrixWorld).normalize();
+    plane.setFromNormalAndCoplanarPoint(axis, origin);
+    beginDrag(e, {
+      kind: 'joint', ji: g.ji, origin, axis,
+      startUser: livePose[g.ji],
+      startRad: userToUrdf(g.ji, livePose[g.ji]),
+      edgeOn: Math.abs(raycaster.ray.direction.dot(axis)) < 0.2,
+      last: rayOnPlane(), acc: 0,
+    });
+    return true;
+  }
+  function moveJointDrag(e) {
+    const d = drag;
+    let rad;
+    if (d.edgeOn || !d.last) {
+      rad = d.startRad + ((e.clientX - d.x0) - (e.clientY - d.y0)) * 0.01;
+    } else {
+      setNdc(e.clientX, e.clientY);
+      const p = rayOnPlane();
+      if (!p) return;
+      const v0 = d.last.clone().sub(d.origin), v1 = p.clone().sub(d.origin);
+      if (v0.lengthSq() > 1e-8 && v1.lengthSq() > 1e-8) {
+        d.acc += Math.atan2(d.axis.dot(v0.clone().cross(v1)), v0.dot(v1));
+      }
+      d.last = p;
+      rad = d.startRad + d.acc;
+    }
+    const v = clampJ(d.ji, urdfToUser(d.ji, rad));
+    dragPose[d.ji] = v;
+    applyPose(ghost, dragPose);
+    const pose = [null, null, null, null, null, null];
+    pose[d.ji] = v;
+    d.pose = pose;
+    emitDrag(pose, false);
+  }
+
+  function startIkDrag(e) {
+    const camDir = camera.getWorldDirection(new THREE.Vector3());
+    const start = ikHandle.position.clone();
+    const vertical = e.shiftKey;
+    const n = vertical ? new THREE.Vector3(camDir.x, 0, camDir.z) : camDir;
+    if (n.lengthSq() < 1e-6) n.set(0, 0, 1);
+    plane.setFromNormalAndCoplanarPoint(n.normalize(), start);
+    const hit = rayOnPlane();
+    beginDrag(e, { kind: 'ik', vertical, start, offset: hit ? start.clone().sub(hit) : new THREE.Vector3(), seed: livePose.slice() });
+    return true;
+  }
+  function moveIkDrag(e) {
+    const d = drag;
+    setNdc(e.clientX, e.clientY);
+    const p = rayOnPlane();
+    if (!p) return;
+    const target = p.add(d.offset);
+    if (d.vertical) { target.x = d.start.x; target.z = d.start.z; }
+    target.y = Math.max(0.005, target.y);   // never under the floor
+    ikHandle.position.copy(target);
+    const sol = solveIK(target, d.seed);
+    if (!sol) return;
+    for (let i = 0; i < 4; i++) { dragPose[i] = sol.q[i]; d.seed[i] = sol.q[i]; }
+    applyPose(ghost, dragPose);
+    ikHandle.material.color.copy(sol.err > 0.005 ? IK_BAD : IK_OK);
+    const pose = [...sol.q.map((v) => Math.round(v * 10) / 10), null, null];
+    d.pose = pose;
+    emitDrag(pose, false);
+  }
+
+  function endDrag(final) {
+    const d = drag;
+    if (!d) return;
+    drag = null;
+    controls.enabled = true;
+    canvasEl.style.cursor = '';
+    try { canvasEl.releasePointerCapture?.(d.pointerId); } catch { /* already released */ }
+    ikHandle.material.color.copy(IK_OK);
+    if (ghost && !preview) { applyPose(ghost, ghostPose); ghost.visible = ghostWanted; }
+    lastInteract = performance.now();
+    if (final && d.pose) emitDrag(d.pose, true);
+  }
+
+  // Capture phase on the container: runs before OrbitControls / pick handlers on the canvas,
+  // so a grab never also starts an orbit.
+  const onGrabDown = (e) => {
+    if (e.target !== canvasEl || drag || !e.isPrimary) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const g = grabAt(e.clientX, e.clientY);
+    if (!g) return;
+    const ok = g.kind === 'ik' ? startIkDrag(e) : startJointDrag(e, g);
+    if (!ok) return;
+    e.stopPropagation();
+    e.preventDefault();
+  };
+  const onGrabMove = (e) => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    e.stopPropagation();
+    if (drag.kind === 'ik') moveIkDrag(e); else moveJointDrag(e);
+    lastInteract = performance.now();
+  };
+  const onGrabUp = (e) => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    e.stopPropagation();
+    endDrag(e.type === 'pointerup');
+  };
+  container.addEventListener('pointerdown', onGrabDown, { capture: true });
+  container.addEventListener('pointermove', onGrabMove, { capture: true });
+  container.addEventListener('pointerup', onGrabUp, { capture: true });
+  container.addEventListener('pointercancel', onGrabUp, { capture: true });
+
+  function updateIkHandle() {
+    const show = ikOn && canDrag() && !!tipLink;
+    if (!drag || drag.kind !== 'ik') {
+      ikHandle.visible = show;
+      if (show) tipLink.getWorldPosition(ikHandle.position);
+    }
+  }
+
   // ---------- render loop ----------
   let raf = 0;
   let disposed = false;
@@ -736,15 +1007,20 @@ export function createTwin(container, config) {
     for (const ex of extras.values()) {
       if (ex.dirty && ex.robot && ex.group.visible) { applyPose(ex.robot, ex.pose); ex.dirty = false; }
     }
-    if (hoverAt) { setHover(pairAt(hoverAt.x, hoverAt.y)); hoverAt = null; }
+    if (hoverAt && !drag) {
+      setHover(pairAt(hoverAt.x, hoverAt.y));
+      if (!hoverId) canvasEl.style.cursor = grabAt(hoverAt.x, hoverAt.y) ? 'grab' : '';
+      hoverAt = null;
+    }
     if (poseDirty && live) {
       applyPose(live, livePose);
-      if (!preview) applyPose(ghost, ghostPose);
+      if (!preview && !drag) applyPose(ghost, ghostPose);
       mainGroup.updateMatrixWorld(true);
       addTrailPoint();
       poseDirty = false;
     }
     updateTrail(now);
+    updateIkHandle();
     controls.update();
     renderer.render(scene, camera);
   }
@@ -824,7 +1100,7 @@ export function createTwin(container, config) {
     },
     showGhost(on) {
       ghostWanted = !!on;
-      if (ghost && !preview) ghost.visible = ghostWanted;
+      if (ghost && !preview && !drag) ghost.visible = ghostWanted;
     },
     previewKeyframes,
     addTrailPoint,
@@ -879,6 +1155,20 @@ export function createTwin(container, config) {
     },
     highlightJoint,
     userToUrdf,
+    urdfToUser,
+    /** fn({pose: user6 with nulls, final}) while the user drags a joint or the IK handle. */
+    onDrag(fn) {
+      if (typeof fn !== 'function') return () => {};
+      dragFns.add(fn);
+      return () => dragFns.delete(fn);
+    },
+    /** Abort a drag without a final report (e.g. the selected arm changed). */
+    cancelDrag() { endDrag(false); },
+    get dragging() { return !!drag; },
+    /** [[lo, hi] x6] user-unit limits the drags are clamped to (null = URDF limits). */
+    setLimits(l) { limits = Array.isArray(l) ? l : null; },
+    setIkHandle(on) { ikOn = !!on; },
+    get ikHandle() { return ikOn; },
     setArms,
     /** fn(pairId) when the user clicks/taps a non-selected arm. Returns an unsubscribe fn. */
     onPick(fn) {
@@ -895,6 +1185,11 @@ export function createTwin(container, config) {
       canvasEl.removeEventListener('pointerup', onPtrUp);
       canvasEl.removeEventListener('pointercancel', onPtrCancel);
       canvasEl.removeEventListener('pointerleave', onPtrLeave);
+      container.removeEventListener('pointerdown', onGrabDown, { capture: true });
+      container.removeEventListener('pointermove', onGrabMove, { capture: true });
+      container.removeEventListener('pointerup', onGrabUp, { capture: true });
+      container.removeEventListener('pointercancel', onGrabUp, { capture: true });
+      dragFns.clear();
       pickFns.clear();
       for (const ex of extras.values()) { for (const m of ex.mats) m.dispose(); ex.group.removeFromParent(); }
       extras.clear();
@@ -918,6 +1213,10 @@ export function createNullTwin() {
     setAutoOrbit: noop, resetView: noop, setLeaderPose: noop, showLeader: noop, setFollowerDim: noop, setTrailColor: noop, retint: noop, dispose: noop,
     highlightJoint: noop,
     setArms: noop, onPick: () => noop,
+    onDrag: () => noop, cancelDrag: noop, setLimits: noop, setIkHandle: noop,
+    get dragging() { return false; },
+    get ikHandle() { return false; },
+    urdfToUser: (i, r) => (i === 5 ? ((r - GRIP_LOWER) / (GRIP_UPPER - GRIP_LOWER)) * 100 : r * 180 / Math.PI),
     get autoOrbit() { return false; },
     userToUrdf: (i, v) => (i === 5 ? GRIP_LOWER + (v / 100) * (GRIP_UPPER - GRIP_LOWER) : v * Math.PI / 180),
   };
