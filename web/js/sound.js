@@ -8,8 +8,10 @@ const MUTE_KEY = 'armlab.muted';
 export function createSound() {
   let ctx = null;
   let master = null;
-  let muted = false;
-  try { muted = localStorage.getItem(MUTE_KEY) === '1'; } catch { /* storage blocked */ }
+  // UI sounds are off unless the user turns them on. The fault/auto-freeze alarm is a
+  // safety signal: it still plays unless the user has explicitly muted ('1').
+  let muted = true, explicitMute = false;
+  try { const v = localStorage.getItem(MUTE_KEY); muted = v !== '0'; explicitMute = v === '1'; } catch { /* storage blocked */ }
 
   function audio() {
     if (!ctx) {
@@ -25,8 +27,8 @@ export function createSound() {
   }
 
   // One enveloped oscillator note. `slide` optionally glides the pitch to a new frequency.
-  function tone({ freq = 880, type = 'sine', at = 0, dur = 0.12, vol = 0.6, slide = null, attack = 0.005 }) {
-    if (muted) return;
+  function tone({ freq = 880, type = 'sine', at = 0, dur = 0.12, vol = 0.6, slide = null, attack = 0.005, force = false }) {
+    if (muted && !(force && !explicitMute)) return;
     const ac = audio();
     if (!ac) return;
     const t0 = ac.currentTime + at;
@@ -61,13 +63,13 @@ export function createSound() {
     /** Two-tone alarm for faults / auto-freeze. */
     alarm() {
       for (let i = 0; i < 3; i++) {
-        tone({ freq: 880, type: 'sawtooth', at: i * 0.32, dur: 0.15, vol: 0.22 });
-        tone({ freq: 660, type: 'sawtooth', at: i * 0.32 + 0.16, dur: 0.15, vol: 0.22 });
+        tone({ freq: 880, type: 'sawtooth', at: i * 0.32, dur: 0.15, vol: 0.22, force: true });
+        tone({ freq: 660, type: 'sawtooth', at: i * 0.32 + 0.16, dur: 0.15, vol: 0.22, force: true });
       }
     },
     get muted() { return muted; },
     set muted(v) {
-      muted = !!v;
+      muted = !!v; explicitMute = muted;
       try { localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); } catch { /* ignore */ }
     },
     toggleMute() { api.muted = !muted; return muted; },
