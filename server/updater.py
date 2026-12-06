@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -142,6 +143,12 @@ class Updater:
             with zipfile.ZipFile(zpath) as z:
                 z.extractall(folder)
             installer = find_installer_dir(folder)
+            # Only run the build we announced: its VERSION must name the release commit.
+            with self._lock:
+                want = (self.remote or {}).get("sha", "")
+            got = version_sha(read_version(installer / "app"))
+            if not got or not want or not want.startswith(got):
+                raise RuntimeError("the download does not match the announced version")
             launch_installer(installer, self.root)
         except Exception as e:
             with self._lock:
@@ -149,8 +156,18 @@ class Updater:
                 self.error = f"Update failed: {e}"
             return {"ok": False, "error": self.error}
         # Leave so the installer can replace the files; it restarts ArmLab when done.
-        threading.Timer(exit_after_s, lambda: os._exit(0)).start()
+        threading.Timer(exit_after_s, shutdown_gracefully).start()
         return {"ok": True}
+
+
+def shutdown_gracefully(grace_s: float = 8.0):
+    """Stop like Ctrl+C, so the server's shutdown (arms stopped, buses closed) runs; force
+    the exit only if that hangs."""
+    threading.Timer(grace_s, lambda: os._exit(0)).start()
+    try:
+        signal.raise_signal(signal.SIGINT)
+    except Exception:
+        os._exit(0)
 
 
 def find_installer_dir(folder: Path) -> Path:

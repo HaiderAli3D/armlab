@@ -2333,10 +2333,15 @@ def create_app(lab: ArmLab) -> FastAPI:
 
     @app.post("/api/update")
     async def api_update_apply(request: Request):
-        # Same Origin rule as the websocket: no other web page may make ArmLab reinstall itself.
-        if not origin_allowed(request.headers.get("origin"), lab.origin_hosts,
-                              lab.origin_port, lab.origin_extra):
+        # Only the ArmLab page itself may make ArmLab reinstall itself: an Origin is required
+        # (the page's fetch always sends one) and must be this server's own.
+        origin = request.headers.get("origin")
+        if not origin or not origin_allowed(origin, lab.origin_hosts, lab.origin_port,
+                                            lab.origin_extra):
             return JSONResponse({"error": "forbidden"}, status_code=403)
+        if any(a.get("teleop") or a.get("playing") for a in lab.arms_frame()):
+            return JSONResponse({"ok": False, "error": "Stop the arm first (a trick or the "
+                                 "leader is moving it)."}, status_code=409)
         res = await asyncio.to_thread(lab.updater.apply)
         return JSONResponse(res, status_code=200 if res.get("ok") else 500)
 
