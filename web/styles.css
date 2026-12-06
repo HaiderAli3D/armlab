@@ -32,7 +32,7 @@
   --text: #f3f3f5;
   --text-2: #cbced4;
   --muted: #a0a4ac;
-  --dim: #868a92;
+  --dim: #979ba3;
 
   /* status (desaturated) */
   --red: #e5534b;
@@ -75,8 +75,9 @@
   /* glass materials */
   --mat-thick: rgba(23,24,28,.62);           /* top bar, sidebar, toolbar, inspector, dock */
   --mat-pop: rgba(30,31,36,.82);             /* over other glass: popovers, dialogs, toasts */
-  --mat-blur: blur(30px) saturate(180%);
-  --mat-blur-pop: blur(40px) saturate(190%);
+  /* brightness < 1 darkens whatever shows through, so small text stays AA over a lit arm */
+  --mat-blur: blur(30px) saturate(160%) brightness(.75);
+  --mat-blur-pop: blur(40px) saturate(180%) brightness(.8);
   /* light catching the material: bright top edge + faint all-round rim */
   --mat-edge: inset 0 1px 0 rgba(255,255,255,.15), inset 0 0 0 1px rgba(255,255,255,.07);
   --chrome: var(--mat-thick);
@@ -180,7 +181,9 @@ body {
      toasts stack above it instead of colliding with it. */
   --ub-h: 0px;
 }
-body.dock-sized { --dock-size: max(var(--dock-user-h, var(--dock-h)), var(--dock-floor, 0px)); }
+/* capped so the open scene keeps layout.js's 220px minimum whatever changes --f-top (show
+   layout, window resize, a saved height); the cap does not depend on --dock-size: no cycle */
+body.dock-sized { --dock-size: min(max(var(--dock-user-h, var(--dock-h)), var(--dock-floor, 0px)), calc(100vh - var(--f-top) - var(--pad) * 2 - 220px)); }
 body:has(#updateBar:not([hidden])) { --ub-h: 96px; } /* fits a three-line message */
 .app {
   position: relative;
@@ -192,7 +195,8 @@ body:has(#updateBar:not([hidden])) { --ub-h: 96px; } /* fits a three-line messag
 /* The frosted-glass material shared by every floating panel. */
 .topbar, .sidebar, .viewbar, .inspector, .dock {
   position: absolute;
-  background: var(--mat-thick);
+  /* a faint top-lit sheen over the tinted glass */
+  background: linear-gradient(180deg, rgba(255,255,255,.045), rgba(255,255,255,0) 140px), var(--mat-thick);
   -webkit-backdrop-filter: var(--mat-blur);
   backdrop-filter: var(--mat-blur);
   border-radius: var(--r-panel);
@@ -364,7 +368,7 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
   position: absolute; inset: 0; z-index: 0;
   overflow: hidden;
   background:
-    radial-gradient(ellipse min(62vw, 1100px) min(58vh, 640px) at var(--focus-cx) var(--focus-cy), #25272d 0%, #1a1b1f 42%, rgba(18,19,22,0) 100%),
+    radial-gradient(ellipse max(78vw, 1100px) max(80vh, 640px) at var(--focus-cx) var(--focus-cy), #25272d 0%, #1c1d22 50%, rgba(18,19,22,0) 100%),
     radial-gradient(ellipse 140% 120% at 30% 0%, #15161a 0%, #0f1013 55%, #0a0b0d 100%);
 }
 .stage::before { /* faint measurement grid, strongest around the arm */
@@ -483,6 +487,8 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
 .jcard::before { content: ""; position: absolute; left: 6px; top: 9px; bottom: 9px; width: 3px; border-radius: 2px; background: var(--jc); box-shadow: 0 0 8px color-mix(in srgb, var(--jc) 45%, transparent); }
 .jcard.selected { border-color: color-mix(in srgb, var(--jc) 55%, transparent); background: color-mix(in srgb, var(--jc) 9%, var(--panel-2)); }
 .jcard.oor { border-color: color-mix(in srgb, var(--red) 70%, transparent); background: color-mix(in srgb, var(--red) 12%, var(--panel)); }
+/* small readouts on the red tint step up to --muted to stay AA */
+.jcard.oor .bar-scale, .jcard.oor .jc-meta, .jcard.oor .jc-meta b { color: var(--muted); }
 .jcard.oor::before { background: repeating-linear-gradient(180deg, var(--red) 0 6px, var(--jc) 6px 12px); }
 
 .jc-head { display: flex; align-items: center; gap: var(--s2); cursor: pointer; min-width: 0; }
@@ -548,7 +554,9 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
 .panels { flex: 1; min-height: 0; position: relative; overflow: hidden; border-radius: 0 0 var(--r-panel) var(--r-panel); }
 .panel { position: absolute; inset: 0; overflow: auto; padding: var(--s1) var(--s4) var(--s3); }
 /* A soft scroll-edge fade under the title strip instead of a hard cut-off. */
-.panel { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 6px); mask-image: linear-gradient(to bottom, transparent 0, #000 6px); }
+.panel { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 6px); mask-image: linear-gradient(to bottom, transparent 0, #000 6px); scroll-padding-block: 8px; }
+/* the fade must never hide a focus ring on the first row of controls */
+.panel:has(:focus-visible) { -webkit-mask-image: none; mask-image: none; }
 .panel-empty { display: grid; place-items: center; height: 100%; color: var(--muted); font-size: 13px; text-align: center; }
 
 /* generic building blocks for the mode panels */
@@ -590,7 +598,7 @@ table { border-collapse: collapse; }
   font-size: 13px; font-weight: 550; letter-spacing: -.003em;
   /* materialise: blur, scale and opacity arrive together */
   opacity: 0; transform: translateY(8px) scale(.94);
-  -webkit-backdrop-filter: blur(0px) saturate(100%); backdrop-filter: blur(0px) saturate(100%);
+  -webkit-backdrop-filter: blur(0px) saturate(100%) brightness(1); backdrop-filter: blur(0px) saturate(100%) brightness(1);
   transition: opacity var(--t-med) var(--ease), transform var(--t-spring) var(--spring),
     backdrop-filter var(--t-spring) var(--spring), -webkit-backdrop-filter var(--t-spring) var(--spring);
   max-width: min(560px, calc(100vw - var(--f-left) - var(--f-right) - 32px));
@@ -709,7 +717,7 @@ body.show .speed-out { font-size: 20px; }
 /* Materialise: the glass arrives as a material - its blur radius, scale and opacity grow
    together. Uses the individual `scale` property so it composes with any centring transform. */
 @keyframes materialize {
-  from { opacity: 0; scale: .94; -webkit-backdrop-filter: blur(0px) saturate(100%); backdrop-filter: blur(0px) saturate(100%); }
+  from { opacity: 0; scale: .94; -webkit-backdrop-filter: blur(0px) saturate(100%) brightness(1); backdrop-filter: blur(0px) saturate(100%) brightness(1); }
 }
 @keyframes fade { from { opacity: 0; } }
 @keyframes freeze-flash { 0% { opacity: 1; box-shadow: inset 0 0 0 10px var(--red); } 100% { opacity: 0; box-shadow: inset 0 0 0 0 var(--red); } }
@@ -1162,6 +1170,7 @@ body.show .dock-title::after { display: none; }
     --mat-thick: #17181c; --mat-pop: #1e1f24; --chrome: #17181c; --glass: #1b1c20;
     --bg-2: #101114; --panel: #1f2024; --panel-2: #26272c; --panel-3: #2e3035;
   }
+  .topbar, .sidebar, .viewbar, .inspector, .dock { background: var(--mat-thick); }
   .topbar, .sidebar, .viewbar, .inspector, .dock, .stage-loading, .offline, .banner, .playbar, .toast, .toast.in, .absent-note, .arms-pop, .modal, .modal-backdrop, .update-bar {
     -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
   }
@@ -1170,6 +1179,7 @@ body.show .dock-title::after { display: none; }
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root { --mat-thick: #17181c; --mat-pop: #1e1f24; --chrome: #17181c; --glass: #1b1c20; }
+  .topbar, .sidebar, .viewbar, .inspector, .dock { background: var(--mat-thick); }
 }
 /* More contrast: solid panels with a defined, contrasting edge; brighter secondary text. */
 @media (prefers-contrast: more) {
@@ -1180,6 +1190,7 @@ body.show .dock-title::after { display: none; }
     --bg-2: #0b0c0e; --panel: #1b1c20; --panel-2: #232429; --panel-3: #2d2f34;
     --mat-edge: inset 0 0 0 1px rgba(255,255,255,.42);
   }
+  .topbar, .sidebar, .viewbar, .inspector, .dock { background: var(--mat-thick); }
   .topbar, .sidebar, .viewbar, .inspector, .dock, .stage-loading, .offline, .banner, .playbar, .toast, .toast.in, .absent-note, .arms-pop, .modal, .modal-backdrop, .update-bar {
     -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
   }

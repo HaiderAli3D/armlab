@@ -19,8 +19,13 @@ const stage = document.getElementById('stage');
 const focus = stage ? stage.querySelector(':scope > .twin-focus') : null;
 
 function maxH() {
-  // what the dock may take: its own height plus what the viewport can give up
-  const free = focus && focus.offsetHeight > 0 ? focus.offsetHeight : stage.offsetHeight;
+  // what the dock may take: its own height plus what the viewport can give up. The open area's
+  // bottom sits one gutter (the dock's CSS bottom, = --pad) above the dock, so measure its
+  // height from the dock with a sign: it goes negative when the dock already overlaps (the
+  // .twin-focus box itself would just collapse to 0), and the resize handler then clamps it.
+  const free = focus
+    ? dock.offsetTop - (parseFloat(getComputedStyle(dock).bottom) || 0) - focus.offsetTop
+    : stage.offsetHeight;
   return Math.max(MIN, dock.offsetHeight + free - STAGE_MIN);
 }
 function apply(px, save = false) {
