@@ -217,7 +217,7 @@ export default function init(ctx) {
       const r = await ctx.ws.request({ cmd: 'motors_fix_baud', arm, id: w.id, baud: w.baud });
       if (r?.scan && !stale(seq)) scans[arm] = { ...r.scan, at: Date.now() };
       ctx.sound?.chime?.();
-      ctx.ui.toast(`Motor ${w.id} now talks at the right speed!`, 'ok');
+      ctx.ui.toast(`Motor ${w.id} baud rate corrected.`, 'ok');
     } catch (err) { ctx.sound?.bonk?.(0.3); ctx.ui.toast(errText(err), 'warn'); } finally { if (!stale(seq)) { fixing = false; render(true); } }
   }
 
@@ -239,30 +239,30 @@ export default function init(ctx) {
         if (k < total) {
           return {
             big: `Plug <u>one</u> more cable: from the last motor into the next one (motor ${k}).`,
-            sub: 'The cable to add glows green in the picture. Just one cable!',
+            sub: 'The cable to connect is highlighted in green. Connect one cable only.',
           };
         }
         return { big: 'Plug in the last cable: into the gripper motor.', sub: 'Then everything is plugged in. I’ll listen for the last motor.' };
       case 'wiggle':
         return { big: `Wiggle the ${J(ej)} gently back and forth.`, sub: 'It glows on the 3D arm. Small moves are enough.' };
       case 'assigned':
-        return { big: `Got it: that’s the ${J(f.joint)}.`, sub: 'Thanks! Press Next when you’re ready.' };
+        return { big: `Got it: that’s the ${J(f.joint)}.`, sub: 'Press Next to continue.' };
       case 'found':
-        return { big: `That’s the ${J(f.joint)}!`, sub: k < total ? 'Nice! On to the next motor.' : 'Nice! That was the last one.' };
+        return { big: `Identified: ${J(f.joint)}.`, sub: k < total ? 'Continue with the next motor.' : 'That was the last motor.' };
       case 'which_joint':
-        return { big: 'I felt it! Which joint did you move?', sub: 'Tap that joint in the row of buttons.' };
+        return { big: 'Movement detected. Which joint did you move?', sub: 'Select that joint below.' };
       case 'loose_step':
         return { big: `Connect <u>only</u> the ${J(ej)} motor to the board.`, sub: 'One cable from the board to this motor. Nothing else plugged in.' };
       case 'loose_found':
-        return { big: `${J(f.joint ?? ej)} is now motor ${f.joint ?? ej}!`, sub: k < total ? 'Unplug it, put it aside, then press Next.' : 'That was the last one. Press Finish.' };
+        return { big: `${J(f.joint ?? ej)} assigned ID ${f.joint ?? ej}.`, sub: k < total ? 'Unplug it, put it aside, then press Next.' : 'That was the last one. Press Finish.' };
       case 'loose_already':
-        return { big: `${J(f.joint ?? ej)} already has number ${f.joint ?? ej}. Perfect!`, sub: k < total ? 'Unplug it, put it aside, then press Next.' : 'That was the last one. Press Finish.' };
+        return { big: `${J(f.joint ?? ej)} already has ID ${f.joint ?? ej}.`, sub: k < total ? 'Unplug it, put it aside, then press Next.' : 'That was the last one. Press Finish.' };
       case 'done':
-        return { big: 'All 6 motors are numbered!', sub: `Next: calibrate the ${armWord(ms.arm)}, so it knows where each joint is.` };
+        return { big: 'All 6 motor IDs assigned.', sub: `Next: calibrate the ${armWord(ms.arm)}, so it knows where each joint is.` };
       case 'already_good':
-        return { big: 'Good news: every motor already has its own number!', sub: 'Nothing to change. Calibrate next if the arm is new.' };
+        return { big: 'All motors already have unique IDs.', sub: 'Nothing to change. Calibrate next if the arm is new.' };
       case 'loose_done':
-        return { big: 'All 6 motors are numbered!', sub: 'Build the arm, plug everything in, then calibrate.' };
+        return { big: 'All 6 motor IDs assigned.', sub: 'Build the arm, plug everything in, then calibrate.' };
       default:
         return { big: esc(ms.message || p.message || ''), sub: '' };
     }
@@ -305,8 +305,8 @@ export default function init(ctx) {
     if (!e) return { big: 'Something went wrong.', sub: '' };
     switch (e.key) {
       case 'write_failed': return { big: 'The motor didn’t take its new number.', sub: 'Check the cable is pushed in, then try again.' };
-      case 'verify_failed': return { big: 'Almost there! One motor didn’t answer at the end.', sub: `Push every cable in firmly, then try again.${e.params?.summary ? ` (${esc(e.params.summary)})` : ''}` };
-      case 'finish_retry': return { big: 'Almost done!', sub: 'Press Try again to give the motors their real numbers.' };
+      case 'verify_failed': return { big: 'Verification failed: one motor did not respond.', sub: `Push every cable in firmly, then try again.${e.params?.summary ? ` (${esc(e.params.summary)})` : ''}` };
+      case 'finish_retry': return { big: 'Final step pending', sub: 'Press Try again to write the final motor IDs.' };
       case 'too_many_ok': return { big: 'Two motors answer to the same number.', sub: 'Check that every cable is plugged in the right place, then try again.' };
       case 'id_taken': return { big: `Another motor already uses number ${esc(e.params?.id ?? '')}.`, sub: 'Press Try again. If it keeps happening, Cancel and choose “Loose motors”.' };
       case 'parked_collision': return { big: 'Two motors answer to the same number.', sub: 'Cancel, then choose “Loose motors” and number them one by one.' };
@@ -450,10 +450,10 @@ export default function init(ctx) {
 
   // Method picker drawings
   const PICK_CHAIN = `<svg viewBox="0 0 220 120" class="m-mot-pick-svg" aria-hidden="true">
-    <path d="M4 112h212" stroke="#343b49" stroke-width="2"/>
-    <rect x="58" y="96" width="44" height="14" rx="3" fill="#4a5262"/>
+    <path d="M4 112h212" stroke="#2a2c31" stroke-width="2"/>
+    <rect x="58" y="96" width="44" height="14" rx="3" fill="#3a3d43"/>
     <path d="M80 96 L80 70 L128 30 L178 52 L196 74" class="m-pk-arm"/>
-    <path d="M196 74 l14 4 M196 74 l8 14" stroke="#3a414e" stroke-width="6" stroke-linecap="round"/>
+    <path d="M196 74 l14 4 M196 74 l8 14" stroke="#33363c" stroke-width="6" stroke-linecap="round"/>
     <rect x="8" y="94" width="30" height="16" rx="3" class="m-svg-board"/>
     <path d="M38 102 C50 112, 64 112, 72 100 M86 94 C92 86, 90 80, 86 76 M86 64 C98 50, 112 40, 120 36 M136 32 C150 36, 160 42, 166 48 M182 58 C186 62, 188 64, 190 66" class="m-pk-wire"/>
     ${[[80, 98], [80, 70], [128, 30], [172, 50], [186, 62], [198, 76]].map(([x, y], i) => `<rect x="${x - 9}" y="${y - 7}" width="18" height="14" rx="3" class="m-pk-motor" style="fill:var(--j${i + 1})"/>`).join('')}
@@ -501,7 +501,7 @@ export default function init(ctx) {
   function summaryText(sc) {
     if (!sc) return '';
     switch (sc.key) {
-      case 'all_good': return 'All 6 motors answer, each with its own number.';
+      case 'all_good': return 'All 6 motors respond with unique IDs.';
       case 'no_motors': return 'I can’t hear any motors. Is the power plugged in and the cable connected?';
       default: return sc.summary || '';
     }
@@ -533,7 +533,7 @@ export default function init(ctx) {
 
     let kind = 'wait'; let title = 'Listening for motors…'; let badgeIcon = 'search';
     if (!busy && sc) {
-      if (sc.ok) { kind = 'ok'; title = 'All good!'; badgeIcon = 'check'; } else if (sc.key === 'no_motors') { kind = 'bad'; title = 'No motors heard'; badgeIcon = 'cable'; } else if (!(sc.duplicates || []).length && !(sc.unexpected_ids || []).length && !(sc.wrong_baud || []).length) { kind = 'warn'; title = 'Some motors aren’t plugged in'; badgeIcon = 'cable'; } else { kind = 'warn'; title = 'The motors need numbering'; badgeIcon = 'motor'; }
+      if (sc.ok) { kind = 'ok'; title = 'All motors OK'; badgeIcon = 'check'; } else if (sc.key === 'no_motors') { kind = 'bad'; title = 'No motors heard'; badgeIcon = 'cable'; } else if (!(sc.duplicates || []).length && !(sc.unexpected_ids || []).length && !(sc.wrong_baud || []).length) { kind = 'warn'; title = 'Some motors aren’t plugged in'; badgeIcon = 'cable'; } else { kind = 'warn'; title = 'Motor IDs need assigning'; badgeIcon = 'motor'; }
     } else if (!busy && scanErr[arm]) { kind = 'warn'; title = 'Couldn’t check right now'; badgeIcon = 'info'; } else if (!busy && !sc) { kind = 'wait'; title = 'Not checked yet'; }
     const sumLine = busy ? (scans[arm]?.bauds === false || !scans[arm] ? 'Asking every motor for its number…' : 'Asking every motor at every speed (a few seconds)…')
       : scanErr[arm] ? scanErr[arm] : sc ? summaryText(sc) : `Press Check motors to see the ${armWord(arm)}’s motors.`;
@@ -541,7 +541,7 @@ export default function init(ctx) {
     const numberBtn = h(`button.m-btn.m-btn-big${sc?.ok ? '.m-btn-ghost' : '.m-btn-primary'}`, {
       onclick: () => { view = 'pick'; ctx.sound?.blip?.(); render(true); }, disabled: acting || aState === 'CALIBRATING',
       title: aState === 'CALIBRATING' ? 'Finish calibration first' : null,
-    }, h('span', { html: icon('motor', 20) }), sc?.ok ? 'Number them again' : 'Number the motors');
+    }, h('span', { html: icon('motor', 20) }), sc?.ok ? 'Reassign motor IDs' : 'Assign motor IDs');
     const checkBtn = h('button.m-btn.m-btn-big.m-mot-check-btn', { onclick: () => scan(arm, true), disabled: busy || aState === 'CALIBRATING' },
       h('span', { html: icon(busy ? 'clock' : 'refresh', 20), class: busy ? 'm-spin' : null }), busy ? 'Checking…' : 'Check motors');
     const fixBtn = wrong.length === 1 && !sc?.ok
@@ -651,7 +651,7 @@ export default function init(ctx) {
     const lv = Math.max(0, Math.min(1, Number(ms.wiggle.level) || 0));
     meter.fill.style.width = `${Math.max(3, lv * 100)}%`;
     meter.el.classList.toggle('is-moving', !!ms.wiggle.moving);
-    meter.label.textContent = ms.wiggle.moving ? 'I can feel it moving! Keep going…' : lv > 0.05 ? 'A bit more…' : 'Waiting for a wiggle…';
+    meter.label.textContent = ms.wiggle.moving ? 'Movement detected. Keep going…' : lv > 0.05 ? 'A bit more…' : 'Waiting for movement…';
   }
 
   function renderWizard(ms) {
@@ -690,7 +690,7 @@ export default function init(ctx) {
       }
     } else if (ms.phase === 'error') {
       say.classList.add('is-error');
-      say.append(h('div.m-mot-kicker.m-mot-kicker-err', { html: `${icon('warn', 16)} Oops` }),
+      say.append(h('div.m-mot-kicker.m-mot-kicker-err', { html: `${icon('warn', 16)} Error` }),
         h('h2.m-mot-big', { html: copy.big }), h('p.m-mot-say-sub', { html: copy.sub }));
       actions.append(
         h('button.m-btn.m-btn-primary.m-btn-big', { onclick: () => check(true), disabled: checking || acting },

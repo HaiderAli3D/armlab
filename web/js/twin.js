@@ -72,7 +72,7 @@ function makeFloor() {
     transparent: true,
     depthWrite: false,
     uniforms: {
-      uColor: { value: new THREE.Color('#8fa3bf') },
+      uColor: { value: new THREE.Color('#6b7584') },
       uMinor: { value: 0.025 },
       uMajor: { value: 0.1 },
       uFade: { value: 0.75 },
@@ -185,7 +185,7 @@ export function createTwin(container, config) {
   controls.update();
 
   // ---------- soft studio lighting ----------
-  scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x1a1c22, 1.1));
+  scene.add(new THREE.HemisphereLight(0xe6eaf2, 0x0e0f11, 1.1));
   const key = new THREE.DirectionalLight(0xffffff, 2.4);
   key.position.set(0.6, 1.2, 0.5);
   key.castShadow = true;
@@ -196,10 +196,10 @@ export function createTwin(container, config) {
   key.shadow.radius = 6;
   key.shadow.bias = -0.0004;
   scene.add(key);
-  const fill = new THREE.DirectionalLight(0xbcd2ff, 0.7);
+  const fill = new THREE.DirectionalLight(0xc6d4ec, 0.7);
   fill.position.set(-0.8, 0.5, 0.3);
   scene.add(fill);
-  const rim = new THREE.DirectionalLight(0xffe2c4, 1.2);
+  const rim = new THREE.DirectionalLight(0xe4e8ef, 1.2);
   rim.position.set(-0.3, 0.6, -0.9);
   scene.add(rim);
 
@@ -246,7 +246,7 @@ export function createTwin(container, config) {
 
   const servoMat = new THREE.MeshStandardMaterial({ color: SERVO_COLOR, roughness: 0.55, metalness: 0.15 });
   const ghostMat = new THREE.MeshStandardMaterial({
-    color: 0xd6ebff, emissive: 0x5b9dff, emissiveIntensity: 0.55,
+    color: 0xd2e3ff, emissive: 0x3d8bfd, emissiveIntensity: 0.55,
     transparent: true, opacity: 0.3, depthWrite: false, roughness: 0.4,
   });
 
@@ -316,11 +316,11 @@ export function createTwin(container, config) {
   scene.add(leaderGroup);
   const leaderPrinted = new THREE.MeshStandardMaterial({ color: LEADER_COLOR, roughness: 0.68, metalness: 0.05 });
   const leaderBase = new THREE.MeshStandardMaterial({ color: '#5d6676', roughness: 0.7, metalness: 0.05 });
-  const followerLabel = makeLabel('FOLLOWER', '#ffb347');
+  const followerLabel = makeLabel('FOLLOWER', '#8fb8fe');
   followerLabel.position.set(0, 0.006, 0.12);
   followerLabel.visible = false;
   scene.add(followerLabel);
-  const leaderLabel = makeLabel('LEADER', '#a9c2ff');
+  const leaderLabel = makeLabel('LEADER', '#8ea6d8');
   leaderLabel.position.set(0, 0.006, 0.12);
   leaderGroup.add(leaderLabel);
   let tipLink = null;
@@ -437,7 +437,7 @@ export function createTwin(container, config) {
   function hlApply() {
     hlRestore();
     if (hlIndex == null) return;
-    const c = filament((config.joints || [])[hlIndex]?.color || '#ffd23f');
+    const c = filament((config.joints || [])[hlIndex]?.color || '#d4a54e');
     hlMat.color.copy(c);
     hlMat.emissive.copy(c);
     for (const robot of [live, leader]) {
@@ -514,7 +514,7 @@ export function createTwin(container, config) {
   // When the leader is shown the row is spaced twice as wide and the leader stands in the gap
   // next to its follower (right of even slots, left of odd ones): A [leader] B.
   const ARM_PITCH = LEADER_OFFSET.x;
-  const LABEL_SELECTED = () => getComputedStyle(container).getPropertyValue('--accent').trim() || '#ff9f1c';
+  const LABEL_SELECTED = () => getComputedStyle(container).getPropertyValue('--accent').trim() || '#3d8bfd';
   let selectedId = 'A';
   let drawnIds = ['A'];
   const row = { x0: 0, x1: 0, multi: false };
@@ -575,19 +575,19 @@ export function createTwin(container, config) {
     const multi = drawnIds.length > 1;
     // With several arms the "ARM x" labels replace FOLLOWER, and LEADER says whose it is.
     followerLabel.visible = leaderWanted && !multi;
-    leaderLabel.userData.setText(multi ? `LEADER ${selectedId}` : 'LEADER', '#a9c2ff');
+    leaderLabel.userData.setText(multi ? `LEADER ${selectedId}` : 'LEADER', '#8ea6d8');
     for (const lb of armLabels.values()) lb.visible = false;
     if (!multi) return;
     for (const id of drawnIds) {
       let lb = armLabels.get(id);
       if (!lb) {
-        lb = makeLabel(`ARM ${id}`, '#9aa3b2');
+        lb = makeLabel(`ARM ${id}`, '#8a8e96');
         lb.userData.pairId = id;
         scene.add(lb);
         armLabels.set(id, lb);
       }
       const sel = id === selectedId;
-      lb.userData.setText(`ARM ${id}`, sel ? LABEL_SELECTED() : id === hoverId ? '#e8edf7' : '#9aa3b2');
+      lb.userData.setText(`ARM ${id}`, sel ? LABEL_SELECTED() : id === hoverId ? '#ececee' : '#8a8e96');
       lb.material.opacity = sel && followerDim ? 0.35 : 0.85;
       lb.position.set(slotX(id), 0.006, 0.12);
       lb.visible = true;
@@ -736,13 +736,13 @@ export function createTwin(container, config) {
   const dragPose = DEFAULT_POSE.slice();
   const ikHandle = new THREE.Mesh(
     new THREE.SphereGeometry(0.012, 24, 16),
-    new THREE.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.55, depthTest: false, toneMapped: false }),
+    new THREE.MeshBasicMaterial({ color: 0x3d8bfd, transparent: true, opacity: 0.55, depthTest: false, toneMapped: false }),
   );
   ikHandle.renderOrder = 20;
   ikHandle.visible = false;
   scene.add(ikHandle);
-  const IK_OK = new THREE.Color('#ffb347');
-  const IK_BAD = new THREE.Color('#ff5a5a');
+  const IK_OK = new THREE.Color('#3d8bfd');
+  const IK_BAD = new THREE.Color('#e5534b');
 
   function urdfToUser(i, rad) {
     const j = (config.joints || [])[i] || {};

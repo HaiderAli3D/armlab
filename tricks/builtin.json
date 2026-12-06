@@ -8,7 +8,7 @@
   {"id": "rest", "name": "Rest", "icon": "rest", "desc": "Fold up to the resting pose", "builtin": true, "keyframes": [
     {"pose": [4, -70, 88, 36, 0], "grip": 5, "t": 1.5}
   ]},
-  {"id": "wave", "name": "Wave hello", "icon": "wave", "desc": "Raises its hand and waves, swaying along", "builtin": true, "keyframes": [
+  {"id": "wave", "name": "Wave hello", "icon": "wave", "desc": "Raises the gripper and waves side to side", "builtin": true, "keyframes": [
     {"pose": [0, -30, 40, -20, 0], "grip": 60, "t": 0.72},
     {"pose": [8, -32, 38, -22, 32], "grip": 70, "t": 0.24},
     {"pose": [-8, -28, 42, -18, -32], "grip": 55, "t": 0.36},
@@ -17,7 +17,7 @@
     {"pose": [0, -30, 40, -20, 0], "grip": 60, "t": 0.24},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.72}
   ]},
-  {"id": "nod", "name": "Nod yes", "icon": "nod", "desc": "Nods yes with its whole arm", "builtin": true, "keyframes": [
+  {"id": "nod", "name": "Nod yes", "icon": "nod", "desc": "Nodding motion using shoulder, elbow and wrist", "builtin": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6},
     {"pose": [0, -8, 24, 22, 0], "grip": 22, "t": 0.26},
     {"pose": [0, -22, 6, -14, 0], "grip": 40, "t": 0.26},
@@ -26,7 +26,7 @@
     {"pose": [0, -12, 19, 12, 0], "grip": 28, "t": 0.2},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.3}
   ]},
-  {"id": "shake", "name": "Shake no", "icon": "shake", "desc": "Shakes no: base, shoulders, wrist and all", "builtin": true, "keyframes": [
+  {"id": "shake", "name": "Shake no", "icon": "shake", "desc": "Side-to-side shaking motion on base, shoulder and wrist", "builtin": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6},
     {"pose": [-20, -20, 24, -8, 24], "grip": 22, "t": 0.26},
     {"pose": [20, -10, 8, 6, -24], "grip": 40, "t": 0.4},
@@ -35,7 +35,7 @@
     {"pose": [-8, -16, 16, -2, 10], "grip": 30, "t": 0.22},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.3}
   ]},
-  {"id": "bow", "name": "Bow", "icon": "bow", "desc": "Sweeps an arm out and takes a deep, polite bow", "builtin": true, "keyframes": [
+  {"id": "bow", "name": "Bow", "icon": "bow", "desc": "Sweeps out, then bows forward and returns", "builtin": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6},
     {"pose": [-25, -28, -10, -16, -30], "grip": 80, "t": 0.7},
     {"pose": [0, -20, 10, -6, 0], "grip": 50, "t": 0.5},
@@ -45,7 +45,7 @@
     {"pose": [15, null, null, null, 20], "grip": 60, "t": 0.3},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6}
   ]},
-  {"id": "look_around", "name": "Look around", "icon": "look", "desc": "Peers left and right, craning its neck", "builtin": true, "keyframes": [
+  {"id": "look_around", "name": "Look around", "icon": "look", "desc": "Turns left and right with the wrist tilted", "builtin": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6},
     {"pose": [-45, -10, 22, -8, -15], "grip": 45, "t": 0.9},
     {"pose": [-45, -24, 8, -18, 10], "grip": null, "t": 0.5},
@@ -56,7 +56,7 @@
     {"pose": null, "grip": null, "t": 0.2},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.9}
   ]},
-  {"id": "chomp", "name": "Chomp", "icon": "chomp", "desc": "Lunges and snaps like a hungry crocodile", "builtin": true, "keyframes": [
+  {"id": "chomp", "name": "Chomp", "icon": "chomp", "desc": "Forward lunges with rapid gripper open/close", "builtin": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6},
     {"pose": [0, -22, 10, -10, 0], "grip": 65, "t": 0.3},
     {"pose": [0, -6, 20, 6, 0], "grip": 30, "t": 0.14},
@@ -70,7 +70,7 @@
     {"pose": null, "grip": 30, "t": 0.1},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.4}
   ]},
-  {"id": "dance", "name": "Dance", "icon": "dance", "desc": "A little robot boogie, every joint in on it", "builtin": true, "keyframes": [
+  {"id": "dance", "name": "Dance", "icon": "dance", "desc": "Rhythmic sequence using every joint", "builtin": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6},
     {"pose": [22, -8, 8, 16, 32], "grip": 65, "t": 0.36},
     {"pose": [-22, -22, 24, -16, -32], "grip": 30, "t": 0.36},
@@ -86,14 +86,14 @@
     {"pose": [22, -22, 24, -16, 32], "grip": 30, "t": 0.36},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.48}
   ]},
-  {"id": "stretch", "name": "Stretch", "icon": "stretch", "desc": "Reaches up for a big stretch", "builtin": true, "keyframes": [
+  {"id": "stretch", "name": "Stretch", "icon": "stretch", "desc": "Extends fully upward and holds", "builtin": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6},
     {"pose": [0, -35, -25, -20, 0], "grip": 80, "t": 1.2},
     {"pose": null, "grip": null, "t": 0.48},
     {"pose": [0, -35, -25, -20, 25], "grip": 80, "t": 0.36},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.2}
   ]},
-  {"id": "tada", "name": "Ta-da!", "icon": "tada", "desc": "Sweeps up into a flourish and holds the pose", "builtin": true, "keyframes": [
+  {"id": "tada", "name": "Ta-da!", "icon": "tada", "desc": "Upward flourish with wrist roll, then holds", "builtin": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6},
     {"pose": [-20, -8, 24, 10, -20], "grip": 20, "t": 0.4},
     {"pose": [30, -26, -30, -6, 25], "grip": 90, "t": 0.6},
@@ -103,7 +103,7 @@
     {"pose": [24, -22, null, null, null], "grip": 80, "t": 0.3},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.72}
   ]},
-  {"id": "pick_place", "name": "Pick & place", "icon": "pick", "desc": "Picks something up on the right, carries it over the top, puts it down on the left", "builtin": true, "keyframes": [
+  {"id": "pick_place", "name": "Pick & place", "icon": "pick", "desc": "Picks an object on the right, carries it overhead, places it on the left", "builtin": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6},
     {"pose": [-30, -6, 22, 10, -20], "grip": 80, "t": 0.5},
     {"pose": [-30, 10, 20, 30, 0], "grip": null, "t": 0.7},
@@ -117,7 +117,7 @@
     {"pose": [30, 0, 20, 25, -20], "grip": null, "t": 0.48},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.9}
   ]},
-  {"id": "quick_draw", "name": "Quick draw", "icon": "bolt", "desc": "Fastest gripper in the west: draws right, then left, and twirls", "builtin": true, "keyframes": [
+  {"id": "quick_draw", "name": "Quick draw", "icon": "bolt", "desc": "Fast base turns right and left with gripper snaps, then wrist spin", "builtin": true, "keyframes": [
     {"pose": [0, -8, 26, 12, 0], "grip": 30, "t": 0.5},
     {"pose": null, "grip": null, "t": 0.5},
     {"pose": [60, -20, 4, -8, 0], "grip": 65, "t": 0.08},
@@ -136,7 +136,7 @@
     {"pose": null, "grip": null, "t": 0.2},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.45}
   ]},
-  {"id": "karate", "name": "Karate chop", "icon": "bolt", "desc": "Winds up high and chops, twice. Hi-ya!", "builtin": true, "keyframes": [
+  {"id": "karate", "name": "Karate chop", "icon": "bolt", "desc": "Raises high and chops down twice", "builtin": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.5},
     {"pose": [0, -38, -28, -20, 90], "grip": 15, "t": 0.45},
     {"pose": null, "grip": null, "t": 0.25},
@@ -151,7 +151,7 @@
     {"pose": null, "grip": null, "t": 0.3},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.45}
   ]},
-  {"id": "drum_roll", "name": "Drum roll", "icon": "spark", "desc": "A fast roll on two drums, then a cymbal crash", "builtin": true, "keyframes": [
+  {"id": "drum_roll", "name": "Drum roll", "icon": "spark", "desc": "Fast alternating wrist taps, ending with a gripper snap", "builtin": true, "keyframes": [
     {"pose": [0, -5, 32, 8, 0], "grip": 25, "t": 0.5},
     {"pose": [-14, null, null, 22, null], "grip": null, "t": 0.08},
     {"pose": [null, null, null, 8, null], "grip": null, "t": 0.08},
@@ -179,7 +179,7 @@
     {"pose": null, "grip": null, "t": 0.3},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.5}
   ]},
-  {"id": "sneeze", "name": "Sneeze", "icon": "wiggle", "desc": "A slow ah... ah... and a very fast CHOO", "builtin": true, "keyframes": [
+  {"id": "sneeze", "name": "Sneeze", "icon": "wiggle", "desc": "Slow wind-up followed by a fast forward jolt", "builtin": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.5},
     {"pose": [0, -24, 8, -18, 0], "grip": 55, "t": 0.9},
     {"pose": null, "grip": null, "t": 0.25},
@@ -198,7 +198,7 @@
     {"pose": [null, null, null, null, 0], "grip": null, "t": 0.25},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.9}
   ]},
-  {"id": "radar", "name": "Radar sweep", "icon": "sweep", "desc": "Whips from one side to the other at full speed, then a double take", "builtin": true, "keyframes": [
+  {"id": "radar", "name": "Radar sweep", "icon": "sweep", "desc": "Full-speed base sweep in both directions, then a return glance", "builtin": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.5},
     {"pose": [-95, -12, 20, -6, -20], "grip": null, "t": 0.08},
     {"pose": null, "grip": null, "t": 0.25},
@@ -212,7 +212,7 @@
     {"pose": null, "grip": null, "t": 0.6},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.5}
   ]},
-  {"id": "applause", "name": "Applause", "icon": "hand", "desc": "Claps, bounces and sways. Bravo!", "builtin": true, "keyframes": [
+  {"id": "applause", "name": "Applause", "icon": "hand", "desc": "Rapid gripper clapping with base sway", "builtin": true, "keyframes": [
     {"pose": [0, -25, 5, -10, 0], "grip": 65, "t": 0.5},
     {"pose": [6, -21, 9, -6, 10], "grip": 30, "t": 0.08},
     {"pose": [6, -25, 5, -12, 10], "grip": 65, "t": 0.08},
@@ -231,7 +231,7 @@
     {"pose": null, "grip": null, "t": 0.3},
     {"pose": [0, -15, 15, 0, 0], "grip": 60, "t": 0.6}
   ]},
-  {"id": "robot", "name": "Robot", "icon": "target", "desc": "Pops and locks, one joint at a time", "builtin": true, "interp": "linear", "keyframes": [
+  {"id": "robot", "name": "Robot", "icon": "target", "desc": "Linear moves, one joint at a time", "builtin": true, "interp": "linear", "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.5},
     {"pose": [45, null, null, null, null], "grip": null, "t": 0.14},
     {"pose": null, "grip": null, "t": 0.22},
@@ -261,7 +261,7 @@
     {"pose": [null, -15, 15, null, null], "grip": 30, "t": 0.14},
     {"pose": null, "grip": null, "t": 0.2}
   ]},
-  {"id": "cobra", "name": "Cobra", "icon": "eye", "desc": "Rises from its basket, sways, strikes and sinks back", "builtin": true, "keyframes": [
+  {"id": "cobra", "name": "Cobra", "icon": "eye", "desc": "Rises from folded pose, sways, strikes and folds back", "builtin": true, "keyframes": [
     {"pose": [0, -60, 80, 30, 0], "grip": 15, "t": 1.2},
     {"pose": null, "grip": null, "t": 0.6},
     {"pose": [-15, -46, 52, 12, 20], "grip": null, "t": 1.0},
@@ -283,7 +283,7 @@
     {"pose": null, "grip": null, "t": 0.5},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.0}
   ]},
-  {"id": "figure_eight", "name": "Figure eight", "icon": "loop", "desc": "Draws two smooth figure eights in the air", "builtin": true, "interp": "linear", "keyframes": [
+  {"id": "figure_eight", "name": "Figure eight", "icon": "loop", "desc": "Two continuous figure-eight paths", "builtin": true, "interp": "linear", "keyframes": [
     {"pose": [0, -12, 12, 0, 0], "grip": 40, "t": 0.6},
     {"pose": [14.5, -21.2, 19.8, -2.8, 7.7], "grip": null, "t": 0.17, "ease": true},
     {"pose": [26.9, -25.0, 23.0, -4.0, 14.1], "grip": null, "t": 0.17},
@@ -319,7 +319,7 @@
     {"pose": [-0.0, -12.0, 12.0, 0.0, -0.0], "grip": null, "t": 0.17},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6, "ease": true}
   ]},
-  {"id": "disco", "name": "Disco", "icon": "dance", "desc": "Points to the sky, points to the floor, spins and strikes a pose", "builtin": true, "keyframes": [
+  {"id": "disco", "name": "Disco", "icon": "dance", "desc": "Alternates high and low points, wrist spin, final pose", "builtin": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.5},
     {"pose": [40, -35, -30, -15, 0], "grip": 65, "t": 0.3},
     {"pose": null, "grip": null, "t": 0.2},
@@ -342,7 +342,7 @@
     {"pose": null, "grip": null, "t": 0.7},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6}
   ]},
-  {"id": "inspect", "name": "Inspect", "icon": "search", "desc": "Picks something up, turns it over for a good look, puts it back", "builtin": true, "keyframes": [
+  {"id": "inspect", "name": "Inspect", "icon": "search", "desc": "Picks up an object, rotates it at the wrist, puts it back", "builtin": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.5},
     {"pose": null, "grip": 80, "t": 0.3},
     {"pose": [-30, 6, 20, 28, 0], "grip": null, "t": 0.8},
@@ -369,7 +369,7 @@
     {"pose": [-30, 0, 22, 22, 0], "grip": null, "t": 0.4},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.8}
   ]},
-  {"id": "fishing", "name": "Gone fishing", "icon": "sweep", "desc": "Casts the line, waits for a nibble, and reels in a big one", "builtin": true, "keyframes": [
+  {"id": "fishing", "name": "Gone fishing", "icon": "sweep", "desc": "Casting motion, small wrist twitches, then a reel-in", "builtin": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 25, "t": 0.5},
     {"pose": [0, -45, -10, -30, 0], "grip": null, "t": 0.7},
     {"pose": null, "grip": null, "t": 0.25},
@@ -400,7 +400,7 @@
     {"pose": null, "grip": null, "t": 0.4},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.7}
   ]},
-  {"id": "ripple", "name": "Ripple", "icon": "wiggle", "desc": "A wave runs up the arm joint by joint, and back down again", "builtin": true, "keyframes": [
+  {"id": "ripple", "name": "Ripple", "icon": "wiggle", "desc": "Sequential wave up the joints and back down", "builtin": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.5},
     {"pose": [28, null, null, null, null], "grip": null, "t": 0.2},
     {"pose": [null, -36, null, null, null], "grip": null, "t": 0.2},
@@ -428,7 +428,7 @@
     {"pose": [null, -15, null, null, null], "grip": null, "t": 0.2},
     {"pose": [0, null, null, null, null], "grip": null, "t": 0.22}
   ]},
-  {"id": "peekaboo", "name": "Peekaboo", "icon": "eye", "desc": "Hides down low, then pops up. Boo!", "builtin": true, "keyframes": [
+  {"id": "peekaboo", "name": "Peekaboo", "icon": "eye", "desc": "Folds low, then rises quickly; repeated to the side", "builtin": true, "keyframes": [
     {"pose": [0, -62, 82, 32, 0], "grip": 15, "t": 1.0},
     {"pose": null, "grip": null, "t": 0.8},
     {"pose": [0, -26, -20, -16, 0], "grip": 90, "t": 0.08},
@@ -444,7 +444,7 @@
     {"pose": null, "grip": null, "t": 0.4},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.7}
   ]},
-  {"id": "thinking", "name": "Eureka", "icon": "spark", "desc": "Thinks hard, taps its chin... and gets a brilliant idea", "builtin": true, "keyframes": [
+  {"id": "thinking", "name": "Eureka", "icon": "spark", "desc": "Slow wrist taps, pause, then a quick upward move", "builtin": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.5},
     {"pose": [-10, -18, 26, -16, 35], "grip": 25, "t": 1.0},
     {"pose": [null, null, null, -23, null], "grip": null, "t": 0.25},
@@ -464,7 +464,7 @@
     {"pose": null, "grip": null, "t": 0.5},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.7}
   ]},
-  {"id": "weightlifter", "name": "Weightlifter", "icon": "power", "desc": "Strains to lift a heavy bar overhead, wobbles, and drops it", "builtin": true, "keyframes": [
+  {"id": "weightlifter", "name": "Weightlifter", "icon": "power", "desc": "Lifts from low to overhead with small base wobbles", "builtin": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.5},
     {"pose": null, "grip": 85, "t": 0.3},
     {"pose": [0, 18, 15, 33, 0], "grip": null, "t": 0.9},
@@ -498,7 +498,7 @@
     {"pose": [0, -25, 5, -10, 0], "grip": 60, "t": 0.2},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6}
   ]},
-  {"id": "idle_breathe", "name": "Breathe", "icon": "wiggle", "desc": "Slow, calm breathing with its whole body", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_breathe", "name": "Breathe", "icon": "wiggle", "desc": "Slow, low-amplitude motion across all joints", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": [2, -22, 23, -6, 4], "grip": 38, "t": 2.6},
     {"pose": [0, -14, 14, 2, 0], "grip": 28, "t": 2.8},
@@ -506,7 +506,7 @@
     {"pose": [0, -14, 14, 2, 0], "grip": 28, "t": 2.8},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.8}
   ]},
-  {"id": "idle_look", "name": "Look about", "icon": "eye", "desc": "Looks slowly around the room, near and far", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_look", "name": "Look about", "icon": "eye", "desc": "Slow base and wrist scan across the room", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": [-30, -10, 24, -4, -14], "grip": 40, "t": 3.2},
     {"pose": null, "grip": null, "t": 1.0},
@@ -518,7 +518,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 2.8},
     {"pose": null, "grip": null, "t": 0.8}
   ]},
-  {"id": "idle_sway", "name": "Sway", "icon": "dance", "desc": "Rocks from side to side like a tree in the wind", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_sway", "name": "Sway", "icon": "dance", "desc": "Slow side-to-side sway", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": [-14, -18, 20, -6, 18], "grip": 36, "t": 2.0},
     {"pose": [14, -12, 10, 6, -18], "grip": 26, "t": 3.0},
@@ -526,7 +526,7 @@
     {"pose": [14, -12, 10, 6, -18], "grip": 26, "t": 3.0},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 2.0}
   ]},
-  {"id": "idle_curious", "name": "Curious", "icon": "search", "desc": "Cranes in for a closer look, tilting its head this way and that", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_curious", "name": "Curious", "icon": "search", "desc": "Leans in with alternating wrist tilts", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": [12, -8, 24, -12, 26], "grip": 45, "t": 2.2},
     {"pose": null, "grip": null, "t": 1.2},
@@ -539,7 +539,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 2.2},
     {"pose": null, "grip": null, "t": 0.8}
   ]},
-  {"id": "idle_sleepy", "name": "Sleepy", "icon": "rest", "desc": "Nods off bit by bit, jerks awake, looks around guiltily", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_sleepy", "name": "Sleepy", "icon": "rest", "desc": "Gradual droop, quick recovery, short scan", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": [4, -10, 26, 22, 8], "grip": 20, "t": 4.0},
     {"pose": null, "grip": null, "t": 2.0},
@@ -553,7 +553,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.2},
     {"pose": null, "grip": null, "t": 1.5}
   ]},
-  {"id": "idle_fidget", "name": "Fidget", "icon": "hand", "desc": "Can't keep still: fiddles, glances about, shuffles", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_fidget", "name": "Fidget", "icon": "hand", "desc": "Small irregular movements and gripper changes", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": [0, -13, 18, 8, 12], "grip": 55, "t": 1.2},
     {"pose": null, "grip": 28, "t": 0.9},
@@ -566,7 +566,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.3},
     {"pose": null, "grip": null, "t": 1.6}
   ]},
-  {"id": "idle_stargaze", "name": "Stargaze", "icon": "star", "desc": "Looks up and slowly follows the stars, pointing one out", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_stargaze", "name": "Stargaze", "icon": "star", "desc": "Points upward and slowly tracks across", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": [0, -30, -10, -28, 0], "grip": 40, "t": 3.0},
     {"pose": [-28, -32, -14, -26, -18], "grip": null, "t": 3.5},
@@ -579,7 +579,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 3.0},
     {"pose": null, "grip": null, "t": 1.0}
   ]},
-  {"id": "idle_doubletake", "name": "Double take", "icon": "search", "desc": "Glances aside... then looks again, properly", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_doubletake", "name": "Double take", "icon": "search", "desc": "Glances aside, returns, then looks again", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": null, "grip": null, "t": 2.0},
     {"pose": [-35, -15, 15, 0, 0], "grip": null, "t": 0.5},
@@ -597,7 +597,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.2},
     {"pose": null, "grip": null, "t": 1.6}
   ]},
-  {"id": "idle_yawn", "name": "Yawn", "icon": "rest", "desc": "A big slow stretch, a yawn, and a shiver", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_yawn", "name": "Yawn", "icon": "rest", "desc": "Slow stretch followed by small tremor", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": null, "grip": null, "t": 1.0},
     {"pose": [-10, -34, -22, -22, -15], "grip": 95, "t": 2.6},
@@ -611,7 +611,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.4},
     {"pose": null, "grip": null, "t": 1.5}
   ]},
-  {"id": "idle_heartbeat", "name": "Heartbeat", "icon": "spark", "desc": "A lub-dub pulse through the whole arm", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_heartbeat", "name": "Heartbeat", "icon": "spark", "desc": "Two-beat pulse through the arm", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": [3, -21, 22, -6, 8], "grip": 40, "t": 0.16},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.16},
@@ -634,7 +634,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.26},
     {"pose": null, "grip": null, "t": 0.8}
   ]},
-  {"id": "idle_metronome", "name": "Metronome", "icon": "clock", "desc": "Swings from side to side, keeping time", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_metronome", "name": "Metronome", "icon": "clock", "desc": "Steady side-to-side swing", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": [-14, -20, 22, -8, 30], "grip": 42, "t": 0.85},
     {"pose": null, "grip": 30, "t": 0.1},
@@ -655,7 +655,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6},
     {"pose": null, "grip": null, "t": 0.8}
   ]},
-  {"id": "idle_sniff", "name": "Sniff about", "icon": "search", "desc": "Leans in and sniffs along the table, then up at the air", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_sniff", "name": "Sniff about", "icon": "search", "desc": "Low sweep along the table, then upward", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": [-30, 8, 24, 22, -12], "grip": 25, "t": 2.4},
     {"pose": [null, null, null, 26, null], "grip": 20, "t": 0.15},
@@ -678,7 +678,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 2.0},
     {"pose": null, "grip": null, "t": 1.0}
   ]},
-  {"id": "idle_groove", "name": "Groove", "icon": "dance", "desc": "Bobs and sways to a beat only it can hear", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_groove", "name": "Groove", "icon": "dance", "desc": "Rhythmic bobbing and swaying", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": [12, -8, 24, 8, 22], "grip": 45, "t": 0.42},
     {"pose": [5, -22, 6, -8, 8], "grip": 25, "t": 0.42},
@@ -703,7 +703,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.6},
     {"pose": null, "grip": null, "t": 0.8}
   ]},
-  {"id": "idle_listen", "name": "Listen", "icon": "info", "desc": "Leans in and tilts its head to listen, one side then the other", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_listen", "name": "Listen", "icon": "info", "desc": "Leans in with alternating head tilts", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": [18, -10, 22, -10, 32], "grip": 40, "t": 1.2},
     {"pose": null, "grip": null, "t": 1.6},
@@ -716,7 +716,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.2},
     {"pose": null, "grip": null, "t": 1.2}
   ]},
-  {"id": "idle_hello", "name": "Little wave", "icon": "wave", "desc": "Now and then, a wave to whoever walks by", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_hello", "name": "Little wave", "icon": "wave", "desc": "Occasional small wave", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": null, "grip": null, "t": 2.5},
     {"pose": [20, -28, 35, -18, 0], "grip": 60, "t": 1.0},
@@ -728,7 +728,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.0},
     {"pose": null, "grip": null, "t": 3.0}
   ]},
-  {"id": "idle_impatient", "name": "Impatient", "icon": "hand", "desc": "Drums its fingers, checks the door, drums again... and sighs", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_impatient", "name": "Impatient", "icon": "hand", "desc": "Repeated wrist taps with a turn to the side", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": [0, -6, 26, 16, 0], "grip": 30, "t": 1.4},
     {"pose": [null, null, null, 21, null], "grip": 42, "t": 0.12},
@@ -759,7 +759,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.6},
     {"pose": null, "grip": null, "t": 1.0}
   ]},
-  {"id": "idle_seaweed", "name": "Seaweed", "icon": "wiggle", "desc": "Drifts like seaweed in a current: a slow wave through every joint", "builtin": true, "idle": true, "interp": "linear", "keyframes": [
+  {"id": "idle_seaweed", "name": "Seaweed", "icon": "wiggle", "desc": "Slow wave motion through every joint", "builtin": true, "idle": true, "interp": "linear", "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": [5.7, -21.2, 2.0, -7.8, 5.9], "grip": 37.0, "t": 0.3},
     {"pose": [11.0, -19.6, 2.5, -9.9, -2.0], "grip": 40.7, "t": 0.3},
@@ -811,7 +811,7 @@
     {"pose": [-0.0, -22.5, 2.3, -5.1, 13.3], "grip": 32.0, "t": 0.3},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.2, "ease": true}
   ]},
-  {"id": "idle_taichi", "name": "Tai chi", "icon": "loop", "desc": "Slow, wide, flowing circles. Very calm, very big", "builtin": true, "idle": true, "interp": "linear", "keyframes": [
+  {"id": "idle_taichi", "name": "Tai chi", "icon": "loop", "desc": "Slow, wide circular motions", "builtin": true, "idle": true, "interp": "linear", "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": [5.4, -33.7, 18.5, -7.3, 31.6], "grip": 48.9, "t": 0.36},
     {"pose": [10.7, -33.0, 18.2, -4.8, 34.2], "grip": 52.8, "t": 0.36},
@@ -871,7 +871,7 @@
     {"pose": [-0.0, -34.0, 18.0, -10.0, 28.7], "grip": 45.0, "t": 0.36},
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.6, "ease": true}
   ]},
-  {"id": "idle_conductor", "name": "Conductor", "icon": "spark", "desc": "Conducts an invisible orchestra, from a whisper to a big finish", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_conductor", "name": "Conductor", "icon": "spark", "desc": "Conducting gestures, building from small to large", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": [0, -26, 0, -16, 0], "grip": 25, "t": 1.0},
     {"pose": null, "grip": null, "t": 0.6},
@@ -901,7 +901,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.2},
     {"pose": null, "grip": null, "t": 1.2}
   ]},
-  {"id": "idle_painter", "name": "Painter", "icon": "film", "desc": "Paints long strokes on an invisible canvas, then steps back to admire it", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_painter", "name": "Painter", "icon": "film", "desc": "Long horizontal strokes, then steps back", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 25, "t": 1.5},
     {"pose": [-30, -34, -14, -22, 0], "grip": null, "t": 1.4},
     {"pose": [-30, -4, 22, 2, 0], "grip": null, "t": 1.3},
@@ -926,7 +926,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.4},
     {"pose": null, "grip": null, "t": 1.0}
   ]},
-  {"id": "idle_bird", "name": "Curious bird", "icon": "eye", "desc": "Bobs its head, pecks at the table and preens, like a bird", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_bird", "name": "Curious bird", "icon": "eye", "desc": "Short head bobs and pecking motions", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 25, "t": 1.5},
     {"pose": [-20, -12, 18, -8, 25], "grip": null, "t": 0.25},
     {"pose": null, "grip": null, "t": 0.7},
@@ -957,7 +957,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.9},
     {"pose": null, "grip": null, "t": 1.4}
   ]},
-  {"id": "idle_cat", "name": "Cat stretch", "icon": "rest", "desc": "A long cat stretch forward, an arch back, and a shake", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_cat", "name": "Cat stretch", "icon": "rest", "desc": "Forward stretch, back arch, then a shake", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": null, "grip": null, "t": 0.8},
     {"pose": [0, 6, 26, 6, 0], "grip": 70, "t": 2.4},
@@ -978,7 +978,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.8},
     {"pose": null, "grip": null, "t": 1.0}
   ]},
-  {"id": "idle_patrol", "name": "Patrol", "icon": "target", "desc": "A sentry on duty: sweeps the horizon, stops, checks high and low", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_patrol", "name": "Patrol", "icon": "target", "desc": "Horizon sweep with high and low checks", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 20, "t": 1.5},
     {"pose": [-70, -18, 16, -6, 0], "grip": null, "t": 3.0},
     {"pose": null, "grip": null, "t": 0.5},
@@ -1001,7 +1001,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 2.6},
     {"pose": null, "grip": null, "t": 0.8}
   ]},
-  {"id": "idle_shadowbox", "name": "Shadow boxing", "icon": "bolt", "desc": "Jabs, weaves, an uppercut, and a victory pose", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_shadowbox", "name": "Shadow boxing", "icon": "bolt", "desc": "Jabs, weaves and an uppercut, then holds", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 15, "t": 1.5},
     {"pose": [-10, -20, 34, -14, 20], "grip": 15, "t": 0.8},
     {"pose": [10, -12, -6, -4, -60], "grip": null, "t": 0.34},
@@ -1028,7 +1028,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.0},
     {"pose": null, "grip": null, "t": 1.6}
   ]},
-  {"id": "idle_dj", "name": "DJ", "icon": "dance", "desc": "Scratches a record, drops the beat and puts a hand in the air", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_dj", "name": "DJ", "icon": "dance", "desc": "Short scratching motions, then a raised pose", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": [-20, -6, 26, 14, 0], "grip": 25, "t": 1.0},
     {"pose": [-12, null, null, null, 30], "grip": null, "t": 0.14},
@@ -1061,7 +1061,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.0},
     {"pose": null, "grip": null, "t": 1.4}
   ]},
-  {"id": "idle_sunflower", "name": "Sunflower", "icon": "star", "desc": "Opens up and slowly follows the sun across the sky, then droops at dusk", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_sunflower", "name": "Sunflower", "icon": "star", "desc": "Rises and slowly tracks across, then lowers", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -6, 30, 22, 0], "grip": 18, "t": 2.0},
     {"pose": null, "grip": null, "t": 1.0},
     {"pose": [-50, -18, 10, -6, -20], "grip": 45, "t": 3.0},
@@ -1075,7 +1075,7 @@
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 2.5},
     {"pose": null, "grip": null, "t": 0.8}
   ]},
-  {"id": "idle_explorer", "name": "Explorer", "icon": "search", "desc": "Pokes around: under things, over things, behind things", "builtin": true, "idle": true, "keyframes": [
+  {"id": "idle_explorer", "name": "Explorer", "icon": "search", "desc": "Reaches low, high and around in turn", "builtin": true, "idle": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 1.5},
     {"pose": [-40, 2, 28, 14, -20], "grip": 50, "t": 1.4},
     {"pose": [null, null, null, 20, 20], "grip": null, "t": 0.5},

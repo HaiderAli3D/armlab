@@ -21,12 +21,12 @@ const DEFAULT_CONFIG = {
   rest_pose: { pose: [4, -70, 88, 36, 0], grip: 5 },
   ready_pose: { pose: [0, -15, 15, 0, 0], grip: 30 },
   joints: [
-    { id: 1, name: 'shoulder_pan', nick: 'Base rotation', color: '#FF5A5F', keys: ['q', 'a'], dir: 1, urdf_joint: 'shoulder_pan', full_turn: false },
-    { id: 2, name: 'shoulder_lift', nick: 'Shoulder lift', color: '#FF9F1C', keys: ['w', 's'], dir: 1, urdf_joint: 'shoulder_lift', full_turn: false },
-    { id: 3, name: 'elbow_flex', nick: 'Elbow', color: '#FFD23F', keys: ['e', 'd'], dir: 1, urdf_joint: 'elbow_flex', full_turn: false },
-    { id: 4, name: 'wrist_flex', nick: 'Wrist flex', color: '#3DDC97', keys: ['r', 'f'], dir: 1, urdf_joint: 'wrist_flex', full_turn: false },
-    { id: 5, name: 'wrist_roll', nick: 'Wrist roll', color: '#4D9DE0', keys: ['t', 'g'], dir: 1, urdf_joint: 'wrist_roll', full_turn: true },
-    { id: 6, name: 'gripper', nick: 'Gripper', color: '#B983FF', keys: ['y', 'h'], dir: 1, urdf_joint: 'gripper', full_turn: false },
+    { id: 1, name: 'shoulder_pan', nick: 'Base rotation', color: '#D7826A', keys: ['q', 'a'], dir: 1, urdf_joint: 'shoulder_pan', full_turn: false },
+    { id: 2, name: 'shoulder_lift', nick: 'Shoulder lift', color: '#D4A54E', keys: ['w', 's'], dir: 1, urdf_joint: 'shoulder_lift', full_turn: false },
+    { id: 3, name: 'elbow_flex', nick: 'Elbow', color: '#BDB66A', keys: ['e', 'd'], dir: 1, urdf_joint: 'elbow_flex', full_turn: false },
+    { id: 4, name: 'wrist_flex', nick: 'Wrist flex', color: '#4FA88A', keys: ['r', 'f'], dir: 1, urdf_joint: 'wrist_flex', full_turn: false },
+    { id: 5, name: 'wrist_roll', nick: 'Wrist roll', color: '#6AA6D6', keys: ['t', 'g'], dir: 1, urdf_joint: 'wrist_roll', full_turn: true },
+    { id: 6, name: 'gripper', nick: 'Gripper', color: '#B48BB8', keys: ['y', 'h'], dir: 1, urdf_joint: 'gripper', full_turn: false },
   ],
 };
 

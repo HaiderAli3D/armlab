@@ -8,8 +8,8 @@ const MUTE_KEY = 'armlab.muted';
 export function createSound() {
   let ctx = null;
   let master = null;
-  let muted = false;
-  try { muted = localStorage.getItem(MUTE_KEY) === '1'; } catch { /* storage blocked */ }
+  let muted = true;
+  try { muted = localStorage.getItem(MUTE_KEY) !== '0'; } catch { /* storage blocked */ }
 
   function audio() {
     if (!ctx) {
