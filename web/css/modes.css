@@ -2,8 +2,9 @@
    Everything is prefixed `m-` so it cannot collide with the shell's styles.css.
    Uses shell tokens: --j1..--j6 --bg --panel --text --muted --accent --danger --warn
    (fallbacks below only matter if the shell forgets one).
-   Precision-instrument styling: quiet surfaces, hairlines, accent blue for focus/selection,
-   status colours only for status, no bounce. */
+   Glass / spatial styling: the panels sit inside the dock's frosted glass, so surfaces here are
+   translucent fills (never a second blurred layer), hairlines, accent blue for focus/selection,
+   status colours only for status, critically damped motion (no bounce). */
 
 .m-drive, .m-tricks, .m-teach, .m-cal, .m-mot {
   --m-bg: var(--bg-2, #121316);
@@ -807,3 +808,46 @@ body.show .m-mot-big { font-size: clamp(24px, 2.4vw, 34px); }
 .m-tk-auto { height: 28px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); font: inherit; cursor: pointer; }
 .m-tk-tile.is-idling { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .m-tk-tile.is-idling .m-tk-ico { color: var(--accent); }
+
+/* =====================================================================
+   Glass / spatial: refinements for content that lives inside the dock's frosted glass.
+   ===================================================================== */
+/* radii concentric with the dock (20px outer, ~12px content inset) */
+.m-tk-tile, .m-frame, .m-fine, .m-ld, .m-unlock, .m-wizard, .m-mot-card, .m-mot-pick { border-radius: 12px; }
+.m-btn { border-radius: 8px; box-shadow: inset 0 1px 0 rgba(255,255,255,.05); }
+.m-btn-primary { box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 1px 2px rgba(0,0,0,.25); }
+.m-btn-big { border-radius: 12px; }
+.m-input { background: var(--m-bg); }
+
+/* cards: a lit top edge instead of a drop shadow; hover lifts the fill one step */
+.m-tk-tile, .m-frame, .m-fine, .m-mot-card, .m-mot-pick, .m-mot-jbtn { box-shadow: inset 0 1px 0 rgba(255,255,255,.045); }
+.m-tk-tile { transition: border-color var(--m-t) var(--m-ease), background var(--m-t) var(--m-ease), transform 100ms var(--m-ease); }
+.m-tk-tile:active { transform: scale(.98); }
+.m-tk-tile.is-selected { background: color-mix(in srgb, var(--m-accent) 9%, var(--m-raise)); }
+
+/* keyboard map keys: raised translucent keycaps */
+.m-key { border-radius: 9px; box-shadow: inset 0 1px 0 rgba(255,255,255,.06); }
+
+/* vibrancy: secondary text over glass a step brighter */
+.m-tk-desc, .m-pose-txt small, .m-kchip, .m-tk-hint, .m-frame-dur { color: var(--m-text-2); }
+.m-mot-say-sub, .m-mot-pick-text { color: var(--m-text-2); }
+
+/* segmented controls as capsules */
+.m-seg { border-radius: 999px; padding: 3px; }
+.m-seg-btn { border-radius: 999px; }
+.m-seg-btn[aria-pressed="true"] { background: var(--panel-3, rgba(255,255,255,.12)); box-shadow: inset 0 1px 0 rgba(255,255,255,.10), 0 1px 2px rgba(0,0,0,.25); }
+
+/* drawings must stay opaque: overlapping shapes would show through a translucent fill */
+.m-svg-body { fill: var(--panel-solid-2, #222327); stroke: #33353b; }
+.m-svg-horn { fill: #2e3035; }
+.m-pk-arm { stroke: #33353b; }
+.m-mot-puck-badge { border-color: var(--panel-solid, #1a1b1f); }
+.m-mot-pic, .m-mot-pick-art { background: rgba(6,7,9,.38); }
+.m-pre { background: rgba(6,7,9,.38); }
+
+@media (prefers-contrast: more) {
+  .m-tk-tile, .m-frame, .m-fine, .m-mot-card, .m-mot-pick, .m-key { border-color: var(--line-2); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .m-tk-tile:active { transform: none; }
+}

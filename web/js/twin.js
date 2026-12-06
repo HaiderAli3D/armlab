@@ -75,7 +75,7 @@ function makeFloor() {
       uColor: { value: new THREE.Color('#6b7584') },
       uMinor: { value: 0.025 },
       uMajor: { value: 0.1 },
-      uFade: { value: 0.75 },
+      uFade: { value: 0.95 },   // reaches on under the floating glass panels
       uCenter: { value: new THREE.Vector2(0, 0) },   // fade centre (x, z): middle of the arm row
     },
     vertexShader: /* glsl */`
@@ -185,7 +185,7 @@ export function createTwin(container, config) {
   controls.update();
 
   // ---------- soft studio lighting ----------
-  scene.add(new THREE.HemisphereLight(0xe6eaf2, 0x0e0f11, 1.1));
+  scene.add(new THREE.HemisphereLight(0xe6eaf2, 0x0c0d0f, 1.1));
   const key = new THREE.DirectionalLight(0xffffff, 2.4);
   key.position.set(0.6, 1.2, 0.5);
   key.castShadow = true;
@@ -467,17 +467,35 @@ export function createTwin(container, config) {
   renderer.domElement.addEventListener('wheel', () => { userMoved = true; lastInteract = performance.now(); controls.autoRotate = false; }, { passive: true });
 
   // ---------- resize ----------
+  // The canvas fills the whole window while the controls float over it as glass panels. An
+  // optional sibling `.twin-focus` element marks the open area between the panels: the camera
+  // is framed for that rectangle (fov/aspect as if the stage were that size) and the rendered
+  // view extends past it on every side, so the arm sits in the open area and the scene still
+  // runs on under the glass. Without the element the whole canvas is the frame, as before.
+  const focusEl = container.parentElement?.querySelector(':scope > .twin-focus') || null;
   function resize() {
     const w = container.clientWidth || 1;
     const h = container.clientHeight || 1;
     renderer.setSize(w, h, false);
-    camera.aspect = w / h;
+    let fx = 0, fy = 0, fw = w, fh = h;
+    if (focusEl) {
+      // layout offsets (not client rects), so a CSS scale on the page never skews the frame
+      const fW = focusEl.offsetWidth, fH = focusEl.offsetHeight;
+      if (fW > 40 && fH > 40) {
+        fx = focusEl.offsetLeft - container.offsetLeft; fy = focusEl.offsetTop - container.offsetTop;
+        fw = fW; fh = fH;
+      }
+    }
+    camera.aspect = fw / fh;
     // Keep the arm comfortably framed on narrow stages by widening the FOV a little.
-    camera.fov = w / h < 1.2 ? 46 : 38;
+    camera.fov = fw / fh < 1.2 ? 46 : 38;
+    if (fx || fy || fw !== w || fh !== h) camera.setViewOffset(fw, fh, -fx, -fy, w, h);
+    else camera.clearViewOffset();
     camera.updateProjectionMatrix();
   }
   const ro = new ResizeObserver(resize);
   ro.observe(container);
+  if (focusEl) ro.observe(focusEl);
   resize();
 
   // ---------- trail ----------

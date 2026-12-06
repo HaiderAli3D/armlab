@@ -1,7 +1,7 @@
 // layout.js - pro layout: the bottom mode panel (dock) is resizable by dragging its top edge.
 //
 // Pure presentation: it only sets the CSS variable --dock-user-h on <html> and the class
-// body.dock-sized; styles.css turns that into the height of the dock row. Pointer capture keeps
+// body.dock-sized; styles.css turns that into the height of the floating dock panel. Pointer capture keeps
 // the drag tracking 1:1 even when the pointer leaves the thin grip. Double-click restores the
 // default size. The height is remembered per browser (localStorage 'armlab.dockH').
 // No keyboard handling here on purpose: keys.js owns the arrow keys (they jog the arm).
@@ -14,10 +14,14 @@ const root = document.documentElement;
 const grip = document.getElementById('dockGrip');
 const dock = document.getElementById('dock');
 const stage = document.getElementById('stage');
+// The stage fills the window and the panels float over it; the visible viewport is the open
+// area between them (.twin-focus). Without that element the whole stage is the viewport.
+const focus = stage ? stage.querySelector(':scope > .twin-focus') : null;
 
 function maxH() {
   // what the dock may take: its own height plus what the viewport can give up
-  return Math.max(MIN, dock.offsetHeight + stage.offsetHeight - STAGE_MIN);
+  const free = focus && focus.offsetHeight > 0 ? focus.offsetHeight : stage.offsetHeight;
+  return Math.max(MIN, dock.offsetHeight + free - STAGE_MIN);
 }
 function apply(px, save = false) {
   if (px == null) {

@@ -149,9 +149,11 @@
       </div>
     </div>
 
-    <!-- ============ STAGE (3D twin) ============ -->
+    <!-- ============ STAGE (3D twin, full window; every panel floats over it) ============ -->
     <main class="stage" id="stage">
       <div class="twin" id="twin"></div>
+      <!-- The open part of the scene between the floating panels: the camera centres the arm on it -->
+      <div class="twin-focus" aria-hidden="true"></div>
       <div class="stage-loading" id="stageLoading"><span class="spinner"></span>Loading 3D model…</div>
 
       <div class="update-bar" id="updateBar" role="status" hidden>
