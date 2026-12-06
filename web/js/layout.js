@@ -1,0 +1,70 @@
+// layout.js - pro layout: the bottom mode panel (dock) is resizable by dragging its top edge.
+//
+// Pure presentation: it only sets the CSS variable --dock-user-h on <html> and the class
+// body.dock-sized; styles.css turns that into the height of the dock row. Pointer capture keeps
+// the drag tracking 1:1 even when the pointer leaves the thin grip. Double-click restores the
+// default size. The height is remembered per browser (localStorage 'armlab.dockH').
+// No keyboard handling here on purpose: keys.js owns the arrow keys (they jog the arm).
+
+const KEY = 'armlab.dockH';
+const MIN = 150;          // px: the dock head plus one row of controls
+const STAGE_MIN = 220;    // px: the 3D viewport never gets smaller than this
+
+const root = document.documentElement;
+const grip = document.getElementById('dockGrip');
+const dock = document.getElementById('dock');
+const stage = document.getElementById('stage');
+
+function maxH() {
+  // what the dock may take: its own height plus what the viewport can give up
+  return Math.max(MIN, dock.offsetHeight + stage.offsetHeight - STAGE_MIN);
+}
+function apply(px, save = false) {
+  if (px == null) {
+    root.style.removeProperty('--dock-user-h');
+    document.body.classList.remove('dock-sized');
+    if (save) { try { localStorage.removeItem(KEY); } catch { /* ignore */ } }
+    return;
+  }
+  const h = Math.round(Math.max(MIN, Math.min(maxH(), px)));
+  root.style.setProperty('--dock-user-h', `${h}px`);
+  document.body.classList.add('dock-sized');
+  if (save) { try { localStorage.setItem(KEY, String(h)); } catch { /* ignore */ } }
+}
+
+if (grip && dock && stage) {
+  try {
+    const saved = Number(localStorage.getItem(KEY));
+    if (saved > 0) requestAnimationFrame(() => apply(saved));
+  } catch { /* ignore */ }
+
+  let drag = null;   // { id, startY, startH }
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    drag = { id: e.pointerId, startY: e.clientY, startH: dock.offsetHeight };
+    document.body.classList.add('dock-resizing');
+  });
+  grip.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    apply(drag.startH + (drag.startY - e.clientY));   // grabbed offset is kept: 1:1 tracking
+  });
+  const end = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag = null;
+    document.body.classList.remove('dock-resizing');
+    if (document.body.classList.contains('dock-sized')) apply(dock.offsetHeight, true);
+  };
+  grip.addEventListener('pointerup', end);
+  grip.addEventListener('pointercancel', end);
+  grip.addEventListener('lostpointercapture', end);
+  grip.addEventListener('dblclick', () => apply(null, true));
+
+  // A smaller window must not squeeze the viewport below its minimum.
+  window.addEventListener('resize', () => {
+    if (!document.body.classList.contains('dock-sized')) return;
+    const cur = parseFloat(root.style.getPropertyValue('--dock-user-h')) || 0;
+    if (cur > maxH()) apply(cur);
+  });
+}

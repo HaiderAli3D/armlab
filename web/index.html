@@ -20,6 +20,7 @@
   </script>
   <script type="module" src="js/main.js"></script>
   <script type="module" src="js/update.js"></script>
+  <script type="module" src="js/layout.js"></script>
 </head>
 <body>
   <!-- Inline SVG icon sprite (referenced with <use href="#i-...">) -->
@@ -84,29 +85,7 @@
         <span class="state-led"></span><span id="stateText">CONNECTING</span>
       </div>
 
-      <label class="speed" title="Speed  ( - / = )">
-        <svg class="ic"><use href="#i-speed"/></svg>
-        <span class="speed-label">Speed</span>
-        <input type="range" id="speed" min="10" max="100" step="5" value="40" aria-label="Speed percent">
-        <output id="speedOut" class="speed-out">40%</output>
-      </label>
-
-      <div class="chips">
-        <div class="chip" id="tempChip" data-level="ok" title="Hottest servo">
-          <svg class="ic"><use href="#i-temp"/></svg><span class="chip-val">--</span>
-        </div>
-        <div class="chip" id="loadChip" data-level="ok" title="Highest servo load">
-          <svg class="ic"><use href="#i-load"/></svg><span class="chip-val">--</span>
-        </div>
-      </div>
-
       <div class="spacer"></div>
-
-      <div class="tool-btns">
-        <button class="icon-btn" id="muteBtn" title="Sound on/off (M)" aria-label="Toggle sound"><svg><use href="#i-sound"/></svg></button>
-        <button class="icon-btn" id="showBtn" title="Show layout (`)" aria-label="Toggle show layout"><svg><use href="#i-show"/></svg></button>
-        <button class="icon-btn" id="helpBtn" title="Help (F1 or ?)" aria-label="Help"><svg><use href="#i-help"/></svg></button>
-      </div>
 
       <button class="btn btn-leader" id="leaderBtn" hidden aria-pressed="false" title="Leader drives: the follower copies the leader arm (O)">
         <svg class="ic"><use href="#i-leader"/></svg>
@@ -124,11 +103,28 @@
       </button>
     </header>
 
-    <!-- ============ STAGE (3D twin) ============ -->
-    <main class="stage" id="stage">
-      <div class="twin" id="twin"></div>
-      <div class="stage-loading" id="stageLoading"><span class="spinner"></span>Loading 3D model…</div>
+    <!-- ============ SIDEBAR (modes) ============ -->
+    <aside class="sidebar" aria-label="Modes">
+      <div class="side-head">Modes</div>
+      <nav class="tabs" role="tablist" aria-orientation="vertical">
+        <button role="tab" class="tab" data-tab="drive" aria-selected="true"><svg><use href="#i-drive"/></svg>Drive</button>
+        <button role="tab" class="tab" data-tab="tricks" aria-selected="false"><svg><use href="#i-tricks"/></svg>Tricks</button>
+        <button role="tab" class="tab" data-tab="teach" aria-selected="false"><svg><use href="#i-teach"/></svg>Teach</button>
+        <button role="tab" class="tab" data-tab="calibrate" aria-selected="false"><svg><use href="#i-cal"/></svg>Calibrate</button>
+        <button role="tab" class="tab" data-tab="motors" aria-selected="false"><svg><use href="#i-motors"/></svg>Motors</button>
+        <span class="tabs-hint"><kbd>Tab</kbd> next mode</span>
+      </nav>
+      <div class="side-foot">
+        <div class="tool-btns">
+          <button class="icon-btn" id="muteBtn" title="Sound on/off (M)" aria-label="Toggle sound"><svg><use href="#i-sound"/></svg></button>
+          <button class="icon-btn" id="showBtn" title="Show layout (`)" aria-label="Toggle show layout"><svg><use href="#i-show"/></svg></button>
+          <button class="icon-btn" id="helpBtn" title="Help (F1 or ?)" aria-label="Help"><svg><use href="#i-help"/></svg></button>
+        </div>
+      </div>
+    </aside>
 
+    <!-- ============ VIEWPORT TOOLBAR ============ -->
+    <div class="viewbar" role="toolbar" aria-label="3D view">
       <div class="stage-hud">
         <div class="hud-title">Live twin</div>
         <div class="hud-legend">
@@ -144,6 +140,19 @@
         <div class="arm-tabs-row" id="armTabsRow" role="group" aria-label="Which arm you control"></div>
         <span class="arm-tabs-hint" id="armTabsHint" hidden>Click an arm to control it</span>
       </div>
+      <div class="viewbar-spacer"></div>
+      <div class="view-btns">
+        <button class="icon-btn" id="leaderTwinBtn" title="Show / hide the leader arm in 3D" aria-pressed="true" hidden><svg><use href="#i-leader"/></svg></button>
+        <button class="icon-btn" id="ikBtn" title="IK handle on/off (drag the sphere at the gripper; Shift = up/down)" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+        <button class="icon-btn" id="orbitBtn" title="Idle auto-orbit on/off" aria-pressed="true"><svg><use href="#i-orbit"/></svg></button>
+        <button class="icon-btn" id="viewBtn" title="Reset camera"><svg><use href="#i-view"/></svg></button>
+      </div>
+    </div>
+
+    <!-- ============ STAGE (3D twin) ============ -->
+    <main class="stage" id="stage">
+      <div class="twin" id="twin"></div>
+      <div class="stage-loading" id="stageLoading"><span class="spinner"></span>Loading 3D model…</div>
 
       <div class="update-bar" id="updateBar" role="status" hidden>
         <div class="banner-text"><b id="updateTitle">A new ArmLab is ready</b><span id="updateMsg"></span></div>
@@ -173,29 +182,39 @@
         <div class="playbar-track"><div class="playbar-fill" id="playFill"></div></div>
         <button class="btn btn-small" id="playStop"><svg class="ic"><use href="#i-square"/></svg>Stop</button>
       </div>
-
-
-      <div class="view-btns">
-        <button class="icon-btn" id="leaderTwinBtn" title="Show / hide the leader arm in 3D" aria-pressed="true" hidden><svg><use href="#i-leader"/></svg></button>
-        <button class="icon-btn" id="ikBtn" title="IK handle on/off (drag the sphere at the gripper; Shift = up/down)" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
-        <button class="icon-btn" id="orbitBtn" title="Idle auto-orbit on/off" aria-pressed="true"><svg><use href="#i-orbit"/></svg></button>
-        <button class="icon-btn" id="viewBtn" title="Reset camera"><svg><use href="#i-view"/></svg></button>
-      </div>
     </main>
 
-    <!-- ============ JOINT RAIL ============ -->
-    <aside class="rail" id="rail" aria-label="Joints"></aside>
+    <!-- ============ INSPECTOR (arm + joints) ============ -->
+    <section class="inspector" aria-label="Inspector">
+      <div class="insp-sec insp-arm">
+        <div class="insp-head"><span class="insp-title">Arm</span>
+          <div class="chips">
+            <div class="chip" id="tempChip" data-level="ok" title="Hottest servo">
+              <svg class="ic"><use href="#i-temp"/></svg><span class="chip-val">--</span>
+            </div>
+            <div class="chip" id="loadChip" data-level="ok" title="Highest servo load">
+              <svg class="ic"><use href="#i-load"/></svg><span class="chip-val">--</span>
+            </div>
+          </div>
+        </div>
+        <label class="speed" title="Speed  ( - / = )">
+          <svg class="ic"><use href="#i-speed"/></svg>
+          <span class="speed-label">Speed</span>
+          <input type="range" id="speed" min="10" max="100" step="5" value="40" aria-label="Speed percent">
+          <output id="speedOut" class="speed-out">40%</output>
+        </label>
+      </div>
+      <div class="insp-head insp-head-joints"><span class="insp-title">Joints</span><span class="insp-hint">drag a bar to set a target</span></div>
+      <aside class="rail" id="rail" aria-label="Joints"></aside>
+    </section>
 
     <!-- ============ MODE DOCK ============ -->
     <section class="dock" id="dock">
-      <nav class="tabs" role="tablist">
-        <button role="tab" class="tab" data-tab="drive" aria-selected="true"><svg><use href="#i-drive"/></svg>Drive</button>
-        <button role="tab" class="tab" data-tab="tricks" aria-selected="false"><svg><use href="#i-tricks"/></svg>Tricks</button>
-        <button role="tab" class="tab" data-tab="teach" aria-selected="false"><svg><use href="#i-teach"/></svg>Teach</button>
-        <button role="tab" class="tab" data-tab="calibrate" aria-selected="false"><svg><use href="#i-cal"/></svg>Calibrate</button>
-        <button role="tab" class="tab" data-tab="motors" aria-selected="false"><svg><use href="#i-motors"/></svg>Motors</button>
-        <span class="tabs-hint"><kbd>Tab</kbd> switch</span>
-      </nav>
+      <div class="dock-grip" id="dockGrip" title="Drag to resize the panel (double-click: default size)" aria-hidden="true"></div>
+      <div class="dock-head">
+        <span class="dock-title" aria-hidden="true"></span>
+        <span class="dock-hint"><kbd>Tab</kbd> next mode</span>
+      </div>
       <div class="panels">
         <div class="panel" role="tabpanel" id="mount-drive" data-panel="drive"></div>
         <div class="panel" role="tabpanel" id="mount-tricks" data-panel="tricks" hidden></div>
