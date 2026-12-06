@@ -19,6 +19,7 @@
   }
   </script>
   <script type="module" src="js/main.js"></script>
+  <script type="module" src="js/update.js"></script>
 </head>
 <body>
   <!-- Inline SVG icon sprite (referenced with <use href="#i-...">) -->
@@ -142,6 +143,12 @@
       <div class="arm-tabs" id="armTabs" hidden>
         <div class="arm-tabs-row" id="armTabsRow" role="group" aria-label="Which arm you control"></div>
         <span class="arm-tabs-hint" id="armTabsHint" hidden>Click an arm to control it</span>
+      </div>
+
+      <div class="update-bar" id="updateBar" role="status" hidden>
+        <div class="banner-text"><b id="updateTitle">A new ArmLab is ready</b><span id="updateMsg"></span></div>
+        <button class="btn btn-small" id="updateBtn">Update now</button>
+        <button class="btn btn-small btn-ghost" id="updateLater" aria-label="Later">Later</button>
       </div>
 
       <div class="banner" id="banner" hidden>

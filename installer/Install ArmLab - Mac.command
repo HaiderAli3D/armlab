@@ -50,6 +50,10 @@ if [ -f "$INSTALL/config.json" ]; then cp -f "$INSTALL/config.json" "$INSTALL/co
 # Copies over the old version and never deletes, so the user's own
 # calibration and tricks (which are not in the zip) survive a re-install.
 cp -R "$HERE/app/." "$INSTALL/" || fail "Could not copy the ArmLab files to $INSTALL"
+# The program folders hold no user files: drop files that ArmLab no longer has.
+for d in server web; do
+  rsync -a --delete --exclude __pycache__ "$HERE/app/$d/" "$INSTALL/$d/" 2>/dev/null || true
+done
 find "$INSTALL" -name __pycache__ -prune -o -name '*.pyc' -type f -exec rm -f {} + 2>/dev/null || true
 # Files from a downloaded zip are quarantined; clear that for our own copy.
 if command -v xattr >/dev/null 2>&1; then
@@ -166,4 +170,6 @@ if [ -n "${ARMLAB_NO_LAUNCH:-}" ]; then exit 0; fi
 echo
 echo " $NEXT_TIME"
 echo
+# Started by "Update now" in ArmLab: that browser page is still open and reloads itself.
+if [ -n "${ARMLAB_UPDATE:-}" ]; then exec "$INSTALL/Start ArmLab.command" --no-browser; fi
 exec "$INSTALL/Start ArmLab.command"

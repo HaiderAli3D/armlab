@@ -863,3 +863,16 @@ body.show .arm-tab b { font-size: 16px; }
   .btn, .icon-btn, .tab, .arm-tab, .conn { border: 1px solid ButtonText; }
   .jcard::before, .state-led, .conn-dot { forced-color-adjust: none; }
 }
+
+/* "A new ArmLab is ready" (js/update.js): bottom-left, away from the safety banner */
+.update-bar {
+  position: fixed; left: var(--s3); bottom: var(--s3); z-index: 5;
+  display: flex; align-items: center; gap: var(--s3);
+  max-width: min(520px, calc(100% - 32px));
+  padding: 10px var(--s3) 10px 14px; border-radius: var(--r);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: var(--shadow-2);
+}
+.update-bar[hidden] { display: none; }
+.update-bar[data-busy] button { display: none; }

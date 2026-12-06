@@ -29,7 +29,12 @@ echo  Starting ArmLab. Your browser will open in a moment.
 echo  Keep this window open while you use ArmLab. Close it to stop ArmLab.
 echo  Next time, just double-click "ArmLab" on your Desktop.
 echo.
-call "%ARMLAB_INSTALL_DIR%\Start ArmLab.bat"
+REM Started by "Update now" in ArmLab: that browser page is still open and reloads itself.
+if defined ARMLAB_UPDATE (
+  call "%ARMLAB_INSTALL_DIR%\Start ArmLab.bat" --no-browser
+) else (
+  call "%ARMLAB_INSTALL_DIR%\Start ArmLab.bat"
+)
 goto done
 
 :notextracted

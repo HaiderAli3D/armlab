@@ -27,6 +27,11 @@ shortcut to the Desktop (and the Windows Start menu) and starts the app at
 http://localhost:8000. Running it again updates or repairs the install and keeps calibration, arm
 roles and saved tricks. The installed version is in the `VERSION` file of the install folder.
 
+**Updates:** an installed ArmLab checks the latest release in the background (at start and every
+6 hours). When a newer build is out, a "A new ArmLab is ready" bar appears; **Update now** downloads the
+installer, runs it in its own window and restarts ArmLab, keeping calibration, tricks and arm roles.
+Nothing changes until you click it. A git checkout (no `VERSION` file) never updates itself.
+
 ## Features
 
 - **Auto-detection:** arms are found by USB vendor ID and given the follower or leader role from a

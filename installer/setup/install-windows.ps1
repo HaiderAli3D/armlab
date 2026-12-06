@@ -55,6 +55,12 @@ if (Test-Path $CurConfig) { Copy-Item -Force $CurConfig $OldConfig }
 # tricks (which are not in the zip) survive a re-install.
 & robocopy.exe $Src $Install /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP /XD __pycache__ | Out-Null
 if ($LASTEXITCODE -ge 8) { Fail "Could not copy the ArmLab files to $Install (robocopy code $LASTEXITCODE). Is ArmLab already running? Close it and try again." }
+# The program folders hold no user files: mirror them so files removed from ArmLab
+# do not linger after an update.
+foreach ($d in 'server', 'web') {
+    & robocopy.exe (Join-Path $Src $d) (Join-Path $Install $d) /MIR /R:2 /W:1 /NFL /NDL /NJH /NJS /NP /XD __pycache__ | Out-Null
+    if ($LASTEXITCODE -ge 8) { Fail "Could not copy the ArmLab files to $Install (robocopy code $LASTEXITCODE)." }
+}
 
 # ---------------------------------------------------------------- 2. uv
 Step 2 'Getting the uv tool (downloads Python and packages)...'

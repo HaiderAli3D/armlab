@@ -32,13 +32,14 @@ import webbrowser
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from server import calibration as calib
 from server import motor_setup as ms
 from server import tricks as tr
+from server import updater as upd
 from server.arm import SETUP_STATES, Arm, ArmError
 from server.leader import Leader
 from server import ports as portsel
@@ -300,6 +301,7 @@ class ArmLab:
         self.origin_hosts: set[str] = set(LOOPBACK)
         self.origin_port: int | None = None
         self.origin_extra: tuple = ()
+        self.updater = upd.Updater()
         self.port = getattr(arm.bus, "port", None)
         self.leader = leader
         self.leader_wanted = leader_wanted
@@ -512,7 +514,7 @@ class ArmLab:
     def hello(self) -> dict:
         ld = self.leader
         linfo = self.leader_info or {}
-        return {"type": "hello", "config": self.cfg, "tricks": self.tricks,
+        return {"type": "hello", "version": self.updater.version, "config": self.cfg, "tricks": self.tricks,
                 "calibration": self.calibration, "sim": self.sim, "port": self.port,
                 "follower": {"port": self.port, "usb_serial": self.follower_info.get("usb_serial")},
                 "leader": {"port": ld.port if ld else None,
@@ -2318,6 +2320,26 @@ def create_app(lab: ArmLab) -> FastAPI:
     async def api_config():
         return JSONResponse({**lab.cfg, "tricks": lab.tricks})
 
+    @app.get("/api/update")
+    async def api_update_status():
+        return JSONResponse(lab.updater.status())
+
+    @app.post("/api/update/check")
+    async def api_update_check(request: Request):
+        if not origin_allowed(request.headers.get("origin"), lab.origin_hosts,
+                              lab.origin_port, lab.origin_extra):
+            return JSONResponse({"error": "forbidden"}, status_code=403)
+        return JSONResponse(await asyncio.to_thread(lab.updater.check))
+
+    @app.post("/api/update")
+    async def api_update_apply(request: Request):
+        # Same Origin rule as the websocket: no other web page may make ArmLab reinstall itself.
+        if not origin_allowed(request.headers.get("origin"), lab.origin_hosts,
+                              lab.origin_port, lab.origin_extra):
+            return JSONResponse({"error": "forbidden"}, status_code=403)
+        res = await asyncio.to_thread(lab.updater.apply)
+        return JSONResponse(res, status_code=200 if res.get("ok") else 500)
+
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket):
         await lab.session(ws)
@@ -2379,6 +2401,7 @@ def main(argv=None):
     lab.origin_extra = tuple(o.rstrip("/") for o in args.allow_origin)
     desc = "simulator" if sim else "arm boards detected live (plug them in any time)"
     app = create_app(lab)
+    lab.updater.start_background()
 
     print(f"[armlab] ArmLab starting with the {desc}")
     print(f"[armlab] Open {url}   (Ctrl+C to stop)")
