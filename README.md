@@ -103,3 +103,8 @@ The tests only use the simulator.
 - [Facilitator guide](docs/GUIDE.md): safety rules, setup, arm detection, modes, keyboard map,
   bring-up checklist, calibration and motor numbering.
 - [PROTOCOL.md](PROTOCOL.md): the WebSocket contract between backend and frontend.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Bundled three.js is MIT, see [web/vendor/three/LICENSE](web/vendor/three/LICENSE).
+
