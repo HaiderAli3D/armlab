@@ -30,6 +30,7 @@ function apply(px, save = false) {
   root.style.setProperty('--dock-user-h', `${h}px`);
   document.body.classList.add('dock-sized');
   if (save) { try { localStorage.setItem(KEY, String(h)); } catch { /* ignore */ } }
+  return h;
 }
 
 if (grip && dock && stage) {
@@ -38,23 +39,27 @@ if (grip && dock && stage) {
     if (saved > 0) requestAnimationFrame(() => apply(saved));
   } catch { /* ignore */ }
 
-  let drag = null;   // { id, startY, startH }
+  // { id, startY, startH, want }. want is the height the user asked for (clamped to MIN and
+  // maxH() only). A tab's minimum (--dock-floor, e.g. Motors) can keep the panel taller than
+  // that, so the panel's own offsetHeight must not be saved or it would leak into other tabs.
+  let drag = null;
   grip.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
     grip.setPointerCapture(e.pointerId);
-    drag = { id: e.pointerId, startY: e.clientY, startH: dock.offsetHeight };
+    drag = { id: e.pointerId, startY: e.clientY, startH: dock.offsetHeight, want: null };
     document.body.classList.add('dock-resizing');
   });
   grip.addEventListener('pointermove', (e) => {
     if (!drag || e.pointerId !== drag.id) return;
-    apply(drag.startH + (drag.startY - e.clientY));   // grabbed offset is kept: 1:1 tracking
+    drag.want = apply(drag.startH + (drag.startY - e.clientY));   // grabbed offset is kept: 1:1 tracking
   });
   const end = (e) => {
     if (!drag || e.pointerId !== drag.id) return;
+    const want = drag.want;
     drag = null;
     document.body.classList.remove('dock-resizing');
-    if (document.body.classList.contains('dock-sized')) apply(dock.offsetHeight, true);
+    if (want != null) apply(want, true);   // a click without movement changes nothing
   };
   grip.addEventListener('pointerup', end);
   grip.addEventListener('pointercancel', end);

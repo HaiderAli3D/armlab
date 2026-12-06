@@ -559,10 +559,15 @@ body[data-state="TEACH"] .stage { box-shadow: inset 0 0 0 1px color-mix(in srgb,
   .conn-text .conn-port { display: none; }
   .tool-btns #showBtn { display: none; }
 }
+/* Tall screens: let the joint cards fill the inspector instead of stopping short of its foot
+   (1920x1080 left ~45px empty); the cap still keeps them from ballooning on 1440p+. */
+@media (min-height: 1000px) {
+  .jcard { max-height: 168px; }
+}
 @media (max-height: 800px) {
   :root { --top-h: 52px; --viewbar-h: 34px; --dock-h: clamp(250px, 40vh, 312px); }
   .dock-head { height: 26px; padding-top: 7px; }
-  .panel { padding-bottom: var(--s2); } /* Drive and Teach fit without scrolling at 1366x768 */
+  .panel { padding-bottom: 6px; } /* Drive and Teach fit without scrolling at 1366x768 */
   .jcard { min-height: 86px; padding: 4px 10px 4px 13px; }
   .jc-val { font-size: 20px; }
 }
@@ -919,7 +924,7 @@ body.show .arm-tab b { font-size: 15px; }
 .sidebar .tool-btns #showBtn { display: grid; }   /* room for it here at every width */
 
 @media (min-width: 1560px) {
-  :root { --side-w: 184px; }
+  :root { --side-w: 160px; }   /* labels fit; every px here is a px the Drive panel keeps */
   .brand { justify-content: flex-start; padding-left: var(--s4); gap: 10px; }
   .brand-name { display: inline; }
   .side-head { display: block; }
@@ -930,6 +935,22 @@ body.show .arm-tab b { font-size: 15px; }
   .sidebar .tool-btns { flex-direction: row; justify-content: flex-start; padding-left: 2px; }
   .sidebar .tool-btns .icon-btn { width: 36px; }
 }
+
+/* Wide screens: the sidebar and inspector narrow the dock, so Drive's columns wrap a little
+   taller. Give the panel the height it needs (Drive and Teach fit at 1600x900 without scrolling). */
+@media (min-width: 1560px) and (min-height: 801px) {
+  :root { --dock-h: clamp(320px, 34vh, 380px); }
+}
+
+/* Drive's jog-key labels sit in ~80px columns once the sidebar and inspector take their share:
+   tighten the number badge and type so the longest joint name ("Shoulder", "rotation") fits. */
+.dock .m-kbd-lab { gap: 4px; padding: 4px 3px; }
+.dock .m-kbd-num { width: 16px; height: 16px; font-size: 10px; }
+.dock .m-kbd-lab span:last-child { font-size: 11px; letter-spacing: -.01em; hyphens: auto; }
+/* Show layout: the wider inspector leaves ~65px columns, too narrow for badge + "Shoulder" side
+   by side. Stack the number badge over the name so the whole word gets the column. */
+body.show .dock .m-kbd-lab { flex-direction: column; align-items: center; gap: 2px; padding: 3px 2px; }
+body.show .dock .m-kbd-lab span:last-child { text-align: center; }
 
 /* ---- viewport toolbar: title + legend, arm picker, view controls ---- */
 .viewbar {
