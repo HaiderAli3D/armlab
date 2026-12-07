@@ -51,6 +51,11 @@ const HOME_CAM = { pos: new THREE.Vector3(0.36, 0.3, 0.56), target: new THREE.Ve
 const LEADER_OFFSET = new THREE.Vector3(0.38, 0, 0);   // to the right, seen from the home view
 const LEADER_COLOR = '#7c8aa3';
 const PAIR_CAM = { pos: new THREE.Vector3(0.5, 0.42, 0.72), target: new THREE.Vector3(0.19, 0.1, -0.06) };
+// Half-width (m) the follower + leader pair needs across the view: half the follower-to-leader
+// distance plus the leader's reach, which from PAIR_CAM's side reads wider (it stands nearer the
+// camera). Tuned so a ~2.9:1 open area (1366x768) keeps the PAIR_CAM distance; relatively
+// taller open areas (1920x1080 is ~2.2:1) pull the camera back until the pair fits the width.
+const PAIR_FIT_HALF = LEADER_OFFSET.x / 2 + 0.7;
 
 const BASE_COLOR = '#b9b4a8';   // warm "PLA grey" for the static base
 const SERVO_COLOR = '#16181c';  // near-black servo bodies
@@ -75,7 +80,7 @@ function makeFloor() {
       uColor: { value: new THREE.Color('#6b7584') },
       uMinor: { value: 0.025 },
       uMajor: { value: 0.1 },
-      uFade: { value: 0.75 },
+      uFade: { value: 0.95 },   // reaches on under the floating glass panels
       uCenter: { value: new THREE.Vector2(0, 0) },   // fade centre (x, z): middle of the arm row
     },
     vertexShader: /* glsl */`
@@ -185,7 +190,7 @@ export function createTwin(container, config) {
   controls.update();
 
   // ---------- soft studio lighting ----------
-  scene.add(new THREE.HemisphereLight(0xe6eaf2, 0x0e0f11, 1.1));
+  scene.add(new THREE.HemisphereLight(0xe6eaf2, 0x0c0d0f, 1.1));
   const key = new THREE.DirectionalLight(0xffffff, 2.4);
   key.position.set(0.6, 1.2, 0.5);
   key.castShadow = true;
@@ -467,17 +472,40 @@ export function createTwin(container, config) {
   renderer.domElement.addEventListener('wheel', () => { userMoved = true; lastInteract = performance.now(); controls.autoRotate = false; }, { passive: true });
 
   // ---------- resize ----------
+  // The canvas fills the whole window while the controls float over it as glass panels. An
+  // optional sibling `.twin-focus` element marks the open area between the panels: the camera
+  // is framed for that rectangle (fov/aspect as if the stage were that size) and the rendered
+  // view extends past it on every side, so the arm sits in the open area and the scene still
+  // runs on under the glass. Without the element the whole canvas is the frame, as before.
+  const focusEl = container.parentElement?.querySelector(':scope > .twin-focus') || null;
   function resize() {
     const w = container.clientWidth || 1;
     const h = container.clientHeight || 1;
     renderer.setSize(w, h, false);
-    camera.aspect = w / h;
+    let fx = 0, fy = 0, fw = w, fh = h;
+    if (focusEl) {
+      // layout offsets (not client rects), so a CSS scale on the page never skews the frame
+      const fW = focusEl.offsetWidth, fH = focusEl.offsetHeight;
+      if (fW > 40 && fH > 40) {
+        fx = focusEl.offsetLeft - container.offsetLeft; fy = focusEl.offsetTop - container.offsetTop;
+        fw = fW; fh = fH;
+      }
+    }
+    camera.aspect = fw / fh;
     // Keep the arm comfortably framed on narrow stages by widening the FOV a little.
-    camera.fov = w / h < 1.2 ? 46 : 38;
+    camera.fov = fw / fh < 1.2 ? 46 : 38;
+    if (fx || fy || fw !== w || fh !== h) camera.setViewOffset(fw, fh, -fx, -fy, w, h);
+    else camera.clearViewOffset();
     camera.updateProjectionMatrix();
   }
-  const ro = new ResizeObserver(resize);
+  // Dragging the dock, show layout or a window resize change the open area: re-fit the home
+  // view unless the user has moved the camera (or the idle orbit is running).
+  const ro = new ResizeObserver(() => {
+    resize();
+    if (!userMoved && !controls.autoRotate) frameHome();
+  });
   ro.observe(container);
+  if (focusEl) ro.observe(focusEl);
   resize();
 
   // ---------- trail ----------
@@ -1027,10 +1055,16 @@ export function createTwin(container, config) {
   frame();
 
   function frameHome() {
-    if (!row.multi) {
-      const cam = leaderWanted ? PAIR_CAM : HOME_CAM;
-      camera.position.copy(cam.pos);
-      controls.target.copy(cam.target);
+    if (!row.multi && !leaderWanted) {
+      camera.position.copy(HOME_CAM.pos);
+      controls.target.copy(HOME_CAM.target);
+    } else if (!row.multi) {
+      // Follower + leader: the pair view, pulled back when the open area is too narrow for it.
+      const off = PAIR_CAM.pos.clone().sub(PAIR_CAM.target);
+      const fitW = PAIR_FIT_HALF / (Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect);
+      const dist = Math.min(1.9, Math.max(off.length(), fitW));
+      controls.target.copy(PAIR_CAM.target);
+      camera.position.copy(controls.target).add(off.setLength(dist));
     } else {
       // Several arms: the two-arm view, centred on the row (a little to the right, the way
       // the arms reach) and pulled back until the whole row fits, also on narrow stages.
