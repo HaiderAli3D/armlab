@@ -65,8 +65,14 @@ jobs:
           set -euo pipefail
           new="$(jq -r .build desktop.json)"
           if gh release view desktop >/dev/null 2>&1; then
-            gh release download desktop -p desktop.json -O old.json
-            old="$(jq -r .build old.json)"
+            names="$(gh release view desktop --json assets --jq '.assets[].name')"
+            if grep -qx desktop.json <<<"$names"; then
+              gh release download desktop -p desktop.json -O old.json
+              old="$(jq -r .build old.json)"
+            else    # an earlier publish stopped half way: the same build may try again
+              old="$(sed -n 's/^ArmLab-Update-\([0-9]*\)\.exe$/\1/p' <<<"$names" | sort -n | tail -n 1)"
+              old=$(( ${old:-1} - 1 ))
+            fi
             if [ "$new" -le "$old" ]; then echo "Build $new is not newer than $old"; exit 1; fi
           else
             gh release create desktop --prerelease --target "$GITHUB_SHA" \

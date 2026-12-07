@@ -134,6 +134,15 @@ def load_tricks(tricks_dir, user_dir=None) -> list[dict]:
     return tricks + user
 
 
+def free_id(tid: str, tricks: list[dict]) -> str:
+    """The id a user trick is stored under: a clash with a builtin gets a numeric suffix."""
+    taken = {t["id"] for t in tricks if t.get("builtin")}
+    out, n = tid, 2
+    while out in taken:
+        out, n = f"{tid}_{n}", n + 1
+    return out
+
+
 def save_trick(tricks_dir, trick: dict, user_dir=None) -> dict:
     """Validate and save a user trick to ``user/<id>.json``. Returns the stored trick.
 
@@ -141,11 +150,7 @@ def save_trick(tricks_dir, trick: dict, user_dir=None) -> dict:
     """
     t = validate_trick(trick)
     t["builtin"] = False
-    builtin_ids = {b["id"] for b in load_tricks(tricks_dir) if b.get("builtin")}
-    base, n = t["id"], 2
-    while t["id"] in builtin_ids:
-        t["id"] = f"{base}_{n}"
-        n += 1
+    t["id"] = free_id(t["id"], load_tricks(tricks_dir))
     ud = Path(user_dir) if user_dir else _user_dir(tricks_dir)
     ud.mkdir(parents=True, exist_ok=True)
     path = ud / f"{t['id']}.json"

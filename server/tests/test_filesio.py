@@ -40,6 +40,12 @@ def test_names_windows_reserves_still_make_a_file(tmp_path):
     assert [t["id"] for t in tr.load_tricks(tmp_path)] == ["con_trick"]
 
 
+def test_free_id_is_the_id_it_is_saved_under(tmp_path):
+    (tmp_path / "builtin.json").write_text(json.dumps([{"id": "home", "name": "Home"}]))
+    t = tr.save_trick(tmp_path, {"name": "Home", "keyframes": KF})
+    assert t["id"] == tr.free_id("home", tr.load_tricks(tmp_path)) == "home_2"
+
+
 def good_cal(serial="F1"):
     return {"usb_serial": serial, "calibration": [
         {"id": i, "homing_offset": -5, "range_min": 1000, "range_max": 3000} for i in range(1, 7)]}
@@ -113,6 +119,59 @@ def test_a_failed_restore_puts_the_old_values_back(rig, monkeypatch):
     asyncio.run(go())
     assert rig.arm.lim == before
     rig.arm.arm()
+
+
+def test_a_backup_file_is_not_what_revert_goes_back_to(rig):
+    lab = rig.lab
+
+    async def go():
+        before = rig.arm.lim[:]
+        await lab.restore_calibration("A", "follower", good_cal())
+        await lab.calibration_backup("A", "follower")
+        await lab.cmd_cal_revert({})
+        assert rig.arm.lim == before
+    asyncio.run(go())
+
+
+def during_restore(rig, monkeypatch, act, fail=False):
+    """Run act() on the server loop while the motors are being written."""
+    lab, real, loop = rig.lab, app_mod.calib.revert, []
+
+    def revert(bus, path):
+        out = real(bus, path)
+        asyncio.run_coroutine_threadsafe(act(), loop[0]).result(10)
+        if fail:
+            raise OSError("cable pulled")
+        return out
+
+    async def go():
+        loop.append(asyncio.get_running_loop())
+        with monkeypatch.context() as m:
+            m.setattr(app_mod.calib, "revert", revert)
+            await lab.restore_calibration("A", "follower", good_cal())
+    return go
+
+
+def test_no_role_change_while_restoring(rig, monkeypatch):
+    lab = rig.lab
+
+    async def swap():
+        with pytest.raises(ArmError, match="restored"):
+            await lab._set_role(lab._attached("follower"), "leader")
+        with pytest.raises(ArmError, match="restored"):
+            await lab.cmd_cal_begin({})
+    asyncio.run(during_restore(rig, monkeypatch, swap)())
+    assert not lab.restoring and not lab._pending_revert and not lab._interrupted_path().exists()
+
+
+def test_cable_pulled_while_restoring_still_needs_the_old_values(rig, monkeypatch):
+    lab = rig.lab
+
+    async def pull():
+        lab._attached("follower")["attached"] = None      # the watcher saw it leave first
+    with pytest.raises((ArmError, OSError)):
+        asyncio.run(during_restore(rig, monkeypatch, pull, fail=True)())
+    assert "F1" in lab._pending_revert and not lab.restoring
 
 
 def test_restore_is_refused_at_the_wrong_moment(rig):

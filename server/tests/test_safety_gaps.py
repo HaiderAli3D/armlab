@@ -9,7 +9,7 @@ import pytest
 
 from server import app as app_mod
 from server import tricks as tr
-from server.arm import Arm, ArmError
+from server.arm import Arm, ArmError, awake_clock
 from server.feetech import REG
 from server.leader import Leader
 from server.sim import LEADER_SEED, SimBus
@@ -134,6 +134,17 @@ def test_confirmed_relax_ok(rig):  # noqa: F811
     assert not arm.maybe_powered and arm.snapshot()["state"] == "RELAXED"
 
 
+def test_an_ordinary_relax_does_not_trust_a_silent_motor(rig):  # noqa: F811
+    sim, arm, clock, run = rig
+    arm.arm()
+    sim.offline = {2}
+    arm.relax()
+    assert arm.maybe_powered
+    sim.offline = set()
+    arm.relax()
+    assert not arm.maybe_powered
+
+
 def test_losing_contact_or_the_cable_while_holding_is_remembered(rig):  # noqa: F811
     sim, arm, clock, run = rig
     arm.arm()
@@ -157,6 +168,21 @@ def test_motion_stops_after_a_long_gap(rig):  # noqa: F811
     assert arm.state == "HOLDING" and arm.alerts
 
 
+def test_after_a_gap_the_arm_holds_where_it_is_now(rig):  # noqa: F811
+    sim, arm, clock, run = rig
+    arm.arm()
+    arm.set_target([60, None, None, None, None, None])
+    run(0.2)
+    before = arm.raw[0]
+    for _ in range(500):                     # asleep: the motors still finish their last goal
+        clock.t += 0.02
+        sim.step(0.02)
+    now = sim.read(1, *REG["Present_Position"])
+    assert abs(now - before) > 20
+    arm.tick()
+    assert arm.state == "HOLDING" and abs(arm.goal_sent[0] - now) <= 2
+
+
 def test_a_long_job_is_not_a_gap(rig):  # noqa: F811
     sim, arm, clock, run = rig
     arm.arm()
@@ -176,7 +202,7 @@ def test_auto_idle_waits_again_after_sleep(tmp_path, monkeypatch):
     r.arm.arm()
     r.lab.cfg["idle_after_s"] = 30
     r.lab.last_active = time.monotonic() - 60
-    r.lab._last_bcast = time.monotonic() - 60
+    r.lab._last_bcast = awake_clock() - 60
     r.lab.broadcast_once()
     assert r.lab.idle is None and time.monotonic() - r.lab.last_active < 5
     r.close()
@@ -256,6 +282,34 @@ def test_arm_is_refused_until_the_limits_are_back(tmp_path, monkeypatch):
     asyncio.run(r2.lab.cmd_cal_revert({}))            # the Revert button clears it too
     r2.arm.arm()
     assert not c.start().lab._pending_revert
+
+
+@pytest.mark.parametrize("how", ["power blip", "failed revert"])
+def test_no_torque_with_open_limits_inside_the_wizard(tmp_path, monkeypatch, how):
+    r = Crash(tmp_path, monkeypatch).start()
+    r.poll()
+    before, real = r.arm.lim[:], app_mod.calib.revert
+
+    def broken(bus, path):
+        raise app_mod.calib.CalibrationError("no answer")
+
+    async def go():
+        await r.lab.cmd_cal_begin({})
+        await r.lab.cmd_cal_middle({})
+        if how == "power blip":
+            r.arm.reconnect()
+        else:
+            monkeypatch.setattr(app_mod.calib, "revert", broken)
+            with pytest.raises(app_mod.calib.CalibrationError):
+                await r.lab.cmd_cal_revert({})
+            monkeypatch.setattr(app_mod.calib, "revert", real)
+        assert r.arm.state == "RELAXED"
+        with pytest.raises(ArmError, match="alibration"):
+            r.arm.arm()
+        await r.lab.cmd_cal_revert({})
+    asyncio.run(go())
+    assert r.arm.lim == before
+    r.arm.arm()
 
 
 @pytest.mark.parametrize("end", ["cmd_cal_cancel", "cmd_cal_revert", "cmd_cal_done", "shutdown"])

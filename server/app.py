@@ -40,7 +40,7 @@ from server import calibration as calib
 from server import motor_setup as ms
 from server import tricks as tr
 from server import updater as upd
-from server.arm import SETUP_STATES, Arm, ArmError
+from server.arm import SETUP_STATES, Arm, ArmError, awake_clock
 from server.leader import Leader
 from server import ports as portsel
 from server.paths import DATA_DIR, RESOURCE_DIR
@@ -82,6 +82,7 @@ SHARED_CMDS = {"set_board_role", "sim_usb", "save_trick", "delete_trick", "reche
 # still accepted while ArmLab is closing (a jog only when it stops one)
 CLOSING_CMDS = {"freeze", "stop", "teleop_stop"}
 CLOSING = "ArmLab is closing"
+RESTORING = "A calibration is being restored"
 # commands that end an idle animation (the user took over)
 TAKEOVER_CMDS = {"set_target", "freeze", "relax", "arm", "pose", "play", "stop", "teleop_start",
                  "record_start", "teach_start", "cal_begin", "motors_setup_begin",
@@ -257,6 +258,7 @@ class PairState:
         self.cal_old: list[dict] = []
         self.cal_acc: dict | None = None
         self.cal_eeprom_changed = False
+        self.restoring = False               # File > Restore calibration is writing
         self.ms = None
         self._ms_saved = None
         self._ms_task: asyncio.Task | None = None
@@ -266,7 +268,7 @@ class PairState:
 
 PAIR_ATTRS = ("arm", "port", "leader", "follower_info", "leader_info", "leader_calibration",
               "calibration", "cal_dir", "leader_cal_dir", "cal_arm", "_sweep_task", "cal_step",
-              "cal_backup", "cal_old", "cal_acc", "cal_eeprom_changed", "ms", "_ms_saved",
+              "cal_backup", "cal_old", "cal_acc", "cal_eeprom_changed", "restoring", "ms", "_ms_saved",
               "_ms_task", "idle", "last_active")
 
 
@@ -564,9 +566,10 @@ class ArmLab:
         async with self._job(pid):
             if self.cal_step or self._needs_revert(which):
                 raise ArmError("Finish or undo the calibration first")
-            directory, serial = self._cal_dir_for(which), self._board_serial(which)
-            path = await self._excl_on(which, lambda bus: calib.backup(bus, directory, serial))
-            return json.loads(Path(path).read_text(encoding="utf-8"))
+            # not calib.backup(): a new file in that folder would be what Revert goes back to
+            cal = await self._excl_on(which, calib.read_calibration)
+            return {"created": time.strftime("%Y%m%d-%H%M%S"), "calibration": cal,
+                    "usb_serial": portsel.norm_serial(self._board_serial(which))}
 
     async def restore_calibration(self, pid: str, which: str, data: dict) -> None:
         """Write a checked backup into the motors (the arm goes limp). The values it replaces are
@@ -581,28 +584,34 @@ class ArmLab:
             directory, serial = self._cal_dir_for(which), self._board_serial(which)
             if portsel.norm_serial(data.get("usb_serial")) != portsel.norm_serial(serial):
                 raise ArmError("That backup belongs to another arm")
-            await self._idle_takeover()
-            if which == "leader":
-                await self._call(self.arm.teleop_stop, "calibrate")
-            await self._set_cal(which, True)
-            before = None
+            b = self._attached(which)
+            if b is None or self.restoring:
+                raise ArmError(RESTORING if self.restoring else "That arm is not plugged in")
+            key = b["key"]                       # this board, whatever happens to its role or cable
             src = directory / "restore.json"
+            self.restoring = True
             try:
+                await self._idle_takeover()
+                if which == "leader":
+                    await self._call(self.arm.teleop_stop, "calibrate")
+                await self._set_cal(which, True)
                 before = await self._excl_on(which, lambda bus: calib.backup(bus, directory, serial))
                 write_config_atomic(src, data)
                 self._mark_interrupted(which, before)
+                # until it is done, the old values are what belongs in there (the watcher writes
+                # them back if this fails or the cable is pulled)
+                self._pending_revert[key] = before
+                if which == "follower":
+                    self.arm.arm_block = RESTORE_FIRST
                 cal = await self._excl_on(which, lambda bus: calib.revert(bus, src))
-            except Exception:
-                b = self._attached(which)
-                if before and b is not None:      # maybe half written: the watcher puts it back
-                    self._pending_revert[b["key"]] = before
-                    if which == "follower":
-                        self.arm.arm_block = RESTORE_FIRST
-                raise
+                self._clear_interrupted(which, key)
             finally:
-                src.unlink(missing_ok=True)
-                await self._set_cal(which, False)
-            self._clear_interrupted(which)
+                try:
+                    src.unlink(missing_ok=True)
+                    if self._ctl_state(which) == "CALIBRATING":
+                        await self._set_cal(which, False)
+                finally:
+                    self.restoring = False
             self._store_cal(which, cal)
             self.event("saved", "Calibration restored from the file",
                        {"calibration": cal, "backup": before, "arm": which})
@@ -652,16 +661,17 @@ class ArmLab:
         write_config_atomic(path, {**self._read_interrupted(),
                                    b["key"]: {"backup": rel, "role": which}})
 
-    def _clear_interrupted(self, which: str) -> None:
-        """The limits of the board acting as ``which`` are good again."""
+    def _clear_interrupted(self, which: str, key: str | None = None) -> None:
+        """The limits of the board acting as ``which`` (or of board ``key``) are good again."""
         b = self._attached(which)
-        if b is None:
+        key = key or (b["key"] if b else None)
+        if key is None:
             return
-        self._pending_revert.pop(b["key"], None)
-        if which == "follower":
+        self._pending_revert.pop(key, None)
+        if which == "follower" and b is not None and b["key"] == key:
             self.arm.arm_block = None
         d = self._read_interrupted()
-        if d.pop(b["key"], None) is None:
+        if d.pop(key, None) is None:
             return
         try:
             if d:
@@ -855,11 +865,11 @@ class ArmLab:
         # Snapshots first, events after: every event behind a snapshot's state is then already
         # drained when the idle logic looks at that state.
         snaps = {pid: p.arm.snapshot() for pid, p in self.pairs.items()}
-        now = time.monotonic()
-        if self._last_bcast is not None and now - self._last_bcast > 2.0:
+        now, awake = time.monotonic(), awake_clock()
+        if self._last_bcast is not None and awake - self._last_bcast > 2.0:
             for p in self.pairs.values():    # the laptop slept: auto-idle waits its delay again
                 p.last_active = now
-        self._last_bcast = now
+        self._last_bcast = awake
         self._pump_events()
         frames = {}
         for pid in PAIRS:
@@ -2035,6 +2045,8 @@ class ArmLab:
         if self._poll_lock is None:
             self._poll_lock = asyncio.Lock()
         async with self._poll_lock:
+            if any(self.pairs[x].restoring for x in touched):
+                raise ArmError(RESTORING)
             # Untagged backups: stamp them with the board they came from while that is still
             # known, so "Revert" never applies them to another board after a role change.
             for x in PAIRS:
@@ -2124,6 +2136,8 @@ class ArmLab:
         if self.cal_step:
             raise ArmError("Calibration is already running")
         which = self._arm_arg(msg)
+        if self.restoring:
+            raise ArmError(RESTORING)
         if self._needs_revert(which):        # its open limits must not become the new backup
             raise ArmError(RESTORE_FIRST)
         if self.ms is not None:
@@ -2156,6 +2170,8 @@ class ArmLab:
         which = self._wizard_arm(msg)
         self._require_cal("begin", "middle")
         self._mark_interrupted(which, self.cal_backup)
+        if which == "follower":          # also if it drops out of CALIBRATING (power blip)
+            self.arm.arm_block = RESTORE_FIRST
         self.cal_eeprom_changed = True   # set first: a failure half way still needs a revert
         res = await self._excl_on(which, calib.set_middle)
         self.cal_step = "middle"
@@ -2229,6 +2245,8 @@ class ArmLab:
 
     async def cmd_cal_revert(self, msg):
         which = self._wizard_arm(msg)
+        if self.restoring:
+            raise ArmError(RESTORING)
         ctl = self._ctl(which)
         in_wizard = bool(self.cal_step) and (self.cal_arm or "follower") == which
         other = "follower" if which == "leader" else "leader"
@@ -2411,6 +2429,8 @@ class ArmLab:
         method = msg.get("method")
         if method not in ("chain", "loose"):
             raise ValueError("method must be 'chain' or 'loose'")
+        if self.restoring:
+            raise ArmError(RESTORING)
         if self.cal_step:
             raise ArmError("Finish or cancel calibration first")
         ctl = self._ctl(which)          # "No leader arm connected"
@@ -2558,6 +2578,8 @@ class ArmLab:
             raise ArmError("Motor setup is running")
         if self.cal_step:
             raise ArmError("Finish or cancel calibration first")
+        if self.restoring:
+            raise ArmError(RESTORING)
         sid = int(msg.get("id"))
         baud = int(msg.get("baud"))
         if baud not in ms.BAUD_CODES:

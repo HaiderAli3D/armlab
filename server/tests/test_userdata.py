@@ -69,6 +69,7 @@ def test_import_failure_is_tried_again(old, tmp_path, monkeypatch):
         m.setattr(shutil, "copytree", full)
         with pytest.raises(OSError):
             ud.import_old_install(old, data)
+    assert json.loads((data / "config.json").read_text())["known_boards"] == {"F1": "follower"}
     assert ud.import_old_install(old, data) == 4
 
 
@@ -91,6 +92,32 @@ def test_config_keeps_the_users_values_and_takes_new_defaults(old, tmp_path):
     cfg = json.loads((data / "config.json").read_text())
     assert cfg["known_boards"] == {"F1": "follower"} and cfg["idle_after_s"] == 60
     assert cfg["loop_hz"] == 50 and cfg["new_key"] == 1
+
+
+def test_hand_edits_survive_starts_and_updates(tmp_path):
+    res, data = tmp_path / "res", tmp_path / "data"
+    v1 = {"loop_hz": 50, "speed": 1, "leader_map": [{"scale": 1}, {"scale": 1}], "gone": 1}
+    write(res / "config.json", v1)
+    ud.prepare_config(res, data)
+    cfg = json.loads((data / "config.json").read_text())
+    cfg["leader_map"][0]["scale"] = -1
+    cfg["speed"] = 7
+    write(data / "config.json", cfg)
+    ud.prepare_config(res, data)
+    assert json.loads((data / "config.json").read_text()) == cfg
+    write(res / "config.json", {"loop_hz": 60, "speed": 2, "new": 3,
+                                "leader_map": [{"scale": 1}, {"scale": 2}]})
+    for _ in range(2):
+        ud.prepare_config(res, data)
+        got = json.loads((data / "config.json").read_text())
+        assert got["loop_hz"] == 60 and got["speed"] == 7 and got["new"] == 3 and "gone" not in got
+        assert got["leader_map"] == [{"scale": -1}, {"scale": 2}]
+
+
+def test_documented_edits_come_from_the_old_install(tmp_path):
+    new = {"joints": [{"id": 1, "dir": 1}], "load_autofreeze": False, "leader_map": [], "x": 1}
+    old = {"joints": [{"id": 1, "dir": -1}], "load_autofreeze": True, "leader_map": [{}], "x": 0}
+    assert ud.documented_edits(old, new) == {**old, "x": 1}
 
 
 def test_unreadable_config_is_kept_aside(tmp_path):

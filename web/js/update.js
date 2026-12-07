@@ -86,7 +86,7 @@ async function followDesktop() {
     await new Promise((r) => setTimeout(r, 400));
     const st = await getStatus();
     if (!st || !dialog.dataset.busy) continue;
-    if (!st.applying && st.error) failed(st.error);
+    if (!st.applying && st.error) failed(`${st.error} You can try again.`);
     else if (st.progress != null) msg.textContent = st.progress < 100 ? `Downloading: ${st.progress}%` : 'ArmLab closes now, updates and opens again.';
   }
 }

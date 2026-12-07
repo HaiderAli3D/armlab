@@ -60,6 +60,7 @@ class DesktopUpdater(Updater):
         self.base = base_url or os.environ.get("ARMLAB_UPDATE_BASE") or BASE_URL
         self.install = None
         self.progress: int | None = None
+        self._stop = threading.Event()
         super().__init__(root, fetch=self._fetch)
         self.build = build_number(self.version)
 
@@ -91,14 +92,30 @@ class DesktopUpdater(Updater):
             if self.applying:
                 return {"ok": True}
             self.applying, self.error, self.progress = True, None, 0
+            self._stop.clear()
+        # A daemon thread of its own: the server waits for its worker threads when it stops, and
+        # quitting must not wait for a download. The page follows status().
+        threading.Thread(target=self._run, args=(exit_after_s,), name="update", daemon=True).start()
+        return {"ok": True}
+
+    def cancel(self) -> None:
+        """ArmLab is closing for another reason."""
+        self._stop.set()
+
+    def _run(self, exit_after_s: float) -> None:
         try:
+            self.check()                 # the build we know of may have been replaced since
+            rel = self.remote
+            if rel["build"] <= self.build:
+                raise RuntimeError("there is no newer version any more")
             path = self._download(rel)
         except Exception as e:
             self._finish(f"Update failed: {e}")
-            return {"ok": False, "error": self.error}
-        # after this reply reached the page: the close question is shown there
-        threading.Timer(exit_after_s, self._install, args=(path,)).start()
-        return {"ok": True}
+            return
+        if self._stop.wait(exit_after_s):
+            self._finish("The update was cancelled.")
+            return
+        self._install(path)
 
     def _finish(self, error: str | None) -> None:
         with self._lock:
@@ -116,6 +133,8 @@ class DesktopUpdater(Updater):
         digest, got = hashlib.sha256(), 0
         with _open(self.base + rel["file"], 60) as r, open(path, "wb") as f:
             while chunk := r.read(1 << 16):
+                if self._stop.is_set():
+                    raise RuntimeError("cancelled")
                 got += len(chunk)
                 if got > rel["size"]:
                     break

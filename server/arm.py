@@ -17,6 +17,7 @@ from __future__ import annotations
 import copy
 import math
 import queue
+import sys
 import threading
 import time
 from collections import deque
@@ -97,6 +98,16 @@ RETRY_S = 2.0                  # FAULT auto-retry period (when auto_retry is on)
 FULL_CHECK_S = 10.0            # a retry re-runs the full bus check at least this often
 
 
+def awake_clock() -> float:
+    """Seconds including the time the computer slept (time.monotonic stops in sleep on a Mac and
+    on Linux). Only for noticing a gap: never mix it with time.monotonic values."""
+    if sys.platform == "darwin":
+        return time.clock_gettime(time.CLOCK_MONOTONIC)
+    if hasattr(time, "CLOCK_BOOTTIME"):
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+    return time.monotonic()
+
+
 SLEEP_GAP_S = 1.0    # a control cycle this late while moving: stop instead of carrying on
 
 
@@ -106,6 +117,8 @@ class Arm:
         self.bus = bus
         self.cfg = config
         self.clock = clock
+        self._gap_clock = awake_clock if clock is time.monotonic else clock
+        self._last_awake: float | None = None
         self._player_factory = player_factory
         joints = config["joints"]
         self.ids = [int(j["id"]) for j in joints]
@@ -345,6 +358,7 @@ class Arm:
         confirm it (no answer counts as still powered)."""
         def go():
             self._do_relax()
+            self.maybe_powered = True            # until every motor has said otherwise
             bad = []
             for k, sid in enumerate(self.ids):
                 for _ in range(3):
@@ -539,12 +553,11 @@ class Arm:
             from .motor_setup import relax_all
             try:
                 relax_all(self.bus)
-                for sid in self.ids:
-                    self._w(sid, "Torque_Enable", 0)
+                if all([self._w(sid, "Torque_Enable", 0) for sid in self.ids]):
+                    self.maybe_powered = False
             except OSError:
                 pass
             self.torque = [0] * N
-            self.maybe_powered = False
             hold = getattr(self.bus, "set_drift_hold", None)
             if hold:
                 hold(True)
@@ -1052,15 +1065,18 @@ class Arm:
         # Prefer damping (2: joints move by hand but don't drop). Verify by read-back; any
         # servo that didn't take it falls back to plain torque-off.
         damping = True
+        self.maybe_powered, silent = True, False
         for k, sid in enumerate(self.ids):
             self._w(sid, "Torque_Enable", 2)
             if self._r(sid, "Torque_Enable") == 2:
                 self.torque[k] = 2
             else:
                 damping = False
-                self._w(sid, "Torque_Enable", 0)
+                if not (self._w(sid, "Torque_Enable", 0)
+                        or self._r(sid, "Torque_Enable") in (0, 2)):
+                    silent = True            # this motor may still be on
                 self.torque[k] = 0
-        self.maybe_powered = False
+        self.maybe_powered = silent
         self.alerts = []   # deliberate relax/teach/calibrate: old auto-freeze reasons are stale
         self.state = state
         self._emit("relax", "Relaxed (damping)" if damping else "Relaxed", {"damping": damping})
@@ -1159,14 +1175,17 @@ class Arm:
         now = self.clock()
         gap = 0.0 if self._last_cycle is None else now - self._last_cycle
         dt = max(0.0, min(0.1, gap))
-        slept = gap - self._job_s > SLEEP_GAP_S
+        awake = self._gap_clock()
+        slept = (self._last_awake is not None
+                 and awake - self._last_awake - self._job_s > SLEEP_GAP_S)
+        self._last_awake = awake
         self._last_cycle = now
         if slept and self.state in ("MOVING", "PLAYING", "TELEOP"):
             # The laptop slept (or the program hung): never carry on moving by surprise.
-            self._run_cmd(lambda: self._do_freeze("Stopped: the computer was asleep or too busy"), None)
-        t = self.clock()
+            self._run_cmd(self._freeze_after_gap, None)
+        t = self._gap_clock()
         self._run_queued()
-        self._job_s = self.clock() - t       # time spent in commands is not a gap (see `slept`)
+        self._job_s = self._gap_clock() - t       # time spent in commands is not a gap (see `slept`)
         if (self.state == "FAULT" and self.auto_retry and not self.wrong_role
                 and (self._last_try is None or now - self._last_try >= RETRY_S)):
             self._retry_connect()
@@ -1181,6 +1200,14 @@ class Arm:
             except OSError as e:
                 self._fault(e)
         self._publish()
+
+    def _freeze_after_gap(self) -> None:
+        """The motors kept going to their last goal meanwhile: hold where the arm is NOW (a joint
+        that does not answer keeps its last goal), never where it was before the gap."""
+        with self._lock:
+            self.raw = [None] * N
+        self._read_state()
+        self._do_freeze("Stopped: the computer was asleep or too busy")
 
     def _safety(self, now: float) -> None:
         timeout = float(self.cfg.get("heartbeat_timeout_s", 0.3))

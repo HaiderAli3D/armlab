@@ -19,6 +19,7 @@ function start() {
   let box = null;
   let boxEsc = null;       // what Esc answers
   let focusBefore = null;
+  const dropped = new Set();   // questions the window gave up on (it asked natively instead)
 
   function stopJogs() {
     ctx()?.keys?.stopAllJog?.();
@@ -38,6 +39,7 @@ function start() {
   // buttons: [value or function, label, class]; the first one has the focus. Enter presses only
   // the focused button; Esc answers `esc` (keys.js also freezes), Space only freezes.
   function showBox({ id = null, title, body = [], buttons = [], esc = null, busy = false }) {
+    if (dropped.has(id)) return false;
     stopJogs();
     closeBox();
     openId = id;
@@ -90,6 +92,11 @@ function start() {
   window.armlabDesktop = {
     ping: () => !!ctx()?.store?.connected,
     isOpen: (id) => openId === id,
+    dismiss(id) {
+      dropped.add(id);
+      if (openId === id) { openId = null; closeBox(); }
+      return true;
+    },
     stopJogs,
     get dialogOpen() { return !!box; },
     toast(text, kind) { if (!ctx()?.ui) return false; ctx().ui.toast(text, kind); return true; },

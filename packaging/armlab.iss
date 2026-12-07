@@ -125,10 +125,20 @@ begin
   Result := '';
   Preparing := True;
   Dir := ExpandConstant('{app}\');
+  { an earlier setup was cut off half way: start from the version it had set aside }
+  if DirExists(Old('_internal')) and not DirExists(Dir + '_internal') then
+  begin
+    RenameFile(Old('_internal'), Dir + '_internal');
+    if FileExists(Old('{#Exe}')) then
+    begin
+      DeleteFile(Dir + '{#Exe}');
+      RenameFile(Old('{#Exe}'), Dir + '{#Exe}');
+    end;
+  end;
   if not FileExists(Dir + '{#Exe}') then exit;
   DelTree(Old('_internal'), True, True, True);
   DeleteFile(Old('{#Exe}'));
-  if not RenameFile(Dir + '_internal', Old('_internal')) then
+  if DirExists(Dir + '_internal') and not RenameFile(Dir + '_internal', Old('_internal')) then
     Result := 'ArmLab''s files are in use. Close ArmLab and try again.'
   else
   begin
@@ -188,8 +198,7 @@ var
   Data: String;
 begin
   if CurUninstallStep <> usPostUninstall then exit;
-  Data := GetEnv('ARMLAB_DATA_DIR');
-  if Data = '' then Data := ExpandConstant('{localappdata}\ArmLabData');
+  Data := ExpandConstant('{localappdata}\ArmLabData');
   if not DirExists(Data) then exit;
   DelTree(Data + '\webview', True, True, True);
   DelTree(Data + '\logs', True, True, True);

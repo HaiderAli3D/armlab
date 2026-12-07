@@ -81,9 +81,8 @@ def test_update_is_downloaded_checked_and_started(updater, site):
 def test_a_damaged_download_is_never_started(updater, site, over):
     site(6, **over)
     updater.check()
-    res = updater.apply(0)
-    assert not res["ok"] and "damaged" in res["error"]
-    time.sleep(0.1)
+    assert updater.apply(0)["ok"]
+    assert wait_for(lambda: "damaged" in (updater.status()["error"] or ""))
     assert not updater.started and not updater.status()["applying"]
 
 
@@ -91,7 +90,8 @@ def test_lost_connection_then_again(updater, site):
     site(6)
     updater.check()
     (site.dir / "ArmLab-Update-6.exe").rename(site.dir / "gone")
-    assert not updater.apply(0)["ok"]
+    updater.apply(0)
+    assert wait_for(lambda: updater.status()["error"])
     (site.dir / "gone").rename(site.dir / "ArmLab-Update-6.exe")
     assert updater.apply(0)["ok"] and wait_for(lambda: updater.started)
 
@@ -103,6 +103,26 @@ def test_staying_in_armlab_cancels_the_update(updater, site):
     assert updater.apply(0)["ok"]
     assert wait_for(lambda: not updater.status()["applying"])
     assert "cancelled" in updater.status()["error"] and updater.status()["available"]
+
+
+def test_a_replaced_build_is_looked_up_again(updater, site):
+    site(6)
+    updater.check()
+    (site.dir / "ArmLab-Update-6.exe").unlink()
+    site(8)
+    updater.apply(0)
+    assert wait_for(lambda: updater.started == [EXE])
+
+
+def test_quitting_stops_a_download(updater, site, monkeypatch):
+    site(6)
+    updater.check()
+    real = updater._download
+    monkeypatch.setattr(updater, "_download", lambda rel: (updater.cancel(), real(rel))[1])
+    t = time.monotonic()
+    assert updater.apply(5)["ok"] and time.monotonic() - t < 1
+    assert wait_for(lambda: not updater.status()["applying"])
+    assert not updater.started
 
 
 def test_offline_and_development_copies(updater, tmp_path, site):

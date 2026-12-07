@@ -16,6 +16,7 @@ from webview.menu import Menu, MenuAction, MenuSeparator
 from desktop.closing import CloseFlow
 from desktop.updater import start_setup
 from server import filesio
+from server import tricks as tr
 
 GUIDE_URL = "https://github.com/HaiderAli3D/armlab/blob/main/docs/GUIDE.md"
 JSON_TYPES = ("ArmLab files (*.json)",)
@@ -55,6 +56,9 @@ class Desktop:
         self._page = threading.Event()
         self._reloads: list[float] = []
         self._file_job = threading.Lock()
+        self._leave = threading.Lock()  # held by the one close() in progress, kept once leaving
+        self._holds = 0                 # menus and dialogs that have the keyboard
+        self._holds_lock = threading.Lock()
         self._ending = False
         self._log_off = False           # Windows is asking right now whether it may log off
 
@@ -169,7 +173,11 @@ class Desktop:
             MessageBox.Show(self.win.native, text, "ArmLab", MessageBoxButtons.OK,
                             MessageBoxIcon.Information)
             return True
-        return bool(self.gui(go))
+        self._hold_input()
+        try:
+            return bool(self.gui(go))
+        finally:
+            self._release_input()
 
     def _front(self) -> None:
         from System.Windows.Forms import FormWindowState
@@ -238,11 +246,12 @@ class Desktop:
         ev = threading.Event()
         self._answers[qid] = [ev, None]
         try:
-            if self.page(fn, qid, *args) is not True:
+            shown = self.page(fn, qid, *args) is True
+            while shown and not ev.wait(2.0):
+                shown = self.page("isOpen", qid) is True or ev.wait(0.5)
+            if not shown:            # a page that was only slow must not show it later
+                self.page("dismiss", qid, timeout=0.2)
                 return None
-            while not ev.wait(2.0):
-                if self.page("isOpen", qid) is not True and not ev.wait(0.5):
-                    return None
             return self._answers[qid][1]
         finally:
             del self._answers[qid]
@@ -254,7 +263,6 @@ class Desktop:
             slot[0].set()
 
     def on_page_ready(self) -> None:
-        self.lab.jog_block = False
         self._page.set()
 
     # ------------------------------------------------------------------ safety hooks
@@ -263,15 +271,25 @@ class Desktop:
         if is_open:
             self._hold_input()
         else:
-            threading.Thread(target=self._release_input, daemon=True).start()
+            self._release_input()
 
     def _hold_input(self) -> None:
-        self.lab.jog_block = True
+        """Every hold needs one _release_input(); a menu and the dialog it opens overlap."""
+        with self._holds_lock:
+            self._holds += 1
+            self.lab.jog_block = True
         self.lab.stop_jogs()
 
     def _release_input(self) -> None:
-        if self.page("stopJogs") is True:      # else: blocked until the page is back (ready)
-            self.lab.jog_block = False
+        """Give the keyboard back once the page has forgotten every held key (in the background:
+        a page that is slow or reloading is asked again)."""
+        def go():
+            while self.page("stopJogs") is not True and self.server.alive:
+                time.sleep(1.0)
+            with self._holds_lock:
+                self._holds -= 1
+                self.lab.jog_block = self._holds > 0
+        threading.Thread(target=go, name="release-input", daemon=True).start()
 
     def freeze(self) -> None:
         self.lab.stop_jogs()
@@ -321,6 +339,7 @@ class Desktop:
     def _session_ends(self) -> None:
         """Windows logs off or shuts down: stop, keep holding, finish motor writes, go. (The
         log-off can still be cancelled by another program, so the server stops in FormClosed.)"""
+        self.lab.updater.cancel()
         if not self.lab.quiet():
             ctypes.windll.user32.ShutdownBlockReasonCreate(
                 ctypes.c_void_p(self.win.native.Handle.ToInt64()),
@@ -333,15 +352,18 @@ class Desktop:
     def close(self, purpose: str = "quit", then=None) -> bool:
         """The whole way out, on a worker thread. ``then()`` runs once the server has stopped.
         False: ArmLab stays open."""
-        if self.approved:
-            return False
+        if not self._leave.acquire(blocking=False):
+            return False                 # already being asked, or already on the way out
         try:
-            if not self.flow.run(purpose):
-                return False
+            going = self.flow.run(purpose)
         except Exception as e:
             print(f"[desktop] closing: {e!r}")
-            if not self.quit_anyway():
-                return False
+            going = self.quit_anyway()
+        if not going:
+            self._leave.release()
+            return False
+        if purpose != "update":
+            self.lab.updater.cancel()
         self.page("busy", "Closing ArmLab.", timeout=0.5)
         clean = self.server.stop()
         problems = list(self.lab.exit_problems)
@@ -350,9 +372,15 @@ class Desktop:
         if problems:
             self.native_box("\n\n".join(problems))
         self.approved = True
-        if then:
-            then()
-        self.win.destroy()
+        try:
+            if then:
+                then()
+        except Exception as e:
+            print(f"[desktop] after closing: {e!r}")
+            self.native_box("The update could not be started. ArmLab closes now; start it again to "
+                            "use the version you have. An arm that was holding is still holding.")
+        finally:
+            self.win.destroy()
         return True
 
     def _install_update(self, path: Path) -> bool:
@@ -388,7 +416,7 @@ class Desktop:
     # ------------------------------------------------------------------ menu actions
     def action(self, name: str) -> None:
         fn = getattr(self, f"do_{name}", None)
-        if fn is None or (self.flow.running and name != "freeze"):
+        if fn is None or (self._leave.locked() and name != "freeze"):
             return
 
         def go():
@@ -463,6 +491,7 @@ class Desktop:
             if path is None:
                 return
             t = filesio.read_trick(path)
+            t["id"] = tr.free_id(t["id"], self.lab.tricks)
             if any(x["id"] == t["id"] and not x.get("builtin") for x in self.lab.tricks):
                 if not self._confirm("Replace this trick?", "You already have a trick called "
                                      f"\"{t['name']}\". Importing replaces it.", "Replace"):
