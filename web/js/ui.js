@@ -621,7 +621,7 @@ export function createUI(ctx) {
     cycleTab,
     onTab(fn) { tabFns.add(fn); return () => tabFns.delete(fn); },
     get tab() { return tab; },
-    get modalOpen() { return modalOpen; },
+    get modalOpen() { return modalOpen || !$('updateDialog').hidden; },
     render,
     setConnection,
     onPair,

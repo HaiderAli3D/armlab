@@ -156,12 +156,6 @@
       <div class="twin-focus" aria-hidden="true"></div>
       <div class="stage-loading" id="stageLoading"><span class="spinner"></span>Loading 3D model…</div>
 
-      <div class="update-bar" id="updateBar" role="status" hidden>
-        <div class="banner-text"><b id="updateTitle">A new ArmLab is ready</b><span id="updateMsg"></span></div>
-        <button class="btn btn-small" id="updateBtn">Update now</button>
-        <button class="btn btn-small btn-ghost" id="updateLater" aria-label="Later">Later</button>
-      </div>
-
       <div class="banner" id="banner" hidden>
         <svg class="ic" id="bannerIcon"><use href="#i-stop"/></svg>
         <div class="banner-text"><b id="bannerTitle"></b><span id="bannerMsg"></span></div>
@@ -238,6 +232,19 @@
       <div class="modal-actions">
         <button class="btn btn-ghost" id="modalCancel">Cancel</button>
         <button class="btn btn-primary" id="modalOk">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- "A new ArmLab is ready" (js/update.js) -->
+  <div class="modal-backdrop" id="updateDialog" hidden>
+    <div class="modal update-card" id="updateCard" role="alertdialog" aria-modal="true" aria-labelledby="updateTitle" aria-describedby="updateMsg" tabindex="-1">
+      <h2 id="updateTitle">A new ArmLab is ready</h2>
+      <p id="updateMsg" aria-live="polite"></p>
+      <span class="spinner" aria-hidden="true"></span>
+      <div class="modal-actions">
+        <button class="btn btn-primary" id="updateBtn">Update now</button>
+        <button class="btn btn-ghost" id="updateLater">Later</button>
       </div>
     </div>
   </div>
