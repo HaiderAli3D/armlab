@@ -34,7 +34,8 @@ SKIP_DIR_NAMES = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", 
 SKIP_DIRS = {"server/tests", "docs", "installer", "tools", "dist", ".github", ".githooks"}
 # Dev launchers: start.bat needs a system Python; ArmLab.exe (built from launcher.py)
 # is a 36 MB Windows-only bundle. The installer makes its own launchers instead.
-SKIP_FILES = {"start.bat", "ArmLab.exe", "launcher.py", ".gitignore", ".gitattributes"}
+SKIP_FILES = {"start.bat", "ArmLab.exe", "launcher.py", ".gitignore", ".gitattributes",
+              "CLAUDE.md"}
 # Folders whose contents belong to the user: ship them empty.
 EMPTY_DIRS = ["calibration", "tricks/user"]
 
