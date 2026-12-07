@@ -23,6 +23,58 @@ JSON_TYPES = ("ArmLab files (*.json)",)
 PAGE_S = 3.0                # a page that does not answer within this is treated as hung
 
 
+def dark_menu(strip) -> None:
+    """Paint the native menu bar in the page's colours (web/styles.css). WinForms only has a light
+    one. Windows' high contrast themes keep their own colours."""
+    from System.Drawing import ColorTranslator, Pen, Rectangle, SolidBrush
+    from System.Windows.Forms import SystemInformation, ToolStripProfessionalRenderer
+    if SystemInformation.HighContrast:
+        return
+    colour = ColorTranslator.FromHtml
+    bar, drop = SolidBrush(colour("#0b0c0e")), SolidBrush(colour("#1e1f24"))
+    hover, line = SolidBrush(colour("#34363d")), Pen(colour("#3a3c43"))
+    text = colour("#e2e4e8")
+
+    def fill(_s, e):
+        e.Graphics.FillRectangle(drop if e.ToolStrip.IsDropDown else bar, e.AffectedBounds)
+
+    def border(_s, e):
+        if e.ToolStrip.IsDropDown:
+            e.Graphics.FillRectangle(drop, e.ConnectedArea)     # a light strip under the title
+            e.Graphics.DrawRectangle(line, Rectangle(0, 0, e.ToolStrip.Width - 1,
+                                                     e.ToolStrip.Height - 1))
+        else:
+            e.Graphics.FillRectangle(bar, Rectangle(0, e.ToolStrip.Height - 2,
+                                                    e.ToolStrip.Width, 2))
+
+    def item(_s, e):
+        on = e.Item.Selected or e.Item.Pressed
+        base = drop if e.Item.IsOnDropDown else bar
+        inset = 2 if e.Item.IsOnDropDown else 0
+        e.Graphics.FillRectangle(base, Rectangle(0, 0, e.Item.Width, e.Item.Height))
+        if on:
+            e.Graphics.FillRectangle(hover, Rectangle(inset, 0, e.Item.Width - 2 * inset,
+                                                      e.Item.Height))
+
+    def separator(_s, e):
+        y = e.Item.Height // 2
+        e.Graphics.FillRectangle(drop, Rectangle(0, 0, e.Item.Width, e.Item.Height))
+        e.Graphics.DrawLine(line, 8, y, e.Item.Width - 8, y)
+
+    r = ToolStripProfessionalRenderer()
+    r.RenderToolStripBackground += fill
+    r.RenderImageMargin += fill
+    r.RenderToolStripBorder += border
+    r.RenderMenuItemBackground += item
+    r.RenderSeparator += separator
+    strip.Renderer = r
+    for top in strip.Items:
+        top.ForeColor = text
+        top.DropDown.Renderer = r
+        for it in top.DropDownItems:
+            it.ForeColor = text
+
+
 class Api:
     """What the page may call (window.pywebview.api). Never takes a file path."""
 
@@ -110,6 +162,9 @@ class Desktop:
                     for it in top.DropDownItems:
                         if "\t" in (it.Text or ""):
                             it.Text, it.ShortcutKeyDisplayString = it.Text.split("\t")
+                dark_menu(c)
+        form.is_dark_theme = lambda: True        # the title bar too, also when Windows is light
+        form.update_title_bar_theme()
         self._watch_log_off(form)
         self._restore_bounds(form)
 

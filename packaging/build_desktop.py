@@ -65,11 +65,13 @@ def webview2() -> Path:
             shutil.copyfileobj(r, f)
         tmp.replace(path)
     # we hand this program to other people: it must be Microsoft's
+    # (without PSModulePath: started from PowerShell 7, as on GitHub, 5.1 finds the wrong modules)
+    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
     out = subprocess.run(
         ["powershell", "-NoProfile", "-Command",
          "$s = Get-AuthenticodeSignature -LiteralPath $env:FILE; "
          "\"$($s.Status)|$($s.SignerCertificate.Subject)\""],
-        env={**os.environ, "FILE": str(path)}, capture_output=True, text=True, check=True).stdout
+        env={**env, "FILE": str(path)}, capture_output=True, text=True, check=True).stdout
     if not out.startswith("Valid|") or "O=Microsoft Corporation" not in out:
         path.unlink()
         raise SystemExit(f"the WebView2 installer is not signed by Microsoft: {out}")
