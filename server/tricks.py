@@ -120,7 +120,7 @@ def load_tricks(tricks_dir) -> list[dict]:
         for f in sorted(ud.glob("*.json")):
             try:
                 t = validate_trick(json.loads(f.read_text(encoding="utf-8")))
-            except (ValueError, OSError, json.JSONDecodeError) as e:
+            except (ValueError, TypeError, OverflowError, RecursionError, OSError) as e:
                 print(f"[tricks] skipping {f.name}: {e}")
                 continue
             t["builtin"] = False

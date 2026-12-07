@@ -97,6 +97,7 @@ class Leader:
         self.ids = [int(j["id"]) for j in config["joints"]]
         self._lock = threading.RLock()
         self._q: queue.Queue = queue.Queue()
+        self._jobs = 0                  # commands queued or running (see busy)
         self._thread: threading.Thread | None = None
         self._running = False
         self.lim = [(0, 4095)] * N
@@ -142,7 +143,7 @@ class Leader:
         """Stop the thread and close the bus (no register writes)."""
         self._running = False
         if self._thread is not None and self._thread is not threading.current_thread():
-            self._thread.join(timeout=2.0)
+            self._thread.join(timeout=10.0 if self.busy else 2.0)   # let a motor write finish
         self._thread = None
         try:
             self.bus.close()
@@ -171,14 +172,44 @@ class Leader:
                 nxt = time.perf_counter()
 
     # ------------------------------------------------------------------ commands
-    def _submit(self, fn: Callable, timeout: float | None = 5.0):
+    def _submit(self, fn: Callable, timeout: float | None = 5.0, keep: bool = False):
+        """As Arm._submit: timed out and not started = dropped, unless ``keep``."""
         if self._thread is None or threading.current_thread() is self._thread:
             fut: Future = Future()
             self._run_cmd(fn, fut)
             return fut.result()
         fut = Future()
+        if keep:
+            fut.set_running_or_notify_cancel()
+        with self._lock:
+            self._jobs += 1
         self._q.put((fn, fut))
-        return fut.result(timeout=timeout)
+        try:
+            return fut.result(timeout=timeout)
+        except TimeoutError:
+            fut.cancel()          # no effect once it runs (or with keep): `busy` tells
+            raise
+
+    @property
+    def busy(self) -> bool:
+        """A command is queued or running on the controller thread (also one whose caller gave
+        up waiting): closing the port now could cut a motor write in half."""
+        with self._lock:
+            return self._jobs > 0
+
+    def _run_queued(self) -> None:
+        while True:
+            try:
+                fn, fut = self._q.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                if fut is None or fut.running() or fut.set_running_or_notify_cancel():
+                    self._run_cmd(fn, fut)
+            finally:
+                if fut is not None:
+                    with self._lock:
+                        self._jobs -= 1
 
     def _run_cmd(self, fn, fut: Future | None) -> None:
         try:
@@ -219,7 +250,7 @@ class Leader:
             except Exception:
                 pass
             self._set_state("DISCONNECTED", None)
-        self._submit(go)
+        self._submit(go, keep=True)
 
     def switch_bus(self, new_bus) -> None:
         """Close the old bus, adopt new_bus and connect (torque 0 only)."""
@@ -236,7 +267,7 @@ class Leader:
                 self._limits_loaded = False
             self.released = False
             self._do_connect()
-        self._submit(go)
+        self._submit(go, keep=True)
 
     def run_exclusive(self, fn: Callable, timeout: float | None = 60.0, motor_setup: bool = False):
         """Run fn(bus) in the leader thread between cycles (calibration), then re-read limits.
@@ -319,7 +350,7 @@ class Leader:
                 self._setup_retry = True
                 self._set_state("NEEDS_SETUP", None,
                                 msg="Leader motors are numbered: build the arm and plug everything in")
-        self._submit(go, timeout=10.0)
+        self._submit(go, timeout=10.0, keep=True)
 
     def set_setup_summary(self, res: dict | None) -> None:
         with self._lock:
@@ -338,7 +369,7 @@ class Leader:
                 self._load_limits()
                 if self.state == "CALIBRATING":
                     self._set_state("LIVE", None)
-        self._submit(go)
+        self._submit(go, keep=not on)
 
     def drain_events(self) -> list[dict]:
         out = []
@@ -550,12 +581,7 @@ class Leader:
 
     def tick(self) -> None:
         """One cycle: queued commands, then a status read (or a connect retry every 2 s)."""
-        while True:
-            try:
-                fn, fut = self._q.get_nowait()
-            except queue.Empty:
-                break
-            self._run_cmd(fn, fut)
+        self._run_queued()
         if self.state == "NEEDS_SETUP" and self._setup_retry and not self.released:
             # Numbered but not all plugged in yet: a cheap ping of ids 1..6 every 2 s.
             now = self.clock()

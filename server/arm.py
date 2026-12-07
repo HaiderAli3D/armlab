@@ -97,6 +97,9 @@ RETRY_S = 2.0                  # FAULT auto-retry period (when auto_retry is on)
 FULL_CHECK_S = 10.0            # a retry re-runs the full bus check at least this often
 
 
+SLEEP_GAP_S = 1.0    # a control cycle this late while moving: stop instead of carrying on
+
+
 class Arm:
     def __init__(self, bus, config: dict, clock: Callable[[], float] = time.monotonic,
                  player_factory: Callable[..., PlayerLike] | None = None):
@@ -112,6 +115,7 @@ class Arm:
 
         self._lock = threading.RLock()
         self._q: queue.Queue = queue.Queue()
+        self._jobs = 0                   # commands queued or running (see busy)
         self._thread: threading.Thread | None = None
         self._running = False
 
@@ -127,6 +131,10 @@ class Arm:
         self.current_ma = [0.0] * N
         self.moving = [False] * N
         self.torque = [0] * N            # last value written / read back per servo
+        # The motors may still hold the arm up, as far as we know: stays True through a fault or
+        # an unplugged USB cable (torque outlives both), until a relax or a fresh read says no.
+        self.maybe_powered = False
+        self.arm_block: str | None = None  # why torque-on is refused (app.py: limits not restored)
         # control state
         self.state = "DISCONNECTED"
         self.cmd: list[float] = [2048.0] * N       # commanded target (raw, float)
@@ -155,6 +163,7 @@ class Arm:
         self.full_turn = [bool(j.get("full_turn", False)) for j in joints]
         self.last_jog = clock()           # last jog message: the jog watchdog's own heartbeat
         self._last_cycle: float | None = None
+        self._job_s = 0.0
         self._t0 = clock()
         self._events: deque = deque(maxlen=200)
         self.on_event: Callable[[dict], None] | None = None   # called from the loop thread
@@ -195,12 +204,12 @@ class Arm:
         """Stop the loop. Freezes (holds) or relaxes first, then closes the bus."""
         try:
             self._submit(self._do_relax if relax else (lambda: self._do_freeze(None, quiet=True)),
-                         timeout=2.0)
+                         timeout=2.0, keep=not relax)
         except Exception:
             pass
         self._running = False
         if self._thread is not None and self._thread is not threading.current_thread():
-            self._thread.join(timeout=2.0)
+            self._thread.join(timeout=10.0 if self.busy else 2.0)   # let a motor write finish
         self._thread = None
         try:
             self.bus.close()
@@ -221,16 +230,47 @@ class Arm:
                 nxt = time.perf_counter()
 
     # ============================================================================ commands
-    def _submit(self, fn: Callable, timeout: float | None = 2.0):
+    def _submit(self, fn: Callable, timeout: float | None = 2.0, keep: bool = False):
         """Run fn inside the controller thread and return its result (re-raising errors).
+        On timeout a command that has not started is dropped, so a relax / arm / move reported as
+        failed never happens later. ``keep``: stops and clean-ups, which must still run.
         With no loop thread (tests, or before start()) the caller acts as the controller."""
         if self._thread is None or threading.current_thread() is self._thread:
             fut: Future = Future()
             self._run_cmd(fn, fut)
             return fut.result()
         fut = Future()
+        if keep:
+            fut.set_running_or_notify_cancel()
+        with self._lock:
+            self._jobs += 1
         self._q.put((fn, fut))
-        return fut.result(timeout=timeout)
+        try:
+            return fut.result(timeout=timeout)
+        except TimeoutError:
+            fut.cancel()          # no effect once it runs (or with keep): `busy` tells
+            raise
+
+    @property
+    def busy(self) -> bool:
+        """A command is queued or running on the controller thread (also one whose caller gave
+        up waiting): closing the port now could cut a motor write in half."""
+        with self._lock:
+            return self._jobs > 0
+
+    def _run_queued(self) -> None:
+        while True:
+            try:
+                fn, fut = self._q.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                if fut is None or fut.running() or fut.set_running_or_notify_cancel():
+                    self._run_cmd(fn, fut)
+            finally:
+                if fut is not None:
+                    with self._lock:
+                        self._jobs -= 1
 
     def _run_cmd(self, fn, fut: Future | None) -> None:
         try:
@@ -293,12 +333,30 @@ class Arm:
 
     def freeze(self) -> None:
         try:
-            self._submit(lambda: self._do_freeze("Frozen"))
+            self._submit(lambda: self._do_freeze("Frozen"), keep=True)
         except TimeoutError:
             pass
 
     def relax(self) -> None:
         self._submit(self._do_relax)
+
+    def relax_confirmed(self, timeout: float = 6.0) -> None:
+        """Relax and read it back from all six motors. ArmError names every joint that did not
+        confirm it (no answer counts as still powered)."""
+        def go():
+            self._do_relax()
+            bad = []
+            for k, sid in enumerate(self.ids):
+                for _ in range(3):
+                    if self._r(sid, "Torque_Enable") in (0, 2):
+                        break
+                    self._w(sid, "Torque_Enable", 0)
+                else:
+                    bad.append(self.names[k])
+            self.maybe_powered = bool(bad)
+            if bad:
+                raise ArmError(f"Still powered or not answering: {', '.join(bad)}")
+        self._submit(go, timeout=timeout)
 
     def arm(self, confirm: bool = True) -> dict:
         """Torque on. ``confirm`` is accepted for compatibility and ignored: arming never asks
@@ -322,7 +380,7 @@ class Arm:
         self._submit(go)
 
     def stop_play(self) -> None:
-        self._submit(lambda: self._do_freeze(None, quiet=True, tele_reason="stop"))
+        self._submit(lambda: self._do_freeze(None, quiet=True, tele_reason="stop"), keep=True)
 
     # ---- teleop (PROTOCOL.md "Leader arm")
     def teleop_start(self, leader) -> dict:
@@ -335,7 +393,7 @@ class Arm:
                 self._end_teleop(reason)
                 self.cmd = [self.clamp_raw(k, c) for k, c in enumerate(self.cmd)]
             return {}
-        return self._submit(go)
+        return self._submit(go, keep=True)
 
     def record_start(self) -> None:
         def go():
@@ -376,7 +434,7 @@ class Arm:
                 pass
             self.bus = bus
             self._do_connect()
-        self._submit(go, timeout=10.0)
+        self._submit(go, timeout=10.0, keep=True)
 
     def attach(self, bus) -> None:
         """A follower board was plugged in: adopt this (freshly made) bus and connect."""
@@ -422,7 +480,7 @@ class Arm:
             self._last_missing = None
             self._last_scan = None
             self.state = "ABSENT"
-        self._submit(go, timeout=10.0)
+        self._submit(go, timeout=10.0, keep=True)
 
     def teach_start(self) -> None:
         """Relax and enter TEACH (move the arm by hand, read poses with pose())."""
@@ -441,7 +499,7 @@ class Arm:
                 self._load_limits()
                 if self.state == "CALIBRATING":
                     self.state = "RELAXED"
-        self._submit(go)
+        self._submit(go, keep=not on)
 
     def run_exclusive(self, fn: Callable, timeout: float | None = 60.0):
         """Run fn(bus) inside the loop thread between cycles (for calibration) and return its
@@ -484,6 +542,7 @@ class Arm:
             except OSError:
                 pass
             self.torque = [0] * N
+            self.maybe_powered = False
             hold = getattr(self.bus, "set_drift_hold", None)
             if hold:
                 hold(True)
@@ -521,7 +580,7 @@ class Arm:
                 self.state = "NEEDS_SETUP"
                 self._emit("fault", "Arm motors are numbered: build the arm and plug everything in",
                            {"setup": True, "error": None})
-        self._submit(go, timeout=10.0)
+        self._submit(go, timeout=10.0, keep=True)
 
     def set_setup_summary(self, res: dict | None) -> None:
         """Store a fresh scan result while NEEDS_SETUP (lock only)."""
@@ -789,6 +848,7 @@ class Arm:
             raise OSError("could not read positions")
         torques = [self._r(sid, "Torque_Enable") for sid in self.ids]
         self.torque = [t or 0 for t in torques]
+        self.maybe_powered = any(t not in (0, 2) for t in torques)
         if any(t == 1 for t in torques):
             # Torque was already on (app restarted while holding): do NOT drop the arm.
             # Hold in place safely (re-arm style) and defer the EEPROM config to the next arm().
@@ -998,6 +1058,7 @@ class Arm:
                 damping = False
                 self._w(sid, "Torque_Enable", 0)
                 self.torque[k] = 0
+        self.maybe_powered = False
         self.alerts = []   # deliberate relax/teach/calibrate: old auto-freeze reasons are stale
         self.state = state
         self._emit("relax", "Relaxed (damping)" if damping else "Relaxed", {"damping": damping})
@@ -1011,6 +1072,8 @@ class Arm:
             raise ArmError(f"Can't arm while {self.state.lower()}")
         if self.torque_on:
             return {"needs_confirm": False, "moves": []}
+        if self.arm_block:
+            raise ArmError(self.arm_block)
         self._read_state()   # fresh positions
         moves = []
         for k in range(N):
@@ -1025,6 +1088,7 @@ class Arm:
             self._apply_config()
         goals = self._hold_here_slowly()        # Goal_Position BEFORE torque (invariant 2)
         failed = []
+        self.maybe_powered = True
         for k, sid in enumerate(self.ids):
             # A lost ack doesn't mean the write failed: retry once, then trust a read-back.
             if (self._w(sid, "Torque_Enable", 1) or self._w(sid, "Torque_Enable", 1)
@@ -1091,14 +1155,16 @@ class Arm:
     def tick(self) -> None:
         """One control cycle (the loop thread calls this; tests may call it directly)."""
         now = self.clock()
-        dt = 0.0 if self._last_cycle is None else max(0.0, min(0.1, now - self._last_cycle))
+        gap = 0.0 if self._last_cycle is None else now - self._last_cycle
+        dt = max(0.0, min(0.1, gap))
+        slept = gap - self._job_s > SLEEP_GAP_S
         self._last_cycle = now
-        while True:
-            try:
-                fn, fut = self._q.get_nowait()
-            except queue.Empty:
-                break
-            self._run_cmd(fn, fut)
+        if slept and self.state in ("MOVING", "PLAYING", "TELEOP"):
+            # The laptop slept (or the program hung): never carry on moving by surprise.
+            self._run_cmd(lambda: self._do_freeze("Stopped: the computer was asleep or too busy"), None)
+        t = self.clock()
+        self._run_queued()
+        self._job_s = self.clock() - t       # time spent in commands is not a gap (see `slept`)
         if (self.state == "FAULT" and self.auto_retry and not self.wrong_role
                 and (self._last_try is None or now - self._last_try >= RETRY_S)):
             self._retry_connect()

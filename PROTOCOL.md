@@ -81,6 +81,10 @@ Optional top-level fields (added for the leader): `"interp": "cosine" | "linear"
 6. Only the controller thread touches the bus.
 7. Serial exceptions -> state FAULT, no crash; `reconnect` recovers.
 10. Leader invariants (L1-L6 in "Leader arm") hold: the leader's torque is always 0, and no goal is ever written to it.
+11. A command whose caller timed out before it started is dropped, so a relax / arm / move reported as failed never happens later. Stops and clean-ups (freeze, stop, teleop stop, detach, leaving calibration or motor setup) are never dropped. `busy` on both controllers is true while any command is queued or running.
+12. `Arm.relax_confirmed` counts a motor as relaxed only when Torque_Enable reads back 0 or 2; silence counts as powered. `Arm.maybe_powered` stays true through a fault or an unplugged USB cable.
+13. Calibration survives a crash: before the first motor write of "Set middle", `calibration/interrupted.json` records `{<usb serial>: {"backup", "role"}}`. At the next start that backup is written back as soon as the board is ready; until then torque-on, teleop and a new calibration are refused. The record goes when the wizard ends (done, cancel, revert, clean shutdown). Not kept in the simulator or for boards without a USB serial.
+14. If a control cycle is more than 1 s late while the arm moves (the laptop slept), the arm freezes. Time spent in queued commands does not count. Auto-idle then waits its full delay again.
 
 ## Leader arm
 
