@@ -153,7 +153,8 @@ def test_validate_rejects_bad():
 
 def test_every_builtin_trick_is_valid_stays_in_range_and_idles_loop_cleanly():
     """The shipped tricks: valid, inside the arm's joint ranges, never above the speed limit;
-    an idle animation ends where it starts (it loops) and stays gentle on the big joints."""
+    an idle animation is a cycle: it loops straight from its last pose into its first, without
+    going back to the ready pose, and stays gentle on the big joints."""
     import json
     from pathlib import Path
     root = Path(__file__).resolve().parents[2]
@@ -167,10 +168,13 @@ def test_every_builtin_trick_is_valid_stays_in_range_and_idles_loop_cleanly():
     start = [0, -15, 15, 0, 0, 30]
     for t in builtin:
         validate_trick(t)
-        p = Player(t["keyframes"], start, 100, 15, max_dps=max_dps, max_grip_pps=300,
-                   interp=t.get("interp") or "cosine", lead_in_dps=cfg.get("lead_in_dps"))
+        idle = bool(t.get("idle"))
+        p = Player(t["keyframes"], start, 100, 15, max_dps=max_dps,
+                   max_grip_pps=cfg["max_gripper_speed_pps"],
+                   interp=t.get("interp") or "cosine", lead_in_dps=cfg.get("lead_in_dps"), loop=idle)
         prev, peak_big = start, 0.0
-        while True:
+        n = int((p.duration * 2 + 1) / 0.02) if idle else 100000    # an idle: over the seam twice
+        for _ in range(n):
             pose, _ = p.sample(0.02)
             if pose is None:
                 break
@@ -179,8 +183,12 @@ def test_every_builtin_trick_is_valid_stays_in_range_and_idles_loop_cleanly():
             assert max(step) <= max_dps * 1.02, t["id"]
             peak_big = max(peak_big, *step[:3])
             prev = pose
-        if t.get("idle"):
-            assert all(abs(prev[j] - start[j]) < 0.5 for j in range(6)), t["id"]
+        assert (pose is None) is not idle, t["id"]       # only an idle goes on for ever
+        if idle:
+            k0 = t["keyframes"][0]                       # complete: never "wherever the arm was"
+            assert k0["grip"] is not None and None not in (k0["pose"] or [None]), t["id"]
+            last = p._points[-2]                         # (-1 is the first pose again)
+            assert max(abs(last[j] - start[j]) for j in range(5)) > 1, t["id"]
             assert peak_big <= 230, t["id"]              # base / shoulder / elbow never whip
 
 
@@ -188,3 +196,47 @@ def test_lead_in_speed_is_configurable():
     kf = [{"pose": [90, 0, 0, 0, 0], "grip": 30, "t": 0.1}]
     assert Player(kf, [0] * 6, lead_in_dps=150).duration == pytest.approx(90 / 150)
     assert Player(kf, [0] * 6).duration == pytest.approx(90 / LEAD_IN_DPS)
+
+
+CYCLE = [{"pose": [10, 0, 0, 0, 0], "grip": 30, "t": 0.5},
+         {"pose": [20, 0, 0, 0, 0], "grip": 30, "t": 0.5},
+         {"pose": [0, 0, 0, 0, 0], "grip": 30, "t": 1.0}]
+
+
+def test_loop_goes_from_the_last_keyframe_straight_to_the_first():
+    start = [-40, 0, 0, 0, 0, 30]
+    p = Player(CYCLE, start, 100, 0, loop=True, lead_in_dps=50)
+    lead, cycle = 1.0, 2.0
+    assert p.duration == pytest.approx(lead + cycle)
+    seen = []
+    for _ in range(400):
+        pose, prog = p.sample(0.03)
+        assert pose is not None and 0.0 <= prog <= 1.0
+        seen.append(pose[0])
+    assert min(seen[40:]) >= -1e-9                       # never back to where it started from
+    for i, x in enumerate(seen[40:], 41):                # no time is lost at the seam
+        assert x == pytest.approx(p.pose_at(lead + (i * 0.03 - lead) % cycle)[0], abs=1e-6)
+
+
+def test_linear_loop_keeps_its_speed_over_the_seam():
+    kfs = [{"pose": [x, 0, 0, 0, 0], "grip": 30, "t": 0.5} for x in (5, 10, 5, 0)]
+    p = Player(kfs, [0] * 5 + [30], 100, 0, interp="linear", loop=True)
+    xs = [p.sample(0.02)[0][0] for _ in range(400)]
+    steps = [abs(b - a) for a, b in zip(xs[60:], xs[61:])]
+    assert max(steps) <= 0.2 + 1e-6
+    assert sum(s < 0.15 for s in steps) <= 8             # only where it turns round
+
+
+def test_loop_with_a_tiny_cycle_never_ends_or_overruns():
+    p = Player([{"pose": None, "grip": None, "t": 0}], [1, 2, 3, 4, 5, 40], loop=True)
+    for _ in range(50):
+        assert p.sample(0.1)[0] == pytest.approx([1, 2, 3, 4, 5, 40])
+
+
+def test_ease_out_brings_a_one_shot_linear_trick_to_rest():
+    kfs = [{"pose": [x, 0, 0, 0, 0], "grip": 30, "t": 0.5} for x in (0, 10, 20)]
+    p = Player(kfs, [0] * 5 + [30], interp="linear", ease_out=True, lead_in_min_s=1.0)
+    xs = [s[0][0] for s in run(p, 0.02)]
+    steps = [b - a for a, b in zip(xs, xs[1:])]
+    assert p.duration == pytest.approx(1.0 + 0.5 + 1.0)
+    assert xs[-1] == pytest.approx(20) and steps[-1] < 0.02 and max(steps) <= 0.4 + 1e-6

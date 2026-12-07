@@ -132,7 +132,8 @@ In the **Tricks** tab, the **Idle** group has 27 looping moves that use the whol
 Look about, Sway, Curious, Sleepy, Fidget, Stargaze, Double take, Yawn, Heartbeat, Metronome,
 Sniff about, Groove, Listen, Little wave, Impatient, Seaweed, Tai chi, Conductor, Painter,
 Curious bird, Cat stretch, Patrol, Shadow boxing, DJ, Sunflower, Explorer) and **Shuffle**,
-which mixes them. Click one to start; it keeps going
+which mixes them. They run without a break: the arm does not go back to the middle between
+rounds, or between two shuffled moves. Click one to start; it keeps going
 until you click it again, press Stop / FREEZE / RELAX, or move the arm any other way. "When
 left alone" makes an arm that is armed and holding start idling by itself after that long (it
 never switches the motors on by itself). Motors get warm when they hold for a long time:

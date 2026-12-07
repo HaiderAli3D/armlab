@@ -1004,7 +1004,8 @@ class ArmLab:
             with arm._lock:
                 return not any(v != 0.0 for v in arm.jog_vel)
         try:
-            await self._call(arm.play, t["keyframes"], t["id"], interp, mode == "loop", still_mine)
+            await self._call(arm.play, t["keyframes"], t["id"], interp, mode == "loop", still_mine,
+                             True)
         except BaseException:
             if self.idle is st:
                 self.idle = None

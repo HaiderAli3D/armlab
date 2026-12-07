@@ -198,7 +198,8 @@ export default function init(ctx) {
     endPreview();
     try {
       // previewKeyframes owns ghost visibility and hands it back on stop().
-      stopPreview = ctx.twin?.previewKeyframes?.(trick.keyframes || [], livePose(ctx.store.state)) || null;
+      stopPreview = ctx.twin?.previewKeyframes?.(trick.keyframes || [], livePose(ctx.store.state),
+        { loop: !!trick.idle, interp: trick.interp || 'cosine' }) || null;
     } catch (e) { console.warn('preview failed', e); }
   }
   function endPreview() {
