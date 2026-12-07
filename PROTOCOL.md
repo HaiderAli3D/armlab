@@ -85,6 +85,7 @@ Optional top-level fields (added for the leader): `"interp": "cosine" | "linear"
 12. `Arm.relax_confirmed` counts a motor as relaxed only when Torque_Enable reads back 0 or 2; silence counts as powered. `Arm.maybe_powered` stays true through a fault or an unplugged USB cable.
 13. Calibration survives a crash: before the first motor write of "Set middle", `calibration/interrupted.json` records `{<usb serial>: {"backup", "role"}}`. At the next start that backup is written back as soon as the board is ready; until then torque-on, teleop and a new calibration are refused. The record goes when the wizard ends (done, cancel, revert, clean shutdown). Not kept in the simulator or for boards without a USB serial.
 14. If a control cycle is more than 1 s late while the arm moves (the laptop slept), the arm freezes. Time spent in queued commands does not count. Auto-idle then waits its full delay again.
+15. Desktop app: while it is closing, every command is refused except `freeze`, `stop`, `teleop_stop` and a zero `jog`; both followers are frozen first, and board detection and auto-reconnect pause. While a native menu or dialog is open, jogs count as zero.
 
 ## Leader arm
 

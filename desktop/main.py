@@ -4,7 +4,10 @@
     server thread   the same FastAPI server as the browser version
     worker threads  closing, file dialogs, updates
 
-Extra options over `python -m server.app`:  --smoke-test RESULT.json  (used by the build)
+Extra options over `python -m server.app`:
+    --smoke-test RESULT.json   used by the build
+    --update-failed            used by the setup program
+ARMLAB_DATA_DIR and ARMLAB_SIM=1 (environment) keep a test away from the user's data and arms.
 """
 from __future__ import annotations
 
@@ -63,7 +66,8 @@ class OneInstance:
         self.k32 = ctypes.WinDLL("kernel32", use_last_error=True)
         for f in (self.k32.CreateMutexW, self.k32.CreateEventW):
             f.restype = ctypes.c_void_p
-        self.mutex = self.k32.CreateMutexW(None, False, MUTEX + suffix)
+        self.name = MUTEX + suffix
+        self.mutex = self.k32.CreateMutexW(None, False, self.name)
         self.first = ctypes.get_last_error() != 183          # ERROR_ALREADY_EXISTS
         self.event = self.k32.CreateEventW(None, False, False, SHOW + suffix)
 
@@ -121,6 +125,10 @@ def run(argv: list[str]) -> int:
         smoke = Path(argv[i + 1]).resolve()
         argv = argv[:i] + argv[i + 2:] + ["--sim", "--sim-arms", "all"]
         os.environ["ARMLAB_DATA_DIR"] = tempfile.mkdtemp(prefix="armlab-smoke-")
+    update_failed = "--update-failed" in argv
+    argv = [a for a in argv if a != "--update-failed"]
+    if os.environ.get("ARMLAB_SIM") == "1" and "--sim" not in argv:
+        argv.append("--sim")
     data = Path(os.environ.get("ARMLAB_DATA_DIR") or default_data_dir()).resolve()
     os.environ["ARMLAB_DATA_DIR"] = str(data)          # before anything imports server.paths
     own = data != default_data_dir()                   # tests never meet the user's ArmLab
@@ -135,6 +143,7 @@ def run(argv: list[str]) -> int:
         raise RuntimeError("The Microsoft Edge WebView2 Runtime is missing on this computer. "
                            "Run ArmLab-Setup again: it includes it.")
 
+    from desktop.updater import DesktopUpdater
     from server import app as server_app
     from server.paths import RESOURCE_DIR
     from server.runner import ServerHandle, bind
@@ -148,11 +157,14 @@ def run(argv: list[str]) -> int:
     args.http_port = sock.getsockname()[1]
     lab = server_app.build_lab(args)
     lab.open_browser_url = None
+    lab.updater = DesktopUpdater(RESOURCE_DIR)
     server = ServerHandle(server_app.create_app(lab), lab, sock)
     server.start()
+    if not smoke:
+        lab.updater.start_background()
     try:
         from desktop.window import Desktop
-        return Desktop(server, data, RESOURCE_DIR, log, one, smoke).run()
+        return Desktop(server, data, RESOURCE_DIR, log, one, smoke, update_failed).run()
     finally:
         if server.alive:            # the window went away without asking (session end, GUI error)
             server.stop()

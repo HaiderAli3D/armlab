@@ -47,12 +47,10 @@ class CloseFlow:
                 self._lock.release()
 
     def _run(self, purpose: str) -> bool:
-        if self.lab.quiet():
-            self.server.call(self.lab.begin_close(), 30)
-            if self.lab.quiet():                 # nothing slipped in meanwhile
-                return True
-        else:
-            self.server.call(self.lab.begin_close(), 30)
+        was_quiet = self.lab.quiet()
+        self.server.call(self.lab.begin_close(), 30)
+        if was_quiet and self.server.call(self.lab.settle(1.0), 30) and not self.lab.close_arms():
+            return True                          # nothing to finish or ask, and nothing slipped in
         while True:
             self.ui.busy("Finishing. Don't unplug the arm.")
             while not self.server.call(self.lab.settle(self.settle_s), self.settle_s + 30):

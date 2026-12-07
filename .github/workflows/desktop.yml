@@ -1,0 +1,83 @@
+name: Desktop app (Windows)
+
+# Every push: tests and a test build (download it from the run's artifacts).
+# Publishing to users happens only when this workflow is started by hand on main with
+# "publish" ticked:  gh workflow run desktop.yml --ref main -f publish=true
+# It fills the release "desktop". The browser version's release "latest" is never touched.
+
+on:
+  push:
+    branches: [main, desktop-app]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Offer this build to everyone who has the desktop app
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tests
+        run: |
+          pip install -r requirements.txt
+          python -m pytest server/tests -q
+      - name: Build (includes a start of the packaged app)
+        # a clean environment with only the pinned packages, so nothing else gets bundled
+        run: |
+          python -m venv ..\build-env
+          ..\build-env\Scripts\python -m pip install -r packaging/requirements.txt
+          ..\build-env\Scripts\python packaging/build_desktop.py --build ${{ github.run_number }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ArmLab-Desktop
+          path: |
+            dist/ArmLab-Setup.exe
+            dist/ArmLab-Update-*.exe
+            dist/desktop.json
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    concurrency: desktop-release
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ArmLab-Desktop
+      - name: Publish as the "desktop" release
+        run: |
+          set -euo pipefail
+          new="$(jq -r .build desktop.json)"
+          if gh release view desktop >/dev/null 2>&1; then
+            gh release download desktop -p desktop.json -O old.json
+            old="$(jq -r .build old.json)"
+            if [ "$new" -le "$old" ]; then echo "Build $new is not newer than $old"; exit 1; fi
+          else
+            gh release create desktop --prerelease --target "$GITHUB_SHA" \
+              --title "ArmLab Desktop for Windows (trial)" --notes "Preparing."
+          fi
+          # desktop.json last: it is what installed copies look at
+          gh release upload desktop "ArmLab-Update-$new.exe" ArmLab-Setup.exe --clobber
+          gh release upload desktop desktop.json --clobber
+          gh release edit desktop --prerelease --notes "Build $new ($(jq -r .name desktop.json)), from commit ${GITHUB_SHA}.
+
+          Download **ArmLab-Setup.exe**. It works offline and installs next to the browser version. The ArmLab-Update files are for the app's own updates."
+          # keep the previous update file for copies that are downloading it right now
+          gh release view desktop --json assets --jq '.assets[].name' | { grep '^ArmLab-Update-' || true; } \
+            | sort -t- -k3 -n | head -n -2 | while read -r f; do gh release delete-asset desktop "$f" --yes; done

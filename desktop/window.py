@@ -14,6 +14,7 @@ import webview
 from webview.menu import Menu, MenuAction, MenuSeparator
 
 from desktop.closing import CloseFlow
+from desktop.updater import start_setup
 from server import filesio
 
 GUIDE_URL = "https://github.com/HaiderAli3D/armlab/blob/main/docs/GUIDE.md"
@@ -38,9 +39,12 @@ class Api:
 
 
 class Desktop:
-    def __init__(self, server, data: Path, resource: Path, log: Path, one, smoke: Path | None):
+    def __init__(self, server, data: Path, resource: Path, log: Path, one, smoke: Path | None,
+                 update_failed: bool = False):
         self.server, self.lab = server, server.lab
         self.data, self.resource, self.log, self.one, self.smoke = data, resource, log, one, smoke
+        self.update_failed = update_failed
+        self.lab.updater.install = self._install_update
         self.flow = CloseFlow(server, self)
         self.approved = False           # the close flow said yes: let the window go
         self.exit_code = 0
@@ -351,6 +355,9 @@ class Desktop:
         self.win.destroy()
         return True
 
+    def _install_update(self, path: Path) -> bool:
+        return self.close("update", then=lambda: start_setup(path, self.one.name))
+
     # ---- CloseFlow's ui
     def ask(self, arms: list[dict], purpose: str) -> str:
         self.gui(self._front)
@@ -513,6 +520,10 @@ class Desktop:
         threading.Thread(target=self._show_loop, daemon=True).start()
         if self.smoke:
             self._smoke_test()
+        elif self.update_failed:
+            self._page.wait(30)
+            self.native_box("ArmLab could not be updated. This is still the version you had.\n\n"
+                            "Try again later, or download ArmLab-Setup and run it.")
 
     def _show_loop(self) -> None:
         while True:

@@ -6,6 +6,9 @@
 // and closes; the installer copies the new files and starts ArmLab again. This page waits for
 // the server to come back and then reloads itself.
 //
+// In the desktop app (st.desktop) the window closes instead, and the setup program opens the
+// new one; the server reports the download progress, and an error when the user stayed.
+//
 // The dialog covers the whole page, FREEZE button included (Space / Esc still freeze), so it
 // waits until no arm is moving and no other dialog is open before it appears.
 
@@ -20,6 +23,7 @@ const SNOOZE_KEY = 'armlab.updateSnoozed';
 const RECHECK_MS = 30 * 60 * 1000;
 const BUSY_STATES = ['MOVING', 'PLAYING', 'TELEOP', 'TEACH', 'CALIBRATING', 'MOTOR_SETUP'];
 let latest = null;      // the version on offer
+let desktop = false;
 let waiting = null;     // timer: an update is ready but this is a bad moment
 let focusBefore = null;
 
@@ -60,6 +64,7 @@ function show(st) {
   if (!dialog || !st) return;
   const logo = document.querySelector('.topbar');
   if (logo && st.version) logo.title = `ArmLab ${st.version}`;
+  desktop = !!st.desktop;
   if (dialog.dataset.busy) return;
   const snoozed = sessionStorage.getItem(SNOOZE_KEY) === st.latest;
   if (!st.available || snoozed) { close(); return; }
@@ -67,6 +72,23 @@ function show(st) {
   title.textContent = 'A new ArmLab is ready';
   msg.textContent = `Built ${st.latest}. Updating takes about a minute; your calibration, tricks and arm settings are kept.`;
   open();
+}
+
+function failed(text) {
+  delete dialog.dataset.busy;
+  title.textContent = 'Could not update';
+  msg.textContent = text;
+}
+
+// Desktop: follow the download, then the close question. Ends when this window closes.
+async function followDesktop() {
+  while (dialog.dataset.busy) {
+    await new Promise((r) => setTimeout(r, 400));
+    const st = await getStatus();
+    if (!st || !dialog.dataset.busy) continue;
+    if (!st.applying && st.error) failed(st.error);
+    else if (st.progress != null) msg.textContent = st.progress < 100 ? `Downloading: ${st.progress}%` : 'ArmLab closes now, updates and opens again.';
+  }
 }
 
 async function waitAndReload() {
@@ -86,16 +108,16 @@ btn?.addEventListener('click', async () => {
   dialog.dataset.busy = '1';
   card.focus();
   title.textContent = 'Updating ArmLab...';
-  msg.textContent = 'Downloading. An installer window opens, then ArmLab restarts and this page reloads by itself.';
+  msg.textContent = desktop ? 'Downloading.' : 'Downloading. An installer window opens, then ArmLab restarts and this page reloads by itself.';
   try {
-    const r = await fetch('/api/update', { method: 'POST' });
+    const post = fetch('/api/update', { method: 'POST' });
+    if (desktop) setTimeout(followDesktop, 300);
+    const r = await post;
     const res = await r.json().catch(() => ({}));
     if (!r.ok || !res.ok) throw new Error(res.error || 'Update failed.');
-    waitAndReload();
+    if (!desktop) waitAndReload();
   } catch (e) {
-    delete dialog.dataset.busy;
-    title.textContent = 'Could not update';
-    msg.textContent = `${e.message} Check the internet connection and try again.`;
+    failed(`${e.message} Check the internet connection and try again.`);
   }
 });
 
@@ -106,6 +128,18 @@ function snooze() {
 later?.addEventListener('click', snooze);
 window.addEventListener('keydown', (e) => {     // keys.js also sends FREEZE on Esc
   if (e.key === 'Escape' && !dialog.hidden && !dialog.dataset.busy) snooze();
+});
+
+// Help > Check for updates (desktop app)
+window.addEventListener('armlab-check-update', async () => {
+  const say = (text, kind) => window.armlab?.ui?.toast(text, kind);
+  say('Checking for updates...', 'info');
+  let st = null;
+  try { st = await (await fetch('/api/update/check', { method: 'POST' })).json(); } catch { /* said below */ }
+  if (!st || st.check_failed) say('Could not check for updates. Is this computer online?', 'warn');
+  else if (!st.enabled) say('This development copy does not update itself', 'info');
+  else if (!st.available) say('ArmLab is up to date', 'ok');
+  else { sessionStorage.removeItem(SNOOZE_KEY); show(st); }
 });
 
 async function tick() { show(await getStatus()); }
