@@ -3,4 +3,5 @@
 pyserial>=3.5
 fastapi>=0.110
 uvicorn>=0.29
+truststore>=0.10
 websockets>=12

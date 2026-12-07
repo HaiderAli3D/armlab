@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -30,6 +31,7 @@ REPO = "HaiderAli3D/armlab"
 RELEASE_API = f"https://api.github.com/repos/{REPO}/releases/tags/latest"
 ZIP_URL = f"https://github.com/{REPO}/releases/download/latest/ArmLab-Installer.zip"
 CHECK_EVERY_S = 6 * 3600
+RETRY_S = 5 * 60            # after a check that could not reach GitHub
 UA = "ArmLab-updater"
 
 
@@ -62,14 +64,29 @@ def is_newer(local_sha: str | None, remote_sha: str | None) -> bool:
     return not remote_sha.lower().startswith(local_sha.lower())
 
 
+def tls_context() -> ssl.SSLContext:
+    """Verify certificates the way the operating system does.
+
+    Windows downloads many root certificates only when its own verifier first needs them.
+    Python's default context just reads the ones already there, so on some computers every
+    GitHub request failed with CERTIFICATE_VERIFY_FAILED. truststore asks the OS instead.
+    """
+    try:
+        import truststore
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    except ImportError:         # a checkout without the package: still verified, by Python
+        return ssl.create_default_context()
+
+
 def fetch_release(timeout: float = 5.0) -> dict | None:
     """{"sha", "name"} of the latest release, or None when offline / anything goes wrong."""
     req = urllib.request.Request(RELEASE_API, headers={
         "User-Agent": UA, "Accept": "application/vnd.github+json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=timeout, context=tls_context()) as r:
             data = json.loads(r.read().decode("utf-8"))
-    except Exception:
+    except Exception as e:
+        print(f"[armlab] Could not check for updates: {e}")
         return None
     sha = str(data.get("target_commitish") or "").strip().lower()
     if not sha or any(c not in "0123456789abcdef" for c in sha):
@@ -89,6 +106,7 @@ class Updater:
         self.sha = version_sha(self.version)
         self.remote: dict | None = None
         self.checked_at: float | None = None
+        self.check_failed = False
         self.applying = False
         self.error: str | None = None
         self._lock = threading.Lock()
@@ -103,6 +121,7 @@ class Updater:
             with self._lock:
                 if rel is not None:
                     self.remote = rel
+                self.check_failed = rel is None
                 self.checked_at = time.time()
         return self.status()
 
@@ -112,7 +131,11 @@ class Updater:
             return {"enabled": self.enabled, "version": self.version,
                     "available": bool(rem and is_newer(self.sha, rem["sha"])),
                     "latest": rem["name"] if rem else None,
+                    "check_failed": self.check_failed,
                     "applying": self.applying, "error": self.error}
+
+    def next_check_s(self) -> float:
+        return RETRY_S if self.check_failed else CHECK_EVERY_S
 
     def start_background(self):
         if not self.enabled:
@@ -121,7 +144,7 @@ class Updater:
         def loop():
             while True:
                 self.check()
-                time.sleep(CHECK_EVERY_S)
+                time.sleep(self.next_check_s())
         threading.Thread(target=loop, name="update-check", daemon=True).start()
 
     # ---------------------------------------------------------------- install
@@ -137,7 +160,7 @@ class Updater:
             folder = Path(tempfile.mkdtemp(prefix="armlab-update-"))
             zpath = folder / "ArmLab-Installer.zip"
             req = urllib.request.Request(ZIP_URL, headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=60) as r, open(zpath, "wb") as f:
+            with urllib.request.urlopen(req, timeout=60, context=tls_context()) as r, open(zpath, "wb") as f:
                 while chunk := r.read(1 << 16):
                     f.write(chunk)
             with zipfile.ZipFile(zpath) as z:
