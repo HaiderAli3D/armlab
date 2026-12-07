@@ -32,7 +32,7 @@ roles and saved tricks. The installed version is in the `VERSION` file of the in
 installer, runs it in its own window and restarts ArmLab, keeping calibration, tricks and arm roles.
 Nothing changes until you click it. A git checkout (no `VERSION` file) never updates itself.
 
-**Trial: ArmLab as a Windows app.** The same ArmLab in its own window, with an offline setup
+**Trial: ArmLab as a Windows app.** The same ArmLab in its own window, with a normal setup
 program, is available as an optional download: see [ArmLab Desktop](docs/DESKTOP.md).
 
 ## Features

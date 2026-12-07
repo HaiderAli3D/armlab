@@ -3,9 +3,10 @@
     python packaging/build_desktop.py --build 12 [--iscc PATH] [--skip-webview2]
 
 Makes, in dist/:
-    ArmLab-Setup.exe        the download for people (works offline, includes WebView2)
-    ArmLab-Update-12.exe    what the app's own updater installs
-    desktop.json            describes that update (see desktop/updater.py)
+    ArmLab-Setup.exe            the normal download (fetches WebView2 only if it is missing)
+    ArmLab-Setup-Offline.exe    the same with WebView2 included, for laptops without internet
+    ArmLab-Update-12.exe        what the app's own updater installs (= ArmLab-Setup.exe)
+    desktop.json                describes that update (see desktop/updater.py)
 """
 from __future__ import annotations
 
@@ -88,7 +89,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--build", type=int, required=True, help="build number, higher than the last")
     ap.add_argument("--iscc", help="path of ISCC.exe")
-    ap.add_argument("--skip-webview2", action="store_true", help="only the update program")
+    ap.add_argument("--skip-webview2", action="store_true", help="no offline setup program")
     args = ap.parse_args()
     iscc = find_iscc(args.iscc)
     version = stage(args.build)
@@ -102,8 +103,9 @@ def main() -> int:
     iss = ROOT / "packaging" / "armlab.iss"
     name = f"ArmLab-Update-{args.build}"
     run(*common, f"/DOutName={name}", iss)
+    shutil.copyfile(DIST / f"{name}.exe", DIST / "ArmLab-Setup.exe")
     if not args.skip_webview2:
-        run(*common, "/DOutName=ArmLab-Setup", f"/DWebView2={webview2()}", iss)
+        run(*common, "/DOutName=ArmLab-Setup-Offline", f"/DWebView2={webview2()}", iss)
     exe = DIST / f"{name}.exe"
     sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True,
                          check=True).stdout.strip()

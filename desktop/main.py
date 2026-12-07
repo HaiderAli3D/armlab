@@ -141,7 +141,8 @@ def run(argv: list[str]) -> int:
     if not webview2_version():
         # without it pywebview would fall back to Internet Explorer, which cannot show the page
         raise RuntimeError("The Microsoft Edge WebView2 Runtime is missing on this computer. "
-                           "Run ArmLab-Setup again: it includes it.")
+                           "Connect to the internet and run ArmLab-Setup again, or use "
+                           "ArmLab-Setup-Offline, which includes it.")
 
     from desktop.updater import DesktopUpdater
     from server import app as server_app

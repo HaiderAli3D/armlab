@@ -7,7 +7,10 @@ as the browser version, and can be installed next to it. Macs keep the browser v
 
 1. Download **ArmLab-Setup.exe** from the
    [desktop release](https://github.com/HaiderAli3D/armlab/releases/tag/desktop).
-2. Run it. It needs no internet and no admin rights (64-bit Windows 10 version 1809 or newer).
+2. Run it. It needs no admin rights (64-bit Windows 10 version 1809 or newer). It also needs no
+   internet, unless Microsoft's WebView2 is missing: Windows 11 and most Windows 10 laptops have
+   it, otherwise setup downloads it. For a laptop with neither WebView2 nor internet, use the much
+   larger **ArmLab-Setup-Offline.exe**.
 3. Start **ArmLab Desktop** from the Start menu or the desktop.
 
 **Security warnings.** The app is not signed yet. Windows may say "Windows protected your PC":
@@ -68,8 +71,8 @@ number is the build number, and installed copies only accept a higher one.
 
 ### Check by hand before a release
 
-1. Install without internet and without admin rights; also on a Windows 10 without WebView2, and
-   on a laptop with Smart App Control on.
+1. Install without internet and without admin rights; on a Windows 10 without WebView2 (both
+   setups); and on a laptop with Smart App Control on.
 2. Close while idle, holding and moving, with one pair and with two; log off; sleep and wake.
 3. Hold a jog key, and a gamepad stick, while opening a menu.
 4. Update from the previous build. Uninstall, keeping and deleting the data.

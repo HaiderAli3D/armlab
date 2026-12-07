@@ -1,7 +1,8 @@
 ; Setup program of the ArmLab desktop app (per user, no admin rights).
 ; Built twice by packaging/build_desktop.py:
-;   ArmLab-Setup.exe       /DWebView2=<file>   for people: includes Microsoft's WebView2 installer
-;   ArmLab-Update-<n>.exe                      for the app's own updates
+;   ArmLab-Update-<n>.exe      for the app's own updates; the same file is ArmLab-Setup.exe, the
+;                              normal download. Fetches WebView2 from Microsoft if it is missing.
+;   ArmLab-Setup-Offline.exe   /DWebView2=<file>: includes Microsoft's WebView2 installer
 ; Parameters the app passes: /UPDATE=1 (wait for ArmLab to close, start it again afterwards) and
 ; /MUTEX=<name>. Inno's own AppMutex is not used: in a silent run it aborts instead of waiting.
 
@@ -47,9 +48,7 @@ Name: "{autoprograms}\ArmLab Desktop"; Filename: "{app}\{#Exe}"; AppUserModelID:
 Name: "{autodesktop}\ArmLab Desktop"; Filename: "{app}\{#Exe}"; AppUserModelID: "ArmLab.Desktop"; Tasks: desktopicon
 
 [Run]
-#ifdef WebView2
 Filename: "{tmp}\webview2.exe"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2..."; Check: NeedsWebView2
-#endif
 Filename: "{app}\{#Exe}"; Description: "Start ArmLab"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\{#Exe}"; Flags: nowait; Check: IsUpdate
 
@@ -124,6 +123,17 @@ var
 begin
   Result := '';
   Preparing := True;
+#ifndef WebView2
+  if NeedsWebView2 then
+  try
+    { Microsoft's "Evergreen Bootstrapper" (2 MB, downloads the rest) }
+    DownloadTemporaryFile('https://go.microsoft.com/fwlink/p/?LinkId=2124703', 'webview2.exe', '', nil);
+  except
+    Result := 'This computer needs Microsoft Edge WebView2, and it could not be downloaded.' + #13#10
+      + 'Connect to the internet and try again, or use ArmLab-Setup-Offline.exe.';
+    exit;
+  end;
+#endif
   Dir := ExpandConstant('{app}\');
   { an earlier setup was cut off half way: start from the version it had set aside }
   if DirExists(Old('_internal')) and not DirExists(Dir + '_internal') then

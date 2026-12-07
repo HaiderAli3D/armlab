@@ -41,6 +41,7 @@ jobs:
           name: ArmLab-Desktop
           path: |
             dist/ArmLab-Setup.exe
+            dist/ArmLab-Setup-Offline.exe
             dist/ArmLab-Update-*.exe
             dist/desktop.json
           if-no-files-found: error
@@ -79,11 +80,11 @@ jobs:
               --title "ArmLab Desktop for Windows (trial)" --notes "Preparing."
           fi
           # desktop.json last: it is what installed copies look at
-          gh release upload desktop "ArmLab-Update-$new.exe" ArmLab-Setup.exe --clobber
+          gh release upload desktop "ArmLab-Update-$new.exe" ArmLab-Setup.exe ArmLab-Setup-Offline.exe --clobber
           gh release upload desktop desktop.json --clobber
           gh release edit desktop --prerelease --notes "Build $new ($(jq -r .name desktop.json)), from commit ${GITHUB_SHA}.
 
-          Download **ArmLab-Setup.exe**. It works offline and installs next to the browser version. The ArmLab-Update files are for the app's own updates."
+          Download **ArmLab-Setup.exe**. It installs next to the browser version. Use ArmLab-Setup-Offline.exe only for a laptop that has neither WebView2 (Windows 11 has it) nor internet. The ArmLab-Update files are for the app's own updates."
           # keep the previous update file for copies that are downloading it right now
           gh release view desktop --json assets --jq '.assets[].name' | { grep '^ArmLab-Update-' || true; } \
             | sort -t- -k3 -n | head -n -2 | while read -r f; do gh release delete-asset desktop "$f" --yes; done
