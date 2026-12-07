@@ -31,7 +31,7 @@ TOP = "ArmLab-Installer"
 # Never ship these from armlab/ (relative POSIX paths / name patterns).
 SKIP_DIR_NAMES = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".venv", ".git"}
 # docs = README screenshots; installer/tools/dist/.github/.githooks = how the zip is made
-SKIP_DIRS = {"server/tests", "docs", "installer", "tools", "dist", ".github", ".githooks"}
+SKIP_DIRS = {"server/tests", "desktop", "packaging", "build", "docs", "installer", "tools", "dist", ".github", ".githooks"}
 # Dev launchers: start.bat needs a system Python; ArmLab.exe (built from launcher.py)
 # is a 36 MB Windows-only bundle. The installer makes its own launchers instead.
 SKIP_FILES = {"start.bat", "ArmLab.exe", "launcher.py", ".gitignore", ".gitattributes"}

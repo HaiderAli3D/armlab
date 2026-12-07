@@ -72,7 +72,8 @@ export default function init(ctx) {
   }
 
   function onButtons(pad) {
-    if (edge(pad, B.B)) ctx.ws.send({ cmd: 'freeze', all: true });
+    if (edge(pad, B.B)) ctx.ws.send({ cmd: 'freeze', all: true });   // always, also behind a dialog
+    if (ctx.ui.modalOpen) { prevButtons = pad.buttons.map((b) => b.pressed); return; }
     if (edge(pad, B.A)) ctx.tricksApi?.playSelected?.();
     if (edge(pad, B.Y)) {
       ensureArmed(ctx, 'go to the Home pose').then((ok) => { if (ok) ctx.ws.send({ cmd: 'pose', name: 'home' }); });
@@ -113,9 +114,10 @@ export default function init(ctx) {
     // Don't jog while a dialog/text field has focus.
     const tag = document.activeElement?.tagName;
     let vel = /^(INPUT|TEXTAREA|SELECT)$/.test(tag || '') ? [0, 0, 0, 0, 0, 0] : readVel(pad);
+    if (ctx.ui.modalOpen) waitNeutral = true;      // and after it: only once the sticks were let go
     if (waitNeutral) {
       if (vel.some((v) => v !== 0)) vel = [0, 0, 0, 0, 0, 0];
-      else waitNeutral = false;
+      else waitNeutral = !!ctx.ui.modalOpen;
     }
     const active = vel.some((v) => v !== 0);
     const changed = vel.some((v, i) => v !== lastVel[i]);
@@ -136,5 +138,8 @@ export default function init(ctx) {
   }
   requestAnimationFrame(tick);
 
-  ctx.gamepad = { get connected() { return padIndex != null; } };
+  ctx.gamepad = {
+    get connected() { return padIndex != null; },
+    waitNeutral() { waitNeutral = true; },     // no jog until the sticks were let go once
+  };
 }

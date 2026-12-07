@@ -24,6 +24,7 @@ MIN_SEG_S = 0.05        # guard against zero/negative segment durations
 MAX_KEYFRAMES = 3000    # 5 min of leader recording at 10 Hz
 INTERPS = ("cosine", "linear")
 SOURCES = ("leader", "teach")
+_RESERVED = re.compile(r"con|prn|aux|nul|com\d|lpt\d")
 _ID_RE = re.compile(r"[^a-z0-9_-]+")
 
 
@@ -40,7 +41,8 @@ def _user_dir(tricks_dir) -> Path:
 def slugify(name: str) -> str:
     """Turn a display name into a safe file id (lowercase, a-z0-9_-)."""
     s = _ID_RE.sub("_", str(name).strip().lower()).strip("_")
-    return s[:40] or "trick"
+    s = s[:40] or "trick"
+    return f"{s}_trick" if _RESERVED.fullmatch(s) else s      # con.json cannot exist on Windows
 
 
 def validate_trick(trick: dict) -> dict:
@@ -101,8 +103,9 @@ def validate_trick(trick: dict) -> dict:
     return out_trick
 
 
-def load_tricks(tricks_dir) -> list[dict]:
-    """Built-in tricks first (file order), then user tricks sorted by name.
+def load_tricks(tricks_dir, user_dir=None) -> list[dict]:
+    """Built-in tricks first (file order), then user tricks sorted by name. ``user_dir``: where
+    the user's own are, when not in ``tricks_dir``/user (the desktop app).
 
     A broken user file is skipped (printed) rather than taking the app down.
     """
@@ -115,7 +118,7 @@ def load_tricks(tricks_dir) -> list[dict]:
             tricks.append(t)
     builtin_ids = {t["id"] for t in tricks}
     user = []
-    ud = _user_dir(tricks_dir)
+    ud = Path(user_dir) if user_dir else _user_dir(tricks_dir)
     if ud.is_dir():
         for f in sorted(ud.glob("*.json")):
             try:
@@ -131,7 +134,7 @@ def load_tricks(tricks_dir) -> list[dict]:
     return tricks + user
 
 
-def save_trick(tricks_dir, trick: dict) -> dict:
+def save_trick(tricks_dir, trick: dict, user_dir=None) -> dict:
     """Validate and save a user trick to ``user/<id>.json``. Returns the stored trick.
 
     Builtin ids are reserved: a clash gets a numeric suffix.
@@ -143,7 +146,7 @@ def save_trick(tricks_dir, trick: dict) -> dict:
     while t["id"] in builtin_ids:
         t["id"] = f"{base}_{n}"
         n += 1
-    ud = _user_dir(tricks_dir)
+    ud = Path(user_dir) if user_dir else _user_dir(tricks_dir)
     ud.mkdir(parents=True, exist_ok=True)
     path = ud / f"{t['id']}.json"
     tmp = path.with_suffix(".json.tmp")
@@ -152,12 +155,12 @@ def save_trick(tricks_dir, trick: dict) -> dict:
     return t
 
 
-def delete_trick(tricks_dir, trick_id: str) -> bool:
+def delete_trick(tricks_dir, trick_id: str, user_dir=None) -> bool:
     """Delete a user trick. Builtins cannot be deleted. Returns True if a file was removed."""
     tid = slugify(trick_id)
     if tid != trick_id:
         return False
-    path = _user_dir(tricks_dir) / f"{tid}.json"
+    path = (Path(user_dir) if user_dir else _user_dir(tricks_dir)) / f"{tid}.json"
     if path.exists():
         path.unlink()
         return True

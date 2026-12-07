@@ -43,13 +43,14 @@ from server import updater as upd
 from server.arm import SETUP_STATES, Arm, ArmError
 from server.leader import Leader
 from server import ports as portsel
+from server.paths import DATA_DIR, RESOURCE_DIR
 from server.ports import AbsentBus
 
-ROOT = Path(__file__).resolve().parent.parent
-CONFIG_PATH = ROOT / "config.json"
-WEB_DIR = ROOT / "web"
-TRICKS_DIR = ROOT / "tricks"
-CAL_DIR = ROOT / "calibration"
+CONFIG_PATH = DATA_DIR / "config.json"
+WEB_DIR = RESOURCE_DIR / "web"
+TRICKS_DIR = RESOURCE_DIR / "tricks"             # builtin.json
+USER_TRICKS_DIR = DATA_DIR / "tricks" / "user"
+CAL_DIR = DATA_DIR / "calibration"
 LEROBOT_EXPORT = CAL_DIR / "lerobot_so101_follower.json"
 POSE_TRICKS = {"home", "ready", "rest"}
 ARMS = ("follower", "leader")
@@ -78,6 +79,9 @@ _CUR_PAIR: contextvars.ContextVar = contextvars.ContextVar("armlab_pair", defaul
 # commands that are not about one pair (their "pair" field, if any, is an argument)
 SHARED_CMDS = {"set_board_role", "sim_usb", "save_trick", "delete_trick", "recheck_arms",
                "idle_auto"}
+# still accepted while ArmLab is closing (a jog only when it stops one)
+CLOSING_CMDS = {"freeze", "stop", "teleop_stop"}
+CLOSING = "ArmLab is closing"
 # commands that end an idle animation (the user took over)
 TAKEOVER_CMDS = {"set_target", "freeze", "relax", "arm", "pose", "play", "stop", "teleop_start",
                  "record_start", "teach_start", "cal_begin", "motors_setup_begin",
@@ -315,7 +319,7 @@ class ArmLab:
             {"port": leader.port, "usb_serial": None} if leader else None)
         self.leader_calibration: list[dict] = []
         self.clients: set[Client] = set()
-        self.tricks = tr.load_tricks(TRICKS_DIR)
+        self.tricks = tr.load_tricks(TRICKS_DIR, USER_TRICKS_DIR)
         self.calibration: list[dict] = []
         self.open_browser_url = open_browser_url
         # Simulator backups go to their own folder: "Revert to previous calibration" on the real
@@ -364,11 +368,20 @@ class ArmLab:
         self._pending_revert: dict[str, str | None] = self._load_interrupted()
         self._revert_next: dict[str, float] = {}    # board key -> when to try again
         self._last_bcast: float | None = None
+        # closing (desktop app, see "closing" below)
+        self.loop: asyncio.AbstractEventLoop | None = None
+        self.closing = False
+        self.jog_block = False                 # a native menu / dialog has the keyboard
+        self._reverting = 0                    # interrupted calibrations being put back
+        self._inflight = 0                     # websocket commands being handled
+        self._left_powered: dict[str, dict] = {}   # unplugged while holding: board key -> arm
+        self.exit_problems: list[str] = []     # what the shutdown could not put right
         self._register_initial(arm, leader)
 
     # ---- lifecycle
     async def startup(self):
         self._threads = True
+        self.loop = asyncio.get_running_loop()
         for pid in PAIRS:
             with self._as(pid):
                 self.arm.auto_retry = self._list_ports is not None
@@ -423,9 +436,177 @@ class ArmLab:
             else:
                 await asyncio.to_thread(ctl.run_exclusive, calib.finish_unlocked, 10.0)
         except Exception as e:
+            self.exit_problems.append(f"The unfinished calibration could not be undone ({e}). "
+                                      "ArmLab tries again at the next start.")
             print(f"[armlab] WARNING: could not undo the unfinished calibration ({e}).")
             print("[armlab] Next time, open the Calibrate tab and use Revert to previous calibration.")
         self._cal_reset()
+
+    # ---- closing (desktop/closing.py drives this; the browser version just shuts down)
+    def _controllers(self):
+        for p in self.pairs.values():
+            yield p.arm
+            if p.leader is not None:
+                yield p.leader
+
+    def _working(self) -> bool:
+        return self._inflight > 0 or any(c.busy for c in self._controllers())
+
+    def quiet(self) -> bool:
+        """Nothing holds, moves, connects or is being written: closing needs no question.
+        Reads memory only (any thread)."""
+        return not (self._working() or self.close_arms()
+                    or any(p.cal_step or p.ms is not None
+                           or p.arm.state in ("DISCONNECTED", "CALIBRATING", "MOTOR_SETUP")
+                           for p in self.pairs.values()))
+
+    def close_arms(self) -> list[dict]:
+        """Follower arms whose motors are on: status "holding" (can be relaxed) or "unknown"
+        (out of reach while it was holding, or a relax that did not reach every motor)."""
+        out = []
+        for pid, p in self.pairs.items():
+            arm = p.arm
+            if arm.torque_on:
+                status = "holding"
+            elif arm.maybe_powered and arm.state != "ABSENT":
+                status = "unknown"
+            else:
+                continue
+            out.append({"pair": pid, "status": status})
+        out += [dict(a) for a in self._left_powered.values()]
+        return out
+
+    async def freeze_all(self) -> None:
+        for p in self.pairs.values():
+            p.idle = None
+            p.last_active = time.monotonic()
+        await asyncio.gather(*(asyncio.to_thread(p.arm.freeze) for p in self.pairs.values()),
+                             return_exceptions=True)
+
+    def stop_jogs(self) -> None:
+        """A menu or dialog took the keyboard: the key-up may never arrive (any thread)."""
+        for p in self.pairs.values():
+            with p.arm._lock:
+                moving = any(v != 0.0 for v in p.arm.jog_vel)
+            if moving:
+                p.arm.jog([0.0] * 6)
+
+    async def begin_close(self) -> None:
+        """Stop everything and accept nothing new, until cancel_close() or the shutdown."""
+        self.closing = True
+        for p in self.pairs.values():
+            p.arm.auto_retry = False
+        await self.freeze_all()
+
+    async def settle(self, timeout: float = 30.0) -> bool:
+        """Wait until no command, board check or motor write is running, then freeze once more
+        (one of them may have started something). False: still busy after ``timeout``."""
+        end = time.monotonic() + timeout
+        if self._poll_lock is None:
+            self._poll_lock = asyncio.Lock()
+        while self._working() or self._poll_lock.locked() or self._reverting:
+            if time.monotonic() >= end:
+                return False
+            await asyncio.sleep(0.05)
+        await self.freeze_all()
+        return True
+
+    async def relax_for_close(self) -> list[str]:
+        """Relax every holding arm and have each motor confirm it. Returns what went wrong."""
+        failed = []
+        for pid, p in self.pairs.items():
+            if not p.arm.torque_on:
+                continue
+            try:
+                await asyncio.to_thread(p.arm.relax_confirmed)
+            except (ArmError, TimeoutError, OSError) as e:
+                failed.append(f"Arm {pid}: {e or 'no answer in time'}")
+        return failed
+
+    async def cancel_close(self) -> None:
+        now = time.monotonic()
+        for p in self.pairs.values():
+            p.last_active = now
+            p.arm.auto_retry = self._list_ports is not None
+        self.closing = False
+
+    # ---- files (the desktop app's File menu; contents were checked by server/filesio.py)
+    @asynccontextmanager
+    async def _job(self, pid: str = "A"):
+        if self.closing:
+            raise ArmError(CLOSING)
+        self._inflight += 1
+        try:
+            with self._as(pid):
+                yield
+        finally:
+            self._inflight -= 1
+
+    async def import_trick(self, trick: dict) -> None:
+        async with self._job():
+            await self.cmd_save_trick({"trick": trick})
+
+    def calibratable(self) -> list[tuple[str, str]]:
+        """(pair, "follower" | "leader") of every connected arm."""
+        out = []
+        for pid, p in self.pairs.items():
+            if p.arm.torque_on or p.arm.state in ("RELAXED", "TEACH"):
+                out.append((pid, "follower"))
+            if p.leader is not None and p.leader.state == "LIVE":
+                out.append((pid, "leader"))
+        return out
+
+    def board_serial(self, pid: str, which: str) -> str | None:
+        with self._as(pid):
+            return self._board_serial(which)
+
+    async def calibration_backup(self, pid: str, which: str) -> dict:
+        async with self._job(pid):
+            if self.cal_step or self._needs_revert(which):
+                raise ArmError("Finish or undo the calibration first")
+            directory, serial = self._cal_dir_for(which), self._board_serial(which)
+            path = await self._excl_on(which, lambda bus: calib.backup(bus, directory, serial))
+            return json.loads(Path(path).read_text(encoding="utf-8"))
+
+    async def restore_calibration(self, pid: str, which: str, data: dict) -> None:
+        """Write a checked backup into the motors (the arm goes limp). The values it replaces are
+        backed up, and put back if this is interrupted."""
+        async with self._job(pid):
+            if self.cal_step:
+                raise ArmError("Finish or cancel calibration first")
+            if self.ms is not None:
+                raise ArmError("Finish or cancel motor setup first")
+            if self._needs_revert(which):
+                raise ArmError(RESTORE_FIRST)
+            directory, serial = self._cal_dir_for(which), self._board_serial(which)
+            if portsel.norm_serial(data.get("usb_serial")) != portsel.norm_serial(serial):
+                raise ArmError("That backup belongs to another arm")
+            await self._idle_takeover()
+            if which == "leader":
+                await self._call(self.arm.teleop_stop, "calibrate")
+            await self._set_cal(which, True)
+            before = None
+            src = directory / "restore.json"
+            try:
+                before = await self._excl_on(which, lambda bus: calib.backup(bus, directory, serial))
+                write_config_atomic(src, data)
+                self._mark_interrupted(which, before)
+                cal = await self._excl_on(which, lambda bus: calib.revert(bus, src))
+            except Exception:
+                b = self._attached(which)
+                if before and b is not None:      # maybe half written: the watcher puts it back
+                    self._pending_revert[b["key"]] = before
+                    if which == "follower":
+                        self.arm.arm_block = RESTORE_FIRST
+                raise
+            finally:
+                src.unlink(missing_ok=True)
+                await self._set_cal(which, False)
+            self._clear_interrupted(which)
+            self._store_cal(which, cal)
+            self.event("saved", "Calibration restored from the file",
+                       {"calibration": cal, "backup": before, "arm": which})
+            self.send_hello_all()
 
     # ---- calibration interrupted by a crash / power cut: between "Set middle" and the end of the
     # wizard the motors hold open limits, so which backup to put back is kept on disk
@@ -869,11 +1050,25 @@ class ArmLab:
             _CUR_PAIR.reset(tok)
 
     async def _handle_in_pair(self, client: Client, msg: dict):
+        if self.closing and msg.get("cmd") not in CLOSING_CMDS and not (
+                msg.get("cmd") == "jog" and not any(msg.get("vel") or [])):
+            if msg.get("req") is not None or msg.get("cmd") != "jog":
+                client.send({"type": "reply", "req": msg.get("req"), "ok": False, "error": CLOSING})
+            return
+        self._inflight += 1
+        try:
+            await self._run_command(client, msg)
+        finally:
+            self._inflight -= 1
+
+    async def _run_command(self, client: Client, msg: dict):
         cmd = msg.get("cmd")
         req = msg.get("req")
         # Hot path: no reply, no thread hop.
         if cmd == "jog":
             vel = msg.get("vel") or [0] * 6
+            if self.jog_block:
+                vel = [0] * 6
             if getattr(client, "jog_hold_until", 0.0):
                 if any(bool(v) for v in vel) and time.monotonic() < client.jog_hold_until:
                     if req is not None:
@@ -1151,6 +1346,8 @@ class ArmLab:
     def _idle_tick(self, snap: dict) -> None:
         """Once per broadcast, per pair: keep a shuffle going, notice that the idle animation
         was ended by something else, start the auto-idle."""
+        if self.closing:
+            return
         st = self.idle
         state = snap.get("state")
         if st is not None:
@@ -1527,7 +1724,7 @@ class ArmLab:
 
     async def poll_boards(self) -> bool:
         """One watcher pass. Returns True if anything changed (hello was re-sent)."""
-        if self._list_ports is None:
+        if self._list_ports is None or self.closing:
             return False
         if self._poll_lock is None:
             self._poll_lock = asyncio.Lock()
@@ -1680,7 +1877,8 @@ class ArmLab:
             self.arm.expect_role = "follower" if fallback else None
             self.arm.arm_block = RESTORE_FIRST if self._needs_revert("follower") else None
             try:
-                await asyncio.to_thread(self.arm.attach, bus)
+                was = self._left_powered.pop(b["key"], None)
+                await asyncio.to_thread(self.arm.attach, bus, was is not None)
             except (ArmError, TimeoutError, OSError) as e:
                 print(f"[armlab] follower on {b['port']}: {e}")
             self.port = b["port"]
@@ -1713,6 +1911,15 @@ class ArmLab:
 
     async def _apply_pending_revert(self, role: str) -> bool:
         """The board of ``role`` was unplugged during calibration: undo the half-done wizard."""
+        if self.closing:
+            return False
+        self._reverting += 1
+        try:
+            return await self._revert_now(role)
+        finally:
+            self._reverting -= 1
+
+    async def _revert_now(self, role: str) -> bool:
         b = self._attached(role)
         if b is None or b["key"] not in self._pending_revert:
             return False
@@ -1779,6 +1986,8 @@ class ArmLab:
         if role == "follower":
             try:
                 await asyncio.to_thread(self.arm.detach, relax)
+                if self.arm.maybe_powered:
+                    self._left_powered[b["key"]] = {"pair": _CUR_PAIR.get(), "status": "unknown"}
             except (ArmError, TimeoutError, OSError) as e:
                 print(f"[armlab] releasing the follower: {e}")
             self.port = None
@@ -1879,16 +2088,16 @@ class ArmLab:
         return {"pose": self.arm.pose()}
 
     async def cmd_save_trick(self, msg):
-        t = tr.save_trick(TRICKS_DIR, msg.get("trick") or {})
-        self.tricks = tr.load_tricks(TRICKS_DIR)
+        t = tr.save_trick(TRICKS_DIR, msg.get("trick") or {}, USER_TRICKS_DIR)
+        self.tricks = tr.load_tricks(TRICKS_DIR, USER_TRICKS_DIR)
         self.event("saved", f"Saved trick '{t['name']}'", {"trick": t, "tricks": self.tricks})
         return {"trick": t, "tricks": self.tricks}
 
     async def cmd_delete_trick(self, msg):
         tid = str(msg.get("id", ""))
-        if not tr.delete_trick(TRICKS_DIR, tid):
+        if not tr.delete_trick(TRICKS_DIR, tid, USER_TRICKS_DIR):
             raise ValueError("only your own saved tricks can be deleted")
-        self.tricks = tr.load_tricks(TRICKS_DIR)
+        self.tricks = tr.load_tricks(TRICKS_DIR, USER_TRICKS_DIR)
         self.event("saved", f"Deleted trick '{tid}'", {"deleted": tid, "tricks": self.tricks})
         return {"tricks": self.tricks}
 
@@ -2465,7 +2674,7 @@ def create_app(lab: ArmLab) -> FastAPI:
     return app
 
 
-def main(argv=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(prog="python -m server.app", description="ArmLab SO-101 workshop server")
     ap.add_argument("--sim", action="store_true", help="use the simulated arm")
     ap.add_argument("--port", help="serial port of the FOLLOWER board, e.g. COM15 (default: by USB serial)")
@@ -2485,8 +2694,10 @@ def main(argv=None):
     ap.add_argument("--allow-origin", action="append", default=[], metavar="URL",
                     help="also accept the page served from this origin, e.g. http://localhost:5500 "
                          "(only needed when the web page is served by another server, ?ws=)")
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
 
+
+def build_lab(args) -> ArmLab:
     cfg = load_config()
     if portsel.migrate_known_boards(cfg) and not args.sim:
         try:
@@ -2508,7 +2719,14 @@ def main(argv=None):
     lab.origin_hosts = local_hosts(args.host)
     lab.origin_port = args.http_port
     lab.origin_extra = tuple(o.rstrip("/") for o in args.allow_origin)
-    desc = "simulator" if sim else "arm boards detected live (plug them in any time)"
+    return lab
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    lab = build_lab(args)
+    desc = "simulator" if lab.sim else "arm boards detected live (plug them in any time)"
+    url = f"http://localhost:{args.http_port}/"
     app = create_app(lab)
     lab.updater.start_background()
 

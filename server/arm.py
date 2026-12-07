@@ -417,8 +417,9 @@ class Arm:
                     "duration": round(len(kfs) * t, 2), "frames": len(kfs)}
         return self._submit(go)
 
-    def switch_bus(self, bus) -> None:
-        """swap_arms: let go of the current board (relax) and connect to another one."""
+    def switch_bus(self, bus, powered: bool = False) -> None:
+        """swap_arms: let go of the current board (relax) and connect to another one.
+        ``powered``: that board was last seen holding (until its motors say otherwise)."""
         def go():
             if self.state == "TELEOP":
                 self._end_teleop("stop")
@@ -433,12 +434,13 @@ class Arm:
             except Exception:
                 pass
             self.bus = bus
+            self.maybe_powered = powered
             self._do_connect()
         self._submit(go, timeout=10.0, keep=True)
 
-    def attach(self, bus) -> None:
+    def attach(self, bus, powered: bool = False) -> None:
         """A follower board was plugged in: adopt this (freshly made) bus and connect."""
-        self.switch_bus(bus)
+        self.switch_bus(bus, powered)
 
     def detach(self, relax: bool = False) -> None:
         """The follower board left (or was given another role): end teleop / tricks / teach,

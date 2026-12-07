@@ -26,7 +26,9 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from server.paths import RESOURCE_DIR
+
+ROOT = RESOURCE_DIR
 REPO = "HaiderAli3D/armlab"
 RELEASE_API = f"https://api.github.com/repos/{REPO}/releases/tags/latest"
 ZIP_URL = f"https://github.com/{REPO}/releases/download/latest/ArmLab-Installer.zip"

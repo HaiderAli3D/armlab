@@ -974,6 +974,12 @@ body.show .arm-tab b { font-size: 15px; }
 #updateDialog[data-busy] .modal-actions { display: none; }
 @media (max-width: 600px), (max-height: 560px) { .update-card { padding: 32px 24px 28px; } }
 
+/* Desktop app dialogs (js/desktop.js) */
+.desktop-box { z-index: 80; }
+.desktop-box .modal-actions { flex-wrap: wrap; }
+.desktop-box .spinner { display: block; width: 28px; height: 28px; margin: 20px auto 0; }
+.desktop-box select { width: 100%; margin-top: var(--s3); }
+
 /* =====================================================================================
    PRO APP LAYOUT in glass: sidebar (modes) / viewport toolbar / resizable mode panel /
    inspector, each a floating panel over the full-window scene
