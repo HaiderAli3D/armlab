@@ -1,6 +1,7 @@
 pyserial>=3.5
 fastapi>=0.110
 uvicorn>=0.29
+truststore>=0.10
 numpy>=1.26
 # tests / smoke test only
 pytest>=8
