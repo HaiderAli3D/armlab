@@ -1083,7 +1083,9 @@ export function createTwin(container, config) {
   // ---------- keyframe preview on the ghost ----------
   // Mirrors the server Player roughly: cosine easing between keyframes, `t` seconds each
   // (played at 1.25x so hover previews feel snappy), short pause, then loops.
-  function previewKeyframes(kfs, startPose) {
+  // opts.loop (idle animations): the keyframes are a cycle; after one unhurried move to the first
+  // it runs on without a pause, last pose straight to first. opts.interp: 'cosine' | 'linear'.
+  function previewKeyframes(kfs, startPose, { loop = false, interp = 'cosine' } = {}) {
     if (preview) preview.stop();
     const start = (startPose || livePose).slice(0, 6).map((v, i) => (v == null ? livePose[i] : v));
     const frames = [];
@@ -1093,21 +1095,33 @@ export function createTwin(container, config) {
       const next = prev.slice();
       (kf.pose || []).forEach((v, i) => { if (i < 5 && v != null) next[i] = v; });
       if (kf.grip != null) next[5] = kf.grip;
-      const dur = Math.max(0.05, Number(kf.t) || 1) / 1.25;
-      frames.push({ from: prev, to: next, t0: tAcc, t1: tAcc + dur });
+      let dur = Math.max(0.05, Number(kf.t) || 1) / 1.25;
+      if (loop && !frames.length) {
+        const far = Math.max(...next.slice(0, 5).map((v, i) => Math.abs(v - prev[i])));
+        dur = Math.max(dur, 1, far / 45);
+      }
+      const linear = loop && interp === 'linear' && frames.length > 0 && !kf.ease;
+      frames.push({ from: prev, to: next, t0: tAcc, t1: tAcc + dur, linear });
       tAcc += dur;
       prev = next;
     }
-    const total = tAcc + 0.8;
+    const lead = loop && frames.length ? frames[0].t1 : 0;
+    if (lead) {
+      const dur = Math.max(0.05, Number(kfs[0].t) || 1) / 1.25;
+      frames.push({ from: prev, to: frames[0].to, t0: tAcc, t1: tAcc + dur, linear: interp === 'linear' && !kfs[0].ease });
+      tAcc += dur;
+    }
+    const total = loop ? tAcc : tAcc + 0.8;
     const t0 = performance.now();
     const pose = start.slice();
     const p = {
       tick(now) {
         if (!ghost || !frames.length) return;
-        const t = ((now - t0) / 1000) % total;
+        let t = Math.max(0, (now - t0) / 1000);
+        if (t >= lead) t = lead + ((t - lead) % (total - lead));
         const f = frames.find((fr) => t < fr.t1) || frames[frames.length - 1];
         const u = Math.min(1, Math.max(0, (t - f.t0) / (f.t1 - f.t0)));
-        const e = 0.5 - 0.5 * Math.cos(Math.PI * u);
+        const e = f.linear ? u : 0.5 - 0.5 * Math.cos(Math.PI * u);
         for (let i = 0; i < 6; i++) pose[i] = f.from[i] + (f.to[i] - f.from[i]) * e;
         applyPose(ghost, pose);
         ghost.visible = true;

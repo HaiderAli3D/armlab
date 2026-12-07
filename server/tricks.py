@@ -196,11 +196,16 @@ class Player:
       * With ``max_dps`` / ``max_grip_pps`` (the 100 % speed limits), every segment is stretched
         so the cosine ease's PEAK velocity (pi/2 x delta / t) stays within that limit, so after
         speed scaling playback never exceeds max speed x speed_pct, whatever ``t`` says.
+      * ``loop=True`` (idle animations): after the lead-in the keyframes are a cycle that never
+        ends. The last one goes straight to the first, in the first one's ``t``; progress is 0
+        during the lead-in, then 0..1 per cycle.
+      * ``ease_out=True``: a one-shot linear trick slows to rest over its last segment.
     """
 
     def __init__(self, keyframes, start_pose, speed_pct=100, grip_floor=0.0,
                  max_dps: float | None = None, max_grip_pps: float | None = None,
-                 interp: str = "cosine", lead_in_dps: float | None = None):
+                 interp: str = "cosine", lead_in_dps: float | None = None,
+                 lead_in_min_s: float = LEAD_IN_MIN_S, loop: bool = False, ease_out: bool = False):
         lead_in = float(lead_in_dps) if lead_in_dps and lead_in_dps > 0 else LEAD_IN_DPS
         if interp not in INTERPS:
             raise ValueError(f"unknown interp {interp!r}")
@@ -234,10 +239,16 @@ class Player:
             durs.append(max(MIN_SEG_S, float(kf.get("t", 1.0) or 0.0)))
             self._eased.append(len(durs) == 1 or interp == "cosine" or bool(kf.get("ease")))
             prev = cur
+        self.loop = bool(loop)
+        if self.loop:
+            # closing segment, last keyframe -> first (already resolved, so nulls can't drift)
+            poses.append(list(poses[0]))
+            durs.append(durs[0])
+            self._eased.append(interp == "cosine" or bool(keyframes[0].get("ease")))
 
         # Lead-in limits joint (not gripper) speed to LEAD_IN_DPS.
         max_delta = max(abs(poses[0][j] - start[j]) for j in range(N_JOINTS))
-        durs[0] = max(durs[0], max_delta / lead_in, LEAD_IN_MIN_S)
+        durs[0] = max(durs[0], max_delta / lead_in, lead_in_min_s)
 
         # Peak-velocity bound per segment (unscaled; the speed scaling below applies equally to
         # the durations and to the allowed speed, so it is enough to bound the 100 % timing).
@@ -253,6 +264,10 @@ class Player:
             if max_grip_pps and max_grip_pps > 0:
                 need = max(need, abs(b[N_JOINTS] - a[N_JOINTS]) * f / max_grip_pps)
             durs[i] = max(durs[i], need)
+        # Twice the time, decelerating evenly: starts at the linear speed and ends at rest.
+        self._ease_out = bool(ease_out) and not self.loop and not self._eased[-1]
+        if self._ease_out:
+            durs[-1] *= 2
 
         scale = 100.0 / self.speed_pct
         self._points = [start] + poses          # segment i goes points[i] -> points[i+1]
@@ -279,6 +294,8 @@ class Player:
             u = min(1.0, max(0.0, (t - seg_start) / self._durs[i]))
             if self._eased[i]:
                 u = _ease(u)
+            elif self._ease_out and i == len(self._durs) - 1:
+                u = u * (2.0 - u)
         else:
             u = 1.0
         out = [a[j] + (b[j] - a[j]) * u for j in range(N_JOINTS + 1)]
@@ -293,6 +310,14 @@ class Player:
         """Advance by dt seconds. Returns (pose6, progress 0..1) or (None, 1.0) when done."""
         if self._done:
             return None, 1.0
+        if self.loop:
+            self.t += max(0.0, float(dt))
+            lead = self._ends[0]
+            if self.t < lead:
+                return self.pose_at(self.t), 0.0
+            cycle = self.duration - lead
+            self.t = lead + (self.t - lead) % cycle
+            return self.pose_at(self.t), (self.t - lead) / cycle
         if self.t >= self.duration:
             # Final pose was already emitted on the previous call.
             self._done = True

@@ -39,6 +39,10 @@ JOG_LEAD_S = 0.3               # a jog target never runs further than this ahead
 # Playback rate net: the Player already stretches segments so the eased peak velocity stays
 # within max speed x speed_pct; this small factor only absorbs rounding.
 PLAY_SPEED_CAP = 1.1
+# Idle animations start from wherever the arm is (shuffle: the end of the previous one): the
+# move to their first pose is unhurried.
+IDLE_LEAD_IN_DPS = 45.0
+IDLE_LEAD_IN_MIN_S = 1.0
 # Gripper sync: grippers differ a lot between arms (measured 51 vs 107 %/s on two SO-101s, and
 # slower still when holding something), so a trick slows its own clock while the gripper is
 # still travelling to where it was sent. Every gripper move then completes on every arm.
@@ -133,7 +137,8 @@ class Arm:
         self.player: PlayerLike | None = None
         self.play_name: str | None = None
         self.play_progress = 0.0
-        self._play_loop: tuple | None = None       # (keyframes, interp) of a looping trick
+        self._play_loop = False                    # the trick is a cycle that never ends
+        self._play_speed = 100.0                   # speed_pct the player was made for
         self._grip_prev: float | None = None      # gripper sync state (see GRIP_SYNC_*)
         self._grip_wait = 0.0
         self.play_rate = 1.0
@@ -305,14 +310,15 @@ class Arm:
         return self._submit(self._auto_arm)
 
     def play(self, keyframes, name: str = "trick", interp: str = "cosine", loop: bool = False,
-             guard=None) -> None:
-        """loop=True: when the trick ends it starts again from where the arm is (idle
-        animations); no trick_done event until something else stops it. ``guard``: checked on
+             guard=None, gentle: bool = False) -> None:
+        """loop=True: the keyframes are a cycle (the last goes straight to the first) that runs
+        until something else stops it; no trick_done event. ``gentle`` (idle animations): an
+        unhurried move to the first pose, and a soft end. ``guard``: checked on
         the controller thread right before the trick starts (False -> ArmError, nothing moves)."""
         def go():
             if guard is not None and not guard():
                 raise ArmError("cancelled")
-            self._do_play(keyframes, name, interp, loop)
+            self._do_play(keyframes, name, interp, loop, gentle)
         self._submit(go)
 
     def stop_play(self) -> None:
@@ -897,7 +903,7 @@ class Arm:
         self.goal = [None] * N
         self.player = None
         self.play_name = None
-        self._play_loop = None
+        self._play_loop = False
 
     def _do_teleop_start(self, leader) -> dict:
         if self.state == "ABSENT":
@@ -1042,35 +1048,43 @@ class Arm:
                    {"moves": moves})
         return {"needs_confirm": False, "moves": moves}
 
-    def _do_play(self, keyframes, name: str, interp: str = "cosine", loop: bool = False) -> None:
+    def _do_play(self, keyframes, name: str, interp: str = "cosine", loop: bool = False,
+                 gentle: bool = False) -> None:
         if not keyframes:
             raise ArmError("Trick has no keyframes")
         if interp not in ("cosine", "linear"):
             raise ValueError(f"unknown interp {interp!r}")
         self._end_teleop("move")
         self._require_torque("play")
-        player = self._make_player(keyframes, interp)
+        player = self._make_player(keyframes, interp, loop, gentle)
         self._cancel_motion()
         self.player = player
         self.play_name = name
         self.play_progress = 0.0
-        self._play_loop = (keyframes, interp) if loop else None
+        self._play_loop = bool(loop)
         self._grip_prev, self._grip_wait, self.play_rate = None, 0.0, 1.0
         with self._lock:
             self.last_hb = self.clock()    # don't trip the watchdog on the first cycle
         self.alerts = []               # the user has moved on: drop stale auto-freeze reasons
         self.state = "PLAYING"
 
-    def _make_player(self, keyframes, interp: str):
+    def _make_player(self, keyframes, interp: str, loop: bool = False, gentle: bool = False):
         factory = self._player_factory
         if factory is None:
             from .tricks import Player as factory  # lazy: tricks.py is another module's job
         start = [round(self.to_user(k, self.cmd[k]), 3) for k in range(N)]
-        player = factory(keyframes, start, self.speed_pct,
+        lead_in = float(self.cfg.get("lead_in_dps", 150))
+        extra = {"loop": True} if loop else {}
+        if gentle:
+            lead_in = min(lead_in, IDLE_LEAD_IN_DPS)
+            extra.update(lead_in_min_s=IDLE_LEAD_IN_MIN_S, ease_out=True)
+        speed = self.speed_pct
+        self._play_speed = min(100.0, speed)      # the Player's own cap
+        player = factory(keyframes, start, speed,
                          float(self.cfg.get("gripper_min_pct_tricks", 15)),
                          max_dps=float(self.cfg.get("max_joint_speed_dps", 240)),
                          max_grip_pps=float(self.cfg.get("max_gripper_speed_pps", 300)),
-                         interp=interp, lead_in_dps=float(self.cfg.get("lead_in_dps", 150)))
+                         interp=interp, lead_in_dps=lead_in, **extra)
         return player
 
     # ============================================================================ the cycle
@@ -1157,15 +1171,11 @@ class Arm:
         if self.state == "TELEOP":
             self._teleop_step(dt)
         elif self.state == "PLAYING" and self.player is not None:
-            pose, prog = self.player.sample(dt * self._grip_sync(dt))
-            if pose is None and self._play_loop is not None:
-                # looping (idle) trick: start again from where the arm is, no event
-                try:
-                    self.player = self._make_player(*self._play_loop)
-                    self.play_progress = 0.0
-                except Exception:
-                    self._play_loop = None
-            elif pose is None:
+            rate = self._grip_sync(dt)
+            if self._play_loop:               # endless: a new speed setting applies at once
+                rate *= min(1.0, scale) * 100.0 / self._play_speed
+            pose, prog = self.player.sample(dt * rate)
+            if pose is None:
                 name = self.play_name
                 self.player, self.play_name = None, None
                 self.state = "HOLDING"
@@ -1329,7 +1339,7 @@ class Arm:
             "sim": bool(getattr(self.bus, "is_sim", False)),
             "joints": joints,
             "playing": ({"name": self.play_name, "progress": round(self.play_progress, 3),
-                         "loop": self._play_loop is not None}
+                         "loop": self._play_loop}
                         if self.state == "PLAYING" else None),
             "alerts": list(self.alerts),
             "rearm_preview": copy.deepcopy(self.rearm_preview),

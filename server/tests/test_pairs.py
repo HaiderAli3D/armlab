@@ -303,6 +303,52 @@ def test_idle_shuffle_plays_one_idle_trick_after_another(tmp_path, monkeypatch):
     asyncio.run(go())
 
 
+def test_idle_loop_does_not_stall_and_follows_the_speed_slider(tmp_path, monkeypatch):
+    lab, arm, run = idle_lab(tmp_path, monkeypatch)
+    swing = [{"pose": [x, -15, 15, 0, 0], "grip": 30, "t": 0.5} for x in (20, 30, 40, 30)]
+    lab.tricks.append({"id": "sw", "name": "Sw", "idle": True, "interp": "linear", "keyframes": swing})
+
+    def moved(secs):
+        xs = []
+        for _ in range(int(secs / 0.02)):
+            run(0.02)
+            xs.append(arm.to_user(0, arm.cmd[0]))
+        assert min(xs) >= 19.5 and max(xs) <= 40.5       # stays in its cycle, never to the middle
+        return sum(abs(b - a) for a, b in zip(xs, xs[1:])) / secs
+
+    async def go():
+        await lab._handle(client(), {"cmd": "speed", "pct": 100})
+        await lab._handle(client(), {"cmd": "idle_start", "name": "sw"})
+        run(6.0)
+        assert moved(8.0) == pytest.approx(20, rel=0.06)
+        await lab._handle(client(), {"cmd": "speed", "pct": 50})
+        assert moved(8.0) == pytest.approx(10, rel=0.06)
+        await lab._handle(client(), {"cmd": "speed", "pct": 100})
+        assert moved(8.0) == pytest.approx(20, rel=0.06)
+        await lab._handle(client(), {"cmd": "stop"})
+        run(0.2)
+        assert arm.snapshot()["state"] == "HOLDING"
+    asyncio.run(go())
+
+
+def test_shuffle_goes_straight_into_the_next_idle(tmp_path, monkeypatch):
+    lab, arm, run = idle_lab(tmp_path, monkeypatch)
+    lab.tricks = [{"id": i, "name": i, "idle": True, "keyframes": [
+        {"pose": [x, -15, 15, 0, 0], "grip": 30, "t": 0.1}]} for i, x in (("a", 40), ("b", 60))]
+
+    async def go():
+        await lab._handle(client(), {"cmd": "idle_start"})
+        run(6.0)
+        lab.broadcast_once()
+        await asyncio.sleep(0.2)
+        assert arm.snapshot()["state"] == "PLAYING"
+        assert arm.player.duration >= 1.0                # a gentle lead-in, also in shuffle
+        for _ in range(150):
+            run(0.02)
+            assert arm.to_user(0, arm.cmd[0]) >= 39.5    # not through the middle
+    asyncio.run(go())
+
+
 def test_auto_idle_only_starts_on_an_arm_that_already_holds(tmp_path, monkeypatch):
     lab, arm, run = idle_lab(tmp_path, monkeypatch, idle_after_s=5)
 
