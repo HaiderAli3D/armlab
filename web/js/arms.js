@@ -5,13 +5,15 @@
 //   It lists the detected USB boards (port, role, how the role was found, motor voltage) with a
 //   role dropdown (Follower / Leader / Ignore -> set_board_role), a status line + quick action
 //   per arm with a Real | Virtual choice (virtual_arm), sliders that move a virtual leader
-//   (virtual_leader_pose), and, in the simulator only, plug / unplug switches for the sim boards.
+//   (virtual_leader_pose), how to use a virtual follower from the user's own program (program.js),
+//   and, in the simulator only, plug / unplug switches for the sim boards.
 // - isVirtual(st, role): that arm is a virtual one chosen here (not the --sim simulator).
 // Everything tolerates an older server that sends no `boards` and no "ABSENT" state.
 
 import { h, icon } from './icons.js';
 import { leaderOf } from './leader.js';
 import { rawToUser } from './joints.js';
+import { createProgramBox, programDrives } from './program.js';
 
 /** The follower board is not plugged in (not an error). */
 export function followerAbsent(st) { return st?.state === 'ABSENT'; }
@@ -51,10 +53,11 @@ export function createArmsPopover(ctx, anchors) {
   const armsBox = h('div.arms-arms');
   const boardsBox = h('div');
   const mover = createLeaderMover(ctx);
+  const program = createProgramBox(ctx);
   pop.append(
     h('div.arms-head', {}, h('b', {}, 'Arms'), h('span.arms-muted', {}, 'found automatically'),
       h('button.arms-x', { onclick: () => hide(), 'aria-label': 'Close', html: icon('x', 16) })),
-    armsBox, mover.el, boardsBox);
+    armsBox, program.el, mover.el, boardsBox);
   document.body.append(pop);
   let open = false;
   let anchor = null;
@@ -196,6 +199,7 @@ export function createArmsPopover(ctx, anchors) {
     const port = virt ? 'virtual' : isF ? st?.port : leaderOf(st).port;
     let text; let kind = 'ok'; let btn = null;
     if (!st) { text = 'waiting for the server'; kind = 'off'; }
+    else if (isF && programDrives(st)) { text = 'driven by a program · virtual'; }
     else if (s === 'ABSENT') { text = 'not plugged in'; kind = 'off'; }
     else if (s === 'NONE') { text = 'turned off'; kind = 'off'; }
     else if (s === 'FAULT' || s === 'DISCONNECTED') {
@@ -235,7 +239,9 @@ export function createArmsPopover(ctx, anchors) {
   function render(force = false) {
     if (!open) return;
     const st = ctx.store.state;
-    if (mover.update(st)) force = true;      // shown or hidden: the popover has another height
+    // shown or hidden: the popover has another height
+    if (mover.update(st)) force = true;
+    if (program.update(st)) force = true;
     const boards = boardsOf(st || ctx.store.hello).filter((b) => !b.virtual);
     const sim = !!(ctx.store.hello?.sim || st?.sim);
     const sig = JSON.stringify([boards, st?.state, leaderOf(st).state, st?.port, leaderOf(st).port, leaderOf(st).fault, (st?.alerts || [])[0], busy, sim, ctx.ws.connected,

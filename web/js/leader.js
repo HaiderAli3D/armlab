@@ -4,6 +4,8 @@
 // `teleop` (null unless the follower is in TELEOP). Everything here tolerates an old server
 // that sends neither key: it then behaves as "no leader".
 
+import { PROGRAM_TEXT } from './program.js';
+
 export const NO_LEADER = Object.freeze({
   state: 'NONE', connected: false, port: null, usb_serial: null, sim: false,
   fault: null, age_ms: null, uncalibrated: false, joints: [], setup_summary: null,
@@ -76,7 +78,7 @@ export function toggleTeleop(ctx) {
   const st = ctx.store.state;
   if (!ctx.ws.connected) { ctx.ui.toast('Not connected to the server', 'error'); return null; }
   if (isTeleop(st)) return stopTeleop(ctx);
-  if (st?.state === 'ABSENT') { ctx.ui.toast('Plug in the follower arm first', 'info'); return null; }
+  if (st?.state === 'ABSENT') { ctx.ui.toast(st.program?.driving ? PROGRAM_TEXT : 'Plug in the follower arm first', 'info'); return null; }
   if (!hasLeader(st)) { ctx.ui.toast('Plug in the leader arm first', 'info'); return null; }
   return startTeleop(ctx);
 }

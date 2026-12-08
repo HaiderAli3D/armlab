@@ -42,7 +42,7 @@ function armsBusy() {
   const st = window.armlab?.store?.state;
   if (!st && performance.now() < STATE_WAIT_MS) return true;      // page just loaded: an arm may be moving
   // idle: between two idle animations the arm holds for a moment
-  return [st, ...(st?.arms || [])].some((a) => a && (a.teleop || a.playing || a.idle
+  return [st, ...(st?.arms || [])].some((a) => a && (a.teleop || a.playing || a.idle || a.program === true || a.program?.driving
     || BUSY_STATES.includes(a.state) || BUSY_STATES.includes(a.leader?.state)));
 }
 
