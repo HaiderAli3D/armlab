@@ -67,8 +67,12 @@ export function parseUrdf(text, dirs = []) {
   const joints = JOINTS.map((n) => byName[n]);       // the file lists them tip first
   const tip = byName[TIP_JOINT];
   if (joints.some((j) => !j) || !tip || !links[ROOT]) throw new Error('URDF: joint or link missing');
-  joints.forEach((j, i) => { if (i < 5 && dirs[i] === -1) j.axis = j.axis.map((v) => -v); });
-  return { links, joints, tip, gripFlip: dirs[5] === -1 };
+  joints.forEach((j, i) => {
+    if (dirs[i] !== -1) return;
+    j.axis = j.axis.map((v) => -v);
+    [j.lower, j.upper] = [-j.upper, -j.lower];
+  });
+  return { links, joints, tip };
 }
 
 /** User pose (5 x degrees + gripper % open) -> 6 joint angles in radians. */
@@ -76,7 +80,7 @@ export function poseToRad(model, user) {
   return model.joints.map((j, i) => {
     const v = Number(user[i]) || 0;
     if (i < 5) return v * Math.PI / 180;
-    return j.lower + (model.gripFlip ? 100 - v : v) / 100 * (j.upper - j.lower);
+    return j.lower + v / 100 * (j.upper - j.lower);
   });
 }
 

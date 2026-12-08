@@ -82,8 +82,9 @@ test('a joint with dir -1 is described in the direction the user sees', () => {
   const a = at(p), b = at(m, flipped);
   near(a.tip.p, b.tip.p, 1e-12, 'tip');
   near(a.com.flatMap((c) => c.p), b.com.flatMap((c) => c.p), 1e-12, 'com');
-  const sign = [1, -1, 1, 1, 1, 1];
-  near(K.gravityTorque(b).slice(0, 5), K.gravityTorque(a).slice(0, 5).map((v, i) => v * sign[i]), 1e-12, 'tau');
+  const sign = [1, -1, 1, 1, 1, -1];
+  near(K.gravityTorque(b), K.gravityTorque(a).map((v, i) => v * sign[i]), 1e-12, 'tau');
+  for (const i of [1, 5]) near(b.joints[i].z, a.joints[i].z.map((v) => -v), 1e-12, `axis ${i}`);
   near(K.jacobian(b)[2], K.jacobian(a)[2].map((v, i) => v * sign[i]), 1e-12, 'J');
 });
 

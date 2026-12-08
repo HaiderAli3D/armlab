@@ -46,8 +46,8 @@ export function readArm(readings) {
 /** Share of the most a motor can give -> word, level ('' | 'warn' | 'crit') and what it means. */
 const STRAIN = [
   [0.05, 'Resting', '', 'Almost nothing to hold.'],
-  [0.33, 'Easy', '', 'Below the rated torque. Fine for a long time.'],
-  [0.5, 'Working', '', 'Above the rated torque. Fine for a while.'],
+  [0.33, 'Easy', '', 'Fine for a long time.'],
+  [0.5, 'Working', '', 'Fine for a while.'],
   [SHORT_SHARE, 'Hard', 'warn', 'It will heat up.'],
   [Infinity, 'Too much', 'crit', 'The motor\'s overload protection may cut in.'],
 ];

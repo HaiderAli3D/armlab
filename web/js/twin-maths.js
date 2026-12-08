@@ -154,7 +154,7 @@ export function createMathsOverlay() {
   const dots = new THREE.BufferGeometry();
   dots.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_DOTS * 3), 3));
   dots.setAttribute('color', new THREE.BufferAttribute(new Float32Array(MAX_DOTS * 3), 3));
-  const points = new THREE.Points(dots, new THREE.PointsMaterial({ map: tex.dot, size: 7 * Math.min(window.devicePixelRatio || 1, 2), sizeAttenuation: false, vertexColors: true, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
+  const points = new THREE.Points(dots, new THREE.PointsMaterial({ map: tex.dot, size: 7, sizeAttenuation: false, vertexColors: true, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
   const path = new THREE.Line(dots, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8, depthTest: false, depthWrite: false, toneMapped: false }));
   points.frustumCulled = path.frustumCulled = false;
   points.renderOrder = 14; path.renderOrder = 13;

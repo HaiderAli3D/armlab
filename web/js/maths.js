@@ -29,7 +29,7 @@ const LAYERS = [
 ];
 
 const STATUS = {
-  live: ['Live', 'Measured values come from the arm, about 30 times a second.'],
+  live: ['Live', 'Measured values come from the arm, many times a second.'],
   sim: ['Simulated', 'The simulator makes these readings up. They act like a real arm but are not measured.'],
   paused: ['Paused', 'The arm is busy with its motors. Readings carry on in a moment.'],
   model: ['Model only', 'No follower arm plugged in. The sums use the folded rest pose; measured values show as --.'],
@@ -77,6 +77,7 @@ export default async function init(ctx) {
     if (w != null && prevW != null && dt > 0 && dt <= PAUSED_MS / 1000) m.energyJ += (w + prevW) / 2 * dt;
     prevW = w;
     const now = performance.now(), last = m.history[m.history.length - 1];
+    if (last && last.w != null && dt > PAUSED_MS / 1000) m.history.push({ at: last.at + 1, w: null });   // it was paused: a gap
     if (!last || now - last.at >= PAINT_MS || (last.w == null) !== (w == null)) {
       m.history.push({ at: now, w: readArm(smooth)?.watts ?? null });
       while (m.history.length && now - m.history[0].at > HISTORY_MS) m.history.shift();
@@ -230,6 +231,7 @@ export default async function init(ctx) {
   // ---------------- IK: the handle and test targets ----------------
   let stopGhost = null, offIk = null;
   function stopPreview() { const s = stopGhost; stopGhost = null; s?.(); }
+  ctx.twin.onDrag(() => stopPreview());      // dragging the arm or the handle takes the see-through arm over
   /** Show a solve on the see-through arm: its steps one by one (replay) or just where it ends. */
   m.previewSolve = (result, seed, replay) => {
     stopPreview();
@@ -248,7 +250,8 @@ export default async function init(ctx) {
     const result = done || ctx.twin.ikSolve(target, seed);
     if (!result) return;
     m.ik = { target, seed, result, base: m.ikTuned() ? ctx.twin.ikSolve(target, seed, IK_DEFAULTS) : null };
-    if (mode !== 'drag') m.previewSolve(result, seed, mode === 'replay');
+    // During a calibration the see-through arm belongs to Calibrate.
+    if (mode !== 'drag' && !ctx.store.state?.cal) m.previewSolve(result, seed, mode === 'replay');
     syncOverlay();
     paint();
   };
@@ -257,7 +260,6 @@ export default async function init(ctx) {
     const want = open() && topic === 'ik';
     if (want && !offIk) {
       offIk = ctx.twin.onIk((r) => {
-        stopPreview();
         const pose = ctx.twin.pose;
         m.solve(r.target, [...r.trace[0].q, pose[4], pose[5]], 'drag', r);
       });
@@ -281,7 +283,7 @@ export default async function init(ctx) {
   let serial = ctx.store.hello?.follower?.usb_serial;
   ctx.store.on('hello', (msg) => {
     const s = msg.follower?.usb_serial;
-    if (s !== serial) { serial = s; reset(); }
+    if (s && s !== serial) { serial = s; reset(); }     // no serial = unplugged: it may be the same arm again
     build();
   });
   ctx.keys.onSelect(() => { syncOverlay(); paint(); });

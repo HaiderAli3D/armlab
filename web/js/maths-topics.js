@@ -49,6 +49,8 @@ function card(title, meaning, how, { cls = '', head = [] } = {}, ...body) {
     el.classList.toggle('is-how', on);
     btn.textContent = on ? 'Back' : 'How?';
     btn.setAttribute('aria-expanded', String(on));
+    btn.setAttribute('aria-label', on ? `Back to "${title}"` : `How is "${title}" worked out?`);
+    btn.title = on ? 'Back to the numbers' : 'How is this worked out?';
   }
   btn.addEventListener('click', () => {
     const on = sheet.hidden;
@@ -91,6 +93,7 @@ const mo = (s) => `<mo>${s}</mo>`;
 const sub = (a, b) => `<msub>${a}${b}</msub>`;
 const sup = (a, b) => `<msup>${a}${b}</msup>`;
 const row = (...k) => `<mrow>${k.join('')}</mrow>`;
+const overDot = (a) => `<mover>${a}<mo mathsize="1.1em">.</mo></mover>`;     // speed of; as an accent the dot sits on the letter
 const T = mi('𝖳');                                  // transpose
 const leverZ = (end) => sub(row(mo('['), sub(mi('𝐳'), mi('i')), mo('×'), mo('('), end, mo('−'), sub(mi('𝐨'), mi('i')), mo(')'), mo(']')), mi('z'));
 const EQ = {
@@ -106,8 +109,8 @@ const EQ = {
     sub(mi('𝐓'), '<mn>5</mn>'), mo('('), sub(mi('q'), '<mn>5</mn>'), mo(')'), sub(mi('𝐓'), '<mtext>tip</mtext>'))),
   chain: eq(row(mi('𝐓'), mo('='), ...[1, 2, 3, 4, 5].map((k) => sub(mi('𝐓'), `<mn>${k}</mn>`)), sub(mi('𝐓'), '<mtext>tip</mtext>'))),
   rad: eq(row(sub(mi('q'), '<mtext>rad</mtext>'), mo('='), `<mfrac>${mi('π')}<mn>180</mn></mfrac>`, sub(mi('q'), '<mtext>deg</mtext>'))),
-  jac: eq(row(mo('['), `<mtable><mtr><mtd>${mi('𝐯')}</mtd></mtr><mtr><mtd>${mi('𝛚')}</mtd></mtr></mtable>`, mo(']'), mo('='), mi('𝐉'), mo('('), mi('𝐪'), mo(')'), `<mover>${mi('𝐪')}${mo('˙')}</mover>`)),
-  speed: eq(row(`<mover>${mi('𝐱')}${mo('˙')}</mover>`, mo('='), mi('𝐉'), mo('('), mi('𝐪'), mo(')'), `<mover>${mi('𝐪')}${mo('˙')}</mover>`)),
+  jac: eq(row(mo('['), `<mtable><mtr><mtd>${mi('𝐯')}</mtd></mtr><mtr><mtd>${mi('𝛚')}</mtd></mtr></mtable>`, mo(']'), mo('='), row(mi('𝐉'), mo('('), mi('𝐪'), mo(')')), overDot(mi('𝐪')))),
+  speed: eq(row(overDot(mi('𝐱')), mo('='), mi('𝐉'), mo('('), mi('𝐪'), mo(')'), overDot(mi('𝐪')))),
   column: eq(row(sub(mi('𝐉'), mi('i')), mo('='), mo('['), `<mtable><mtr><mtd>${row(sub(mi('𝐳'), mi('i')), mo('×'), mo('('), mi('𝐩'), mo('−'), sub(mi('𝐨'), mi('i')), mo(')'))}</mtd></mtr><mtr><mtd>${sub(mi('𝐳'), mi('i'))}</mtd></mtr></mtable>`, mo(']'))),
   freedom: eq(row(mi('w'), mo('='), `<msqrt>${row(mi('det'), mo('('), sub(mi('𝐉'), mi('v')), sup(sub(mi('𝐉'), mi('v')), T), mo(')'))}</msqrt>`, mo('='), sub(mi('σ'), '<mn>1</mn>'), sub(mi('σ'), '<mn>2</mn>'), sub(mi('σ'), '<mn>3</mn>'))),
   volume: eq(row(mi('w'), mo('='), ...[1, 2, 3].map((k) => sub(mi('σ'), `<mn>${k}</mn>`)))),
@@ -139,7 +142,7 @@ function torqueView(m) {
     EQ.torque,
     '“Measured” is worked out from the motor’s current. It is an estimate, good to about 30 %, because these motors have no torque sensor. Holding still it often reads low: friction in the gears helps to hold.',
     EQ.measured,
-    'Strain is the larger of the two, as a share of the most the motor can give (stall).',
+    'Strain is the larger of the two, as a share of the most the motor can give (stall). The gripper is limited to half of that, and its own protection trips sooner.',
   ], { head: [h('div.m-mth-key', { 'aria-hidden': 'true' }, h('span', {}, h('i.own'), 'Needed for the arm'), h('span', {}, h('i.load'), 'Added by the load'), h('span', {}, h('i.meas'), 'Measured'))] },
   h('table.m-mth-table.m-mth-effort', {},
     h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, h('span.sr', {}, 'Motor')), h('td'), h('th', { scope: 'col' }, 'needed'), h('th', { scope: 'col' }, 'measured'), h('th', { scope: 'col' }, 'strain'), h('td'))),
@@ -154,7 +157,6 @@ function torqueView(m) {
   let tween = 0;
   function setLoad(g) {
     m.load = g / 1000;
-    slider.value = String(g);
     m.syncOverlay();
     m.paint();
   }
@@ -173,7 +175,7 @@ function torqueView(m) {
   slider.addEventListener('input', () => { cancelAnimationFrame(tween); setLoad(Number(slider.value)); });
   slider.addEventListener('pointerup', () => slider.blur());     // arrow keys and gamepad go back to the arm
   const presets = PRESETS.map(([name, g]) => h('button.m-mth-chip', { type: 'button', title: `${g} g`, onclick: () => glide(g) }, name));
-  const what = card('If it held something', 'Pretend the gripper holds a load. Only the sums change, never the arm.', [
+  const what = card('If it held something', 'A pretend load. Only the sums change, not the arm.', [
     'The load’s weight times its sideways distance from a motor is the extra torque. ArmLab adds load until the first motor reaches a limit.',
     EQ.payload,
     'A steady hold stops at the rated torque. A short lift stops at 80 % of stall, where the motors’ overload protection normally starts. Grip strength and speeding the load up are not included.',
@@ -205,6 +207,7 @@ function torqueView(m) {
     });
     const g = Math.round(m.load * 1000);
     value.set(String(g));
+    if (Number(slider.value) !== g) slider.value = String(g);
     slider.style.setProperty('--fill', `${(g / LOAD_MAX) * 100}%`);
     presets.forEach((b, k) => b.setAttribute('aria-pressed', String(PRESETS[k][1] === g)));
     const a = maxPayload(d.f, SERVO.RATED_NM), b = maxPayload(d.f, SHORT_SHARE * full);
@@ -278,13 +281,13 @@ function powerView(m) {
     }
   }
 
-  const stat = (v, label) => h('div.m-mth-stat', {}, v, h('span', {}, label));
+  const stat = (v, label, title = null) => h('div.m-mth-stat', { title }, v, h('span', {}, label));
   const draw1 = card('Power draw', 'How much electricity the motors use now, and over the last minute.', [
     'Each motor reports its voltage U, its current I and how hard it is driven (its duty d). Power is voltage × duty × current, plus about 0.03 A for each motor’s electronics.',
     EQ.power,
     'Adding power up over time gives energy: 1 Wh is one watt for an hour. This is an estimate, not a meter on the cable, and it leaves out the controller board and the losses in the power supply.',
   ], { head: [face(EQ.power)] },
-  h('div.m-mth-stats', {}, h('div.m-mth-hero', {}, watts.el, h('span', {}, likeHead, h('br'), like)), stat(volt, 'supply'), stat(amps, 'drawn'), stat(energy, 'since this arm was selected')),
+  h('div.m-mth-stats', {}, h('div.m-mth-hero', {}, watts.el, h('span', {}, likeHead, h('br'), like)), stat(volt, 'supply'), stat(amps, 'drawn'), stat(energy, 'used so far', 'Since this arm was selected')),
   h('div.m-mth-chart', {}, h('div.m-mth-ylab', { 'aria-hidden': 'true' }, ...tops), p.box),
   h('div.m-mth-xlab', { 'aria-hidden': 'true' }, h('span', {}, '60 s ago'), h('span', {}, '30 s'), h('span', {}, 'now')));
 
@@ -357,7 +360,7 @@ function poseView(m) {
   h('div.m-mth-trio', {}, ...[['Heading', head], ['Elevation', elev], ['Twist', twist]].map(([t, v]) => h('div', {}, h('span', {}, t), v))));
 
   const rows = ALL.map((i) => { const r = { q: mono(), v: mono() }; r.tr = h('tr', {}, h('th', { scope: 'row' }, num(i), h('span.m-mth-name', {}, m.name(i))), h('td', {}, r.q), h('td', {}, r.v)); return r; });
-  const joints = card('Joint angles', 'How far each motor has turned, and how fast it turns.', [
+  const joints = card('Joint angles', 'Each motor’s angle and how fast it turns.', [
     'A sensor in each motor splits a full turn into 4096 steps. ArmLab counts from the middle of the joint’s calibrated range.',
     EQ.rad,
     'One radian is 57.3°, the angle where the arc is as long as the radius. The gripper’s speed is in % of its opening per second.',
@@ -386,10 +389,13 @@ const TINT = [0.45, 1];               // a cell is fully tinted at this value: m
 const FREEDOM = [[70, 'Very free'], [35, 'Free'], [10, 'Getting stiff'], [-1, 'Nearly stuck']];
 const NEAR_SINGULAR = 0.025;          // m/rad, as in twin-maths.js
 
-/** Name the ellipsoid's axes as seen from the base: along the arm, across it, and up. */
+/** Name the ellipsoid's axes by the line from the shoulder to the tip: along it, across it (in the
+ *  upright plane the arm works in) and sideways. Up or forwards would not fit an arm reaching diagonally. */
 function nameAxes(man, f) {
-  const a = Math.atan2(f.tip.p[1] - f.joints[0].p[1], f.tip.p[0] - f.joints[0].p[0]);
-  const ref = [['in and out', [Math.cos(a), Math.sin(a), 0]], ['side to side', [-Math.sin(a), Math.cos(a), 0]], ['up and down', [0, 0, 1]]];
+  const p = f.tip.p, s = f.joints[1].p, a = Math.atan2(p[1] - f.joints[0].p[1], p[0] - f.joints[0].p[0]);
+  const c = Math.cos(a), n = Math.sin(a), out1 = (p[0] - s[0]) * c + (p[1] - s[1]) * n, up = p[2] - s[2], len = Math.hypot(out1, up) || 1;
+  const x = out1 / len, z = up / len;
+  const ref = [['along the arm', [c * x, n * x, z]], ['side to side', [-n, c, 0]], ['across the arm', [-c * z, -n * z, x]]];
   const left = new Set([0, 1, 2]), out = [];
   const pairs = [0, 1, 2].flatMap((k) => ref.map(([name, v], r) => ({ k, r, name, fit: Math.abs(v[0] * man.axes[k][0] + v[1] * man.axes[k][1] + v[2] * man.axes[k][2]) }))).sort((x, y) => y.fit - x.fit);
   for (const c of pairs) if (!out[c.k] && left.delete(c.r)) out[c.k] = c.name;
@@ -422,7 +428,7 @@ function jacobianView(m) {
   ], { head: [face(EQ.volume)] },
   h('div.m-mth-hero', {}, pct.el, h('span', {}, 'of this arm’s best', h('br'), word)),
   h('div.m-mth-gauge', { 'aria-hidden': 'true' }, gauge, best),
-  h('p.m-mth-cap', {}, 'Tip speed for the same motor effort, m/rad'),
+  h('p.m-mth-cap', {}, 'Tip speed for the same motor speed, m/rad'),
   ...dirs.map((r) => r.el),
   h('dl.m-mth-dl', {}, h('dt', {}, 'Condition number'), h('dd', {}, cond)), warn);
 
@@ -508,8 +514,8 @@ function ikView(m) {
   }
   const near = h('button.m-btn', { type: 'button', onclick: testTarget, title: 'Only the see-through arm moves' }, 'Try a test target');
   const far = h('button.m-btn.m-btn-ghost', { type: 'button', onclick: farTarget, title: 'Only the see-through arm moves' }, 'One out of reach');
-  const settings = card('Search settings', 'How ArmLab finds joint angles for the blue handle (inverse kinematics).', [
-    'Each step uses the Jacobian to find small turns that shrink the distance e to the target. Near a stretched-out arm those turns get huge, so damping λ holds them back: low is quick but jumpy, high is calm but slow.',
+  const settings = card('Search settings', 'How the blue handle finds the joint angles.', [
+    'Going from a tip position back to joint angles is called inverse kinematics (IK). Each step uses the Jacobian to find small turns that shrink the distance e to the target. Near a stretched-out arm those turns get huge, so damping λ holds them back: low is quick but jumpy, high is calm but slow.',
     EQ.ik,
     'Motors 1 to 4 are solved for position only, always inside their limits. The settings change the real blue handle until you press Reset or reload the page.',
   ], { head: [reset] }, ...rows.map((r) => r.el), h('div.m-mth-btns', {}, near, far));
@@ -546,7 +552,7 @@ function ikView(m) {
     while (dots.children.length > show.length) dots.lastChild.remove();
     show.forEach(([cx, cy], k) => { dots.children[k].setAttribute('cx', cx); dots.children[k].setAttribute('cy', cy); });
     baseLab.hidden = !b.length;
-    if (b.length) { const q = b[Math.floor((b.length - 1) / 2)]; baseLab.style.left = `${Math.min(p.w - 100, q[0] + 6)}px`; baseLab.style.top = `${Math.max(9, q[1] - 10)}px`; }
+    if (b.length) { const q = b[Math.floor((b.length - 1) * 0.75)]; baseLab.style.left = `${Math.min(p.w - 100, q[0] + 6)}px`; baseLab.style.top = `${Math.max(9, q[1] - 10)}px`; }
     put(xEnd, `${n} steps`);
   }
   const went = card('How the search went', 'Distance left to the target after each step. A steep line is a quick search.', [
@@ -563,7 +569,9 @@ function ikView(m) {
       const k = r.stops.indexOf(pr[r.key]);
       if (Number(r.input.value) !== k) r.input.value = String(k);
       r.input.style.setProperty('--fill', `${k / (r.stops.length - 1) * 100}%`);
-      put(r.v, r.show(pr[r.key]));
+      const text = r.show(pr[r.key]);
+      put(r.v, text);
+      r.input.setAttribute('aria-valuetext', text);
       r.el.classList.toggle('is-changed', k !== r.def);
     });
     reset.disabled = !m.ikTuned();

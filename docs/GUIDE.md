@@ -199,6 +199,8 @@ picking a pose or playing a trick arms a relaxed arm by itself.
   freedom ellipsoid, the centres of mass and glowing motors on the 3D arm. Torque and power are
   estimates from each motor's current and voltage: the motors have no torque sensor.
 
+  ![The Jacobian topic of the Maths tab](screenshots/11-maths-jacobian-1600.png)
+
 ## 6. Keyboard map
 
 | Key | Action |

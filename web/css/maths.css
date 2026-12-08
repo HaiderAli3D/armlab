@@ -44,7 +44,7 @@ body.show[data-tab="maths"] { --dock-h: clamp(320px, 44vh, 500px); }
 .m-mth-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--m-accent) 34%, transparent); color: var(--m-text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--m-accent) 60%, transparent); }
 
 /* ---------------------------------------------------------------- cards */
-.m-mth-view { flex: 1; min-height: 0; overflow: auto; container: mth / size; border-radius: 12px; }
+.m-mth-view { position: relative; flex: 1; min-height: 0; overflow: auto; container: mth / size; border-radius: 12px; }
 .m-mth-cards { display: grid; gap: 10px; height: 100%; min-height: 200px; animation: fade var(--m-t) var(--m-ease); }
 .m-mth-cards.is-torque { grid-template-columns: minmax(0, 590fr) minmax(0, 339fr); }
 .m-mth-cards.is-power, .m-mth-cards.is-jac { grid-template-columns: minmax(0, 570fr) minmax(0, 359fr); }
@@ -186,6 +186,7 @@ body.show[data-tab="maths"] { --dock-h: clamp(320px, 44vh, 500px); }
 .m-mth-jac thead th { padding: 0; height: 28px; }
 .m-mth-jac .m-mth-num { width: 15px; height: 15px; font-size: 10px; }
 .m-mth-col { display: flex; align-items: center; justify-content: center; gap: 5px; width: 100%; height: 26px; padding: 0 2px; border: 0; border-radius: 5px; background: transparent; color: var(--m-text-2); font: 550 10.5px/12px var(--f-ui); text-align: left; cursor: pointer; }
+.m-mth-col > span:last-child { min-width: 0; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }   /* long names from config.json */
 .m-mth-col:hover { background: var(--panel-3); color: var(--m-text); }
 .m-mth-col[aria-pressed="true"] { color: var(--m-text); font-weight: 650; }
 .m-mth-jac tbody th { text-align: left; font-weight: 450; color: var(--m-text-2); white-space: nowrap; }
@@ -195,16 +196,16 @@ body.show[data-tab="maths"] { --dock-h: clamp(320px, 44vh, 500px); }
 .m-mth-jac td.is-sel { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--jc) 80%, #fff); }
 .m-mth-jac .m-mth-unit { color: var(--m-muted); font-size: var(--fs-cap); text-align: center; }
 .m-mth-jac .is-second > * { border-top: 5px solid transparent; background-clip: padding-box; }
-.m-mth-say { margin-top: 6px; }
+.m-mth .m-mth-say { margin-top: 6px; }
 .m-mth-free { color: var(--m-text); font-weight: 600; }
 .m-mth-gauge { position: relative; flex: none; height: 8px; margin: 8px 0 6px; border-radius: 4px; background: var(--well); }
 .m-mth-gauge .fill { height: 100%; border-radius: 4px; background: rgba(243,243,245,.6); }
 .m-mth-gauge .best { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--load); }
 .m-mth-cap { flex: none; color: var(--m-muted); font-size: var(--fs-cap); }
-.m-mth-dir { flex: 1; max-height: 44px; display: grid; grid-template-columns: 6.6em 1fr 36px; white-space: nowrap; align-items: center; gap: 10px; }
+.m-mth-dir { flex: 1; max-height: 44px; display: grid; grid-template-columns: 7.2em 1fr 36px; white-space: nowrap; align-items: center; gap: 10px; }
 .m-mth-dir .m-mth-v { text-align: right; }
 .is-jac .m-mth-dl { line-height: 22px; border-top: 1px solid var(--m-line-soft); }
-.is-jac .is-tight :is(.m-mth-gauge .fill, .m-mth-dir:nth-of-type(6) .m-mth-bar i) { background: var(--m-warn); }
+.is-jac .is-tight :is(.m-mth-gauge .fill, .m-mth-dir:nth-child(6) .m-mth-bar i) { background: var(--m-warn); }
 .m-mth-warn { color: color-mix(in srgb, var(--m-warn) 80%, #fff); }
 
 /* ---------------------------------------------------------------- ik */
@@ -221,7 +222,7 @@ body.show[data-tab="maths"] { --dock-h: clamp(320px, 44vh, 500px); }
 .m-mth-plot .tol { stroke: var(--m-ok); stroke-dasharray: 4 4; opacity: .8; }
 .m-mth-plot .base { fill: none; stroke: var(--m-muted); stroke-width: 1.5; stroke-linejoin: round; }
 .m-mth-tag { position: absolute; color: var(--m-text-2); font-size: var(--fs-cap); line-height: 13px; white-space: nowrap; pointer-events: none; }
-.m-mth-tag:first-of-type { right: 8px; transform: translateY(-15px); }
+.m-mth-tag:first-of-type { left: 8px;   /* every curve starts far above it */ transform: translateY(-15px); }
 .m-mth-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--m-text-2); text-align: center; }
 .m-mth-ylab.is-log { width: 44px; }
 .is-ik .m-mth-xlab { padding-left: 50px; }
@@ -234,14 +235,17 @@ body.show[data-tab="maths"] { --dock-h: clamp(320px, 44vh, 500px); }
 .m-mth-specs dd { justify-content: flex-end; margin-left: -12px; padding-left: 12px; }
 
 /* ---------------------------------------------------------------- sizes */
-/* The panel dragged small: what is said again in the explanation goes first. */
+/* A short window (a laptop browser with its bars, show layout): the meaning keeps to one line. */
 @container mth (max-height: 270px) {
-  .m-mth-mean, .m-mth-cap { display: none; }
+  .m-mth-cap { display: none; }
+  .m-mth-mean { margin-bottom: 0 !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .m-mth-body { margin-top: 4px; }
   .m-mth-table thead tr { height: 13px; }
   .m-mth-stats { height: 32px; margin-bottom: 4px; }
   .m-mth-btns { padding-top: 0; }
 }
+/* The panel dragged small. */
+@container mth (max-height: 239px) { .m-mth-mean { display: none; } }
 @container mth (min-height: 330px) {
   .m-mth-card { padding: 12px 16px 14px; }
   .m-mth-mean { margin-bottom: 12px !important; }
@@ -268,6 +272,7 @@ body.show .m-mth-chips-lab { display: none; }
   .m-mth-card, .m-mth-chip, .m-mth-howbtn, .m-mth-track, .m-mth-bar, .m-mth-gauge, .m-mth-plot { border: 1px solid CanvasText; }
   .m-mth-chip[aria-pressed="true"], .m-mth .m-seg-btn[aria-pressed="true"], .m-mth-col[aria-pressed="true"] { outline: 2px solid Highlight; }
   .m-mth-track i, .m-mth-bar i, .m-mth-gauge i, .m-mth-key i { forced-color-adjust: none; background: CanvasText !important; }
+  .m-mth-track::after, .m-mth-def { forced-color-adjust: none; background: CanvasText; }
   .m-mth i.load { background: Highlight !important; }
   .m-mth-plot .ln { stroke: Highlight; }
   .m-mth-plot :is(.gr, .base, .tol, .cross) { stroke: CanvasText; }
