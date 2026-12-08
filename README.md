@@ -1,9 +1,9 @@
 # ArmLab
 
-ArmLab is a local, fully offline web app for driving SO-101 robot arms (6 Feetech STS3215
-servos each) from one laptop, made for workshops and projector demos. A Python server is the only
-thing that talks to the arms and enforces every safety rule; the browser shows a live 3D twin of
-every arm and sends requests. It supports up to two follower/leader pairs, auto-detects which USB
+ArmLab is a desktop app for Windows and Mac that drives SO-101 robot arms (6 Feetech STS3215
+servos each) from one laptop, fully offline, made for workshops and projector demos. Its built-in
+server is the only thing that talks to the arms and enforces every safety rule; the window shows a
+live 3D twin of every arm and sends requests. It supports up to two follower/leader pairs, auto-detects which USB
 board is which, and includes a simulator so you can rehearse with no hardware.
 
 ![ArmLab driving a real arm](docs/screenshots/05-live-real-arm.png)
@@ -11,29 +11,38 @@ board is which, and includes a simulator so you can rehearse with no hardware.
 > [!WARNING]
 > **The arm's 12 V power plug is the real emergency stop.** FREEZE (on screen, or Esc / Space) is
 > software. If anything looks wrong, pull the 12 V plug (not the USB cable) and keep it within
-> reach. Closing the server does not relax the arm. Read the
+> reach. An arm can keep holding after ArmLab is closed. Read the
 > [safety rules](docs/GUIDE.md#1-safety-rules-read-these-to-the-group) before every session.
 
-## Install (workshop laptops)
+## Download
 
-1. Download **ArmLab-Installer.zip** from the
-   [latest release](https://github.com/HaiderAli3D/armlab/releases/tag/latest).
-2. Extract it and double-click **Install ArmLab - Windows** or **Install ArmLab - Mac**
-   (see `READ ME FIRST.txt` inside the zip for the security prompts).
+| Computer | Download |
+|---|---|
+| **Windows** 10 or 11 (64-bit) | **[ArmLab-Setup.exe](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Setup.exe)** |
+| **Mac with an Apple chip** (M1 or newer) | **[ArmLab-Mac-arm64.dmg](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-arm64.dmg)** |
+| **Mac with an Intel chip** | **[ArmLab-Mac-x86_64.dmg](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-x86_64.dmg)** |
 
-The installer downloads a private Python 3.12 and the packages (wifi needed, about 40 MB, no admin
-rights), installs to `%LOCALAPPDATA%\ArmLab` (Windows) or `~/ArmLab` (Mac), adds an **ArmLab**
-shortcut to the Desktop (and the Windows Start menu) and starts the app at
-http://localhost:8000. Running it again updates or repairs the install and keeps calibration, arm
-roles and saved tricks. The installed version is in the `VERSION` file of the install folder.
+No Python needed, and no admin rights on Windows. Macs need macOS 13.3 or newer.
 
-**Updates:** an installed ArmLab checks the latest release in the background (at start and every
-6 hours). When a newer build is out, a large "A new ArmLab is ready" dialog appears as soon as no arm is moving; **Update now** downloads the
-installer, runs it in its own window and restarts ArmLab, keeping calibration, tricks and arm roles.
-Nothing changes until you click it. A git checkout (no `VERSION` file) never updates itself.
+**The first start needs one extra click**, because the app is not signed yet:
 
-**Trial: ArmLab as a Windows or Mac app.** The same ArmLab in its own window, without a
-console or browser, is available as an optional download: see [ArmLab Desktop](docs/DESKTOP.md).
+- **Windows:** if "Windows protected your PC" appears, choose *More info*, then *Run anyway*.
+- **Mac:** drag ArmLab onto *Applications* and open it there. When macOS refuses, choose *Done*, then
+  *System Settings > Privacy & Security > Open Anyway*.
+
+More help, the offline setup and where your files are: [docs/DESKTOP.md](docs/DESKTOP.md).
+
+**Updates:** ArmLab looks for a new version at start and every 6 hours, and offers it as soon as no arm
+is moving. Nothing changes until you click **Update now**. Calibration, tricks and arm roles are kept.
+
+<details>
+<summary>The old web version (console window and browser tab)</summary>
+
+Only for computers that cannot run the app, for example a school laptop that blocks it or an older Mac.
+It has the same screens. See [the old web version](docs/OLD-WEB-VERSION.md) for how to install it, or how
+to change from it to the app.
+
+</details>
 
 ## Features
 
@@ -62,9 +71,12 @@ Requires Python 3.10 or newer.
 
 ```
 pip install -r requirements.txt
-python -m server.app            # real arms; opens http://localhost:8000
-python -m server.app --sim      # simulator, no hardware needed
+python -m server.app            # in the browser, real arms; opens http://localhost:8000
+python -m server.app --sim      # in the browser, simulator, no hardware needed
 ```
+
+To run it in its own window, use Python 3.12 and install `packaging/requirements.txt` (Mac:
+`packaging/requirements-mac.txt`), then `python -m desktop.main --sim`.
 
 On Windows you can double-click `start.bat` instead (extra arguments are passed through, e.g.
 `start.bat --sim`). All options (`--port`, `--leader`, `--no-leader`, `--http-port`, `--host`,
@@ -81,14 +93,16 @@ The tests only use the simulator.
 
 ## Developer notes
 
-- Enable the repo's git hooks once per clone: `git config core.hooksPath .githooks`.
-  The `post-commit` hook then rebuilds `dist/ArmLab-Installer.zip` from the commit just made
-  (never blocks the commit). Build it by hand with `python tools/build_installer.py`.
-- Every push to `main` runs `.github/workflows/installer.yml`: tests, build the zip, and publish
-  it as the `latest` GitHub release.
+- **Desktop app:** every push to `main` runs `.github/workflows/desktop.yml`: tests and test builds for
+  Windows and Mac. It is published to users only by hand, see
+  [docs/DESKTOP.md](docs/DESKTOP.md#develop).
+- **Old web version:** every push to `main` also runs `.github/workflows/installer.yml`, which publishes
+  it straight away (release tag `latest`, a name its installed copies depend on). See
+  [docs/OLD-WEB-VERSION.md](docs/OLD-WEB-VERSION.md#how-it-is-built) for the git hook that rebuilds its
+  zip after each commit.
 - `config.json` entries `known_boards` and `board_pairs` map USB serial numbers to roles and
-  pairs, so they are specific to one computer's boards. The installer ships a clean
-  `config.json` (taken from the commit) and keeps an existing install's arm roles.
+  pairs, so they are specific to one computer's boards. Both versions ship a clean
+  `config.json` (taken from the commit) and keep an existing install's arm roles.
 - The frontend/backend contract is in [PROTOCOL.md](PROTOCOL.md).
 
 ## Repo layout
@@ -98,23 +112,24 @@ The tests only use the simulator.
 | `server/` | Python backend: FastAPI app, arm controller, Feetech driver, port detection, simulator, tricks, calibration, motor setup, leader |
 | `desktop/`, `packaging/` | The desktop app (Windows, Mac) and how it is built ([docs/DESKTOP.md](docs/DESKTOP.md)) |
 | `server/tests/` | pytest suite (simulator only) |
-| `web/` | Browser app: 3D twin and vendor libraries are local, no internet needed |
+| `web/` | The screens, shown by the app's window (or a browser): 3D twin and vendor libraries are local, no internet needed |
 | `tricks/builtin.json` | Built-in tricks and idle animations; `tricks/user/` holds taught tricks |
 | `calibration/` | Calibration backups and LeRobot exports |
 | `config.json` | Boards, ports, speeds, thresholds, joint names/colours/keys, poses |
-| `installer/` | One-click installer scripts for Windows and Mac |
-| `tools/build_installer.py` | Builds `dist/ArmLab-Installer.zip` |
-| `launcher.py` | Source of the optional `ArmLab.exe` launcher |
+| `installer/`, `tools/build_installer.py` | Installer of the old web version |
+| `launcher.py` | Source of an older `ArmLab.exe` launcher for the web version |
 | `start.bat` | Windows launcher for a source checkout |
-| `.githooks/post-commit` | Rebuilds the installer after each commit |
-| `.github/workflows/installer.yml` | CI: tests, build, publish the `latest` release |
-| `docs/` | Facilitator guide and screenshots |
+| `.githooks/post-commit` | Rebuilds the web version's zip after each commit |
+| `.github/workflows/desktop.yml` | CI: tests, builds and publishes the desktop app |
+| `.github/workflows/installer.yml` | CI: tests, builds and publishes the old web version |
+| `docs/` | Facilitator guide, desktop app, old web version, screenshots |
 
 ## Docs
 
+- [Desktop app](docs/DESKTOP.md): install, use, build and release.
 - [Facilitator guide](docs/GUIDE.md): safety rules, setup, arm detection, modes, keyboard map,
   bring-up checklist, calibration and motor numbering.
-- [ArmLab Desktop](docs/DESKTOP.md): the Windows and Mac app: install, use, build and release.
+- [The old web version](docs/OLD-WEB-VERSION.md): for computers that cannot run the app.
 - [PROTOCOL.md](PROTOCOL.md): the WebSocket contract between backend and frontend.
 
 ## License

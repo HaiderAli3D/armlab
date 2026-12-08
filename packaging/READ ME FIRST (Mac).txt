@@ -1,4 +1,4 @@
-ArmLab for Mac (trial), macOS 13.3 or newer
+ArmLab for Mac, macOS 13.3 or newer
 
 1. Drag ArmLab onto the Applications folder next to it.
    No administrator password? Make a folder called "Applications" in your
@@ -12,7 +12,7 @@ ArmLab for Mac (trial), macOS 13.3 or newer
    about ArmLab and choose "Open Anyway".
 
 This is needed once. If your Mac does not allow it (some school and work
-Macs), use the browser version of ArmLab:
-https://github.com/HaiderAli3D/armlab/releases/tag/latest
+Macs), use the old web version of ArmLab:
+https://github.com/HaiderAli3D/armlab/blob/main/docs/OLD-WEB-VERSION.md
 
 The arm's 12 V plug is the real emergency stop. Keep it within reach.

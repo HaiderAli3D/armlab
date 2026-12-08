@@ -1,38 +1,38 @@
-# ArmLab Desktop (Windows and Mac, trial)
+# ArmLab desktop app (Windows and Mac)
 
-ArmLab in its own window: no console, no browser tab. It has the same screens and the same server
-as the browser version, and can be installed next to it.
+This is the normal way to use ArmLab: its own window, no console, no browser tab. It replaces
+[the old web version](OLD-WEB-VERSION.md), which has the same screens and can stay installed next to it.
 
 ## Install on Windows
 
-1. Download **ArmLab-Setup.exe** from the
-   [desktop release](https://github.com/HaiderAli3D/armlab/releases/tag/desktop).
+1. Download [**ArmLab-Setup.exe**](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Setup.exe).
 2. Run it. It needs no admin rights (64-bit Windows 10 version 1809 or newer). It also needs no
    internet, unless Microsoft's WebView2 is missing: Windows 11 and most Windows 10 laptops have
    it, otherwise setup downloads it. For a laptop with neither WebView2 nor internet, use the much
-   larger **ArmLab-Setup-Offline.exe**.
+   larger [**ArmLab-Setup-Offline.exe**](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Setup-Offline.exe).
 3. Start **ArmLab Desktop** from the Start menu or the desktop.
 
 **Security warnings.** The app is not signed yet. Windows may say "Windows protected your PC":
 choose *More info*, then *Run anyway*. If *Smart App Control* blocks it, Windows has no way to allow
-only this app. Use the browser version on that laptop.
+only this app. Use [the old web version](OLD-WEB-VERSION.md) on that laptop.
 
 ## Install on a Mac
 
 Needs macOS 13.3 (Ventura) or newer.
 
-1. Download from the [desktop release](https://github.com/HaiderAli3D/armlab/releases/tag/desktop):
-   **ArmLab-Mac-arm64.dmg** for a Mac with an Apple chip (M1 or newer), **ArmLab-Mac-x86_64.dmg**
+1. Download [**ArmLab-Mac-arm64.dmg**](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-arm64.dmg)
+   for a Mac with an Apple chip (M1 or newer), or
+   [**ArmLab-Mac-x86_64.dmg**](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-x86_64.dmg)
    for an Intel Mac. (Apple menu > *About This Mac* says which one it is.)
 2. Open it and drag ArmLab onto *Applications*. Without an administrator password, make a folder
    called *Applications* in your home folder and drag it there.
 3. Open ArmLab from that folder. The app is not signed by a registered developer yet, so the first
    time macOS refuses: choose *Done*, then *System Settings > Privacy & Security > Open Anyway*.
-   Some school and work Macs do not allow that: use the browser version there.
+   Some school and work Macs do not allow that: use [the old web version](OLD-WEB-VERSION.md) there.
 
-## Coming from the browser version
+## Coming from the old web version
 
-The first start copies arm roles, calibration backups and saved tricks from the browser version
+The first start copies arm roles, calibration backups and saved tricks from the web version
 (`%LOCALAPPDATA%\ArmLab`, on a Mac `~/ArmLab`). This happens once; afterwards the two versions do not
 share changes. Not copied: an unsaved Teach draft and display preferences, because they live in
 the browser. Save a Teach draft as a trick first. Close one version before starting the other.
@@ -55,8 +55,8 @@ checks it, closes ArmLab (with the question above if an arm is holding), install
 
 **Your files** are in `%LOCALAPPDATA%\ArmLabData`, on a Mac in
 `~/Library/Application Support/ArmLab` (*File > Show data folder*), the log in its `logs` folder.
-To uninstall on a Mac, move ArmLab to the Trash; your files stay. On Windows, uninstalling from *Installed apps* asks whether to delete calibration and tricks; the
-default is to keep them.
+To uninstall on a Mac, move ArmLab to the Trash; your files stay. On Windows, uninstalling
+from *Installed apps* asks whether to delete calibration and tricks; the default is to keep them.
 
 ## Develop
 

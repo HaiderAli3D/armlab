@@ -3,7 +3,8 @@ name: Desktop app
 # Every push: tests and test builds for Windows and Mac (download it from the run's artifacts).
 # Publishing to users happens only when this workflow is started by hand on main with
 # "publish" ticked:  gh workflow run desktop.yml --ref main -f publish=true
-# It fills the release "desktop". The browser version's release "latest" is never touched.
+# It fills the release tagged "desktop", which has GitHub's "Latest" badge. The old web version's
+# release (tagged "latest") is never touched.
 
 on:
   push:
@@ -100,6 +101,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           pattern: ArmLab-*
@@ -121,17 +123,14 @@ jobs:
             if [ "$new" -le "$old" ]; then echo "Build $new is not newer than $old"; exit 1; fi
           else
             gh release create desktop --prerelease --target "$GITHUB_SHA" \
-              --title "ArmLab Desktop (trial)" --notes "Preparing."
+              --title "ArmLab" --notes "Preparing."
           fi
           # desktop.json last: it is what installed copies look at
           gh release upload desktop "ArmLab-Update-$new.exe" ArmLab-Setup.exe ArmLab-Setup-Offline.exe \
             ArmLab-Mac-*-"$new".zip ArmLab-Mac-*.dmg --clobber
           gh release upload desktop desktop.json --clobber
-          gh release edit desktop --prerelease --notes "Build $new ($(jq -r .name desktop.json)), from commit ${GITHUB_SHA}.
-
-          **Windows:** download ArmLab-Setup.exe. **Mac:** ArmLab-Mac-arm64.dmg (Apple chip, M1 or newer) or ArmLab-Mac-x86_64.dmg (Intel), macOS 13.3 or newer.
-
-          It installs next to the browser version. Use ArmLab-Setup-Offline.exe only for a laptop that has neither WebView2 (Windows 11 has it) nor internet. The ArmLab-Update and .zip files are for the app's own updates."
+          { cat .github/desktop-release.md; echo; echo "Build $new ($(jq -r .name desktop.json)), commit ${GITHUB_SHA}."; } > notes.md
+          gh release edit desktop --prerelease=false --latest --title "ArmLab for Windows and Mac" --notes-file notes.md
           # keep the previous update file for copies that are downloading it right now
           names="$(gh release view desktop --json assets --jq '.assets[].name')"
           for kind in 'ArmLab-Update' 'ArmLab-Mac-arm64' 'ArmLab-Mac-x86_64'; do

@@ -1,4 +1,4 @@
-name: Build installer
+name: Build installer (old web version)
 
 on:
   push:
@@ -26,13 +26,15 @@ jobs:
         with:
           name: ArmLab-Installer
           path: dist/ArmLab-Installer.zip
-      - name: Publish as the "latest" release
+      # Installed web copies look for the tag "latest" and read the version from the brackets in the
+      # title: keep both. --latest=false leaves GitHub's "Latest" badge to the desktop app.
+      - name: Publish as the release tagged "latest"
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           ver="$(git log -1 --format='%cd %h' --date=format:'%Y-%m-%d %H:%M')"
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest dist/ArmLab-Installer.zip \
-            --title "ArmLab installer ($ver)" \
-            --notes "Built automatically from commit ${GITHUB_SHA}." \
+          gh release create latest dist/ArmLab-Installer.zip --latest=false \
+            --title "Old web version ($ver)" \
+            --notes-file .github/old-web-release.md \
             --target "${GITHUB_SHA}"

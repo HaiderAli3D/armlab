@@ -1,5 +1,10 @@
-ArmLab - one-click install
-==========================
+ArmLab, OLD WEB VERSION - one-click install
+===========================================
+
+New: ArmLab is now an app with its own window. Use that one if you can:
+    https://github.com/HaiderAli3D/armlab#download
+This older version runs in your browser. It is for computers that cannot
+run the app (blocked by school or work, or a Mac older than macOS 13.3).
 
 You need wifi for the first install (it downloads about 40 MB).
 The install itself needs no admin rights. Your arm can be plugged in or not.

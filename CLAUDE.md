@@ -1,7 +1,8 @@
 # ArmLab
 
-Local, offline web app that drives SO-101 robot arms (Feetech STS3215 servos).
-Python/FastAPI server + plain JS frontend. See README.md for features and repo layout.
+Local, offline desktop app (Windows, Mac) that drives SO-101 robot arms (Feetech STS3215 servos).
+Python/FastAPI server + plain JS frontend in a pywebview window (`desktop/`, see docs/DESKTOP.md).
+The old web version (same server, in a browser) is kept as a fallback: docs/OLD-WEB-VERSION.md. See README.md for features and repo layout.
 
 ## Commands
 
@@ -56,8 +57,10 @@ unless the user asks for hardware.
 
 - The running app rewrites `config.json` (`known_boards`, `board_pairs`, `idle_after_s`), so it
   often shows as modified. Never commit those local entries; stage only intended settings.
-- A push to `main` runs the tests and replaces the public `latest` release. Installed copies then
-  offer it as an update, so treat a push to `main` as a release.
+- A push to `main` runs the tests and replaces the old web version's public release (tag `latest`; its
+  installed copies depend on that tag and the brackets in the title). They then offer it as an
+  update, so treat a push to `main` as a release. The desktop app is the default download and is
+  published separately: `gh workflow run desktop.yml --ref main -f publish=true`.
 - The `post-commit` hook rebuilds the installer (enable once: `git config core.hooksPath .githooks`).
   Apart from `config.json`, the zip is built from the working folder, so untracked files ship too.
   Exclude dev-only files with `SKIP_FILES` / `SKIP_DIRS` in `tools/build_installer.py`; add new

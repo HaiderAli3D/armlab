@@ -3,9 +3,12 @@
 The hands-on guide for running a workshop with ArmLab. For install and developer notes see the
 [README](../README.md).
 
-ArmLab is a local web app for driving the SO-101 follower arm (6 Feetech STS3215 servos) from one
-laptop, usually shown on a projector. It runs fully offline. The Python server is the only thing
-that talks to the arm, and it enforces every safety rule. The browser only sends requests.
+ArmLab is a desktop app for Windows and Mac that drives the SO-101 follower arm (6 Feetech STS3215
+servos) from one laptop, usually shown on a projector. It runs fully offline. Its built-in server is
+the only thing that talks to the arm, and it enforces every safety rule. The window only sends requests.
+
+If a laptop cannot run the app, use [the old web version](OLD-WEB-VERSION.md). The screens are the same;
+this guide says where starting and stopping differ.
 
 ---
 
@@ -23,48 +26,55 @@ that talks to the arm, and it enforces every safety rule. The browser only sends
 5. When a joint strains against something (load 50 % or more), its card turns orange. Load never
    stops the arm unless you set `"load_autofreeze": true` in `config.json`. ArmLab does no
    temperature handling (the number is shown only); the servo firmware cuts out on its own at about 70 °C.
-6. If the browser loses a held jog key (tab closed, window blurred), the jog stops within 0.3 s.
-   A playing trick keeps going even if the tab is hidden; press FREEZE to stop it.
-7. **Closing the server (Ctrl+C) does not relax the arm.** It keeps holding so it can't fall.
-   To end the session, press RELAX while you support the arm, *then* stop the server.
-   If the server is already stopped, support the arm and unplug its power.
+6. If ArmLab loses a held jog key (you switch to another window or open a menu), the jog stops within
+   0.3 s. A playing trick keeps going even when the window is hidden; press FREEZE to stop it.
+7. **An arm can keep holding after ArmLab is closed**, so that it can't fall. If an arm is holding when
+   you close ArmLab, it asks: **Keep holding and quit**, **Relax and quit** (support the arm first, it may
+   drop) or **Cancel**. At the end of a session support the arm and choose *Relax and quit*.
+   ArmLab is already closed and the arm still holds? Support it and unplug its power.
+   The old web version, in the browser, does not ask: press RELAX while you support the arm, *then*
+   close its black window.
 
 ## 2. Setup (once per laptop)
 
-**Workshop attendees: use the one-click installer**, `ArmLab-Installer.zip` from the repo's
-[latest release](https://github.com/HaiderAli3D/armlab/releases/tag/latest) (or `dist/ArmLab-Installer.zip` in a clone). It is
-rebuilt from the latest ArmLab **after every git commit** (`.githooks/post-commit`), and every
-push to GitHub builds it again and publishes it as the `latest` release of the repo. To build
-it by hand: `python tools/build_installer.py`. After a fresh clone, switch the hook on once
-with `git config core.hooksPath .githooks`.
+**Send attendees to the [download table in the README](../README.md#download)**, or straight to:
 
-Attendees extract the zip and double-click `Install ArmLab - Windows` or
-`Install ArmLab - Mac`. The installer downloads a private Python 3.12 and the packages (wifi
-needed, no admin rights), installs to `%LOCALAPPDATA%\ArmLab` or `~/ArmLab`, adds an
-**ArmLab** shortcut to the Desktop (and the Windows Start menu) and starts the app. Running it
-again repairs or updates the install and keeps calibration, arm roles and saved tricks. The
-installed version is in the `VERSION` file of the install folder.
-See `installer/READ ME FIRST.txt` for the steps attendees follow.
+- Windows 10 or 11: [ArmLab-Setup.exe](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Setup.exe)
+- Mac with an Apple chip: [ArmLab-Mac-arm64.dmg](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-arm64.dmg)
+- Mac with an Intel chip: [ArmLab-Mac-x86_64.dmg](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-x86_64.dmg)
+
+Expect one security prompt per laptop, because the app is not signed yet. [DESKTOP.md](DESKTOP.md) has the
+clicks for Windows and Mac. Tips for the day:
+
+- Ask people to install at home. Put the files on a USB stick too, with **ArmLab-Setup-Offline.exe** (from
+  the [release page](https://github.com/HaiderAli3D/armlab/releases/tag/desktop)) for a Windows laptop without WebView2 when the wifi is bad.
+- If a school or work laptop blocks the app, use [the old web version](OLD-WEB-VERSION.md) there. It needs
+  wifi to install.
+- ArmLab updates itself when you click **Update now**. Do that before the workshop, not during it.
 
 Manual setup, for development:
 
-- Windows with Python 3.10 or newer (the installer uses 3.12).
+- Python 3.10 or newer (3.12 to run or build the desktop app, see [DESKTOP.md](DESKTOP.md#develop)).
 - `pip install -r requirements.txt` (pyserial, fastapi, uvicorn, numpy, websockets; pytest and httpx
-  are only needed for the tests). `requirements-runtime.txt` is the smaller set the installer uses.
+  are only needed for the tests). `requirements-runtime.txt` is the smaller set the old web version installs.
 - Connect the arm's USB servo board. ArmLab finds it by USB vendor ID (CH340/CH343 `1A86`, FTDI
   `0403` or CP210x `10C4`, set in `config.json` under `usb_vids`) and works out by itself
   whether it is the follower or the leader (see section 3a). The COM number does not matter.
 
 ## 3. Start
 
-- **Double-click `start.bat`.** The server starts and the browser opens at http://localhost:8000.
+- **Open ArmLab**: on Windows *ArmLab Desktop* in the Start menu or on the desktop, on a Mac *ArmLab* in
+  Applications. Only one ArmLab can use the arms: close the web version first if it is running.
+- For a projector press **F11** (Mac: the green button) for full screen.
 - The app starts even with no arm plugged in. The top bar then shows grey chips,
   **Follower · not plugged in** and **Leader · not plugged in**. Plug the arms in at any time,
   in any order: each one is found within a second or two ("Leader arm plugged in"), with no
   restart. Unplugging an arm is not an error either: its chip just goes grey again. The app
   only switches to the simulator when you start it with `--sim`.
 
-Command-line options (run from the `armlab` folder, or pass them to `start.bat`):
+**From source** (developers): `python -m desktop.main` opens the window; `start.bat` or
+`python -m server.app` uses the browser at http://localhost:8000. Command-line options (`--http-port`,
+`--host`, `--allow-origin` and `--no-browser` only matter in the browser):
 
 | Option | Meaning |
 |---|---|
@@ -86,7 +96,7 @@ Command-line options (run from the `armlab` folder, or pass them to `start.bat`)
 ArmLab watches the USB ports all the time. When a servo board appears it decides its role in
 this order:
 
-1. **Remembered board:** `known_boards` in `config.json` maps each board's USB serial number to
+1. **Remembered board:** `known_boards` in `config.json` (in the app: *File > Show data folder*) maps each board's USB serial number to
    `follower`, `leader` or `ignore`. The two workshop boards are already in it.
 2. **Motor voltage:** for a new board ArmLab only *reads* the motors' supply voltage (it writes
    nothing). The follower runs at about 12 V, the SO-101 leader at about 5 V: under 8 V means
@@ -348,7 +358,7 @@ config.json          known_boards (USB serial -> role), board_pairs (A/B), ports
 server/              Python backend (app, arm controller, Feetech driver, simulator, tricks, calibration)
 tricks/builtin.json  built-in tricks; tricks/user/ = taught tricks
 calibration/         backups + LeRobot export
-web/                 the browser app (3D twin and vendor files are local; no internet needed)
+web/                 the screens (3D twin and vendor files are local; no internet needed)
 PROTOCOL.md          the backend <-> frontend contract
 ```
 
