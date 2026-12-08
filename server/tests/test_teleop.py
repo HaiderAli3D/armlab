@@ -74,8 +74,9 @@ def test_teleop_start_arms_catches_up_slowly_then_follows(rig):
     prev = list(arm.cmd)
     for _ in range(20):
         run(0.02)
-        for k in range(5):
-            assert abs(arm.cmd[k] - prev[k]) <= rearm * 0.02 + 1e-6
+        for k in range(5):     # (a joint back in range: its command may drop back towards it)
+            away = abs(arm.cmd[k] - arm.raw[k]) - abs(prev[k] - arm.raw[k])
+            assert away <= rearm * 0.02 + 1e-6
         prev = list(arm.cmd)
     run(4.0)
     s = arm.snapshot()
@@ -353,8 +354,7 @@ def _grip_rig(steps_per_s, sync=True):
     state["leader_on"] = False
     arm.arm()
     run(1.0)
-    # a gripper motor that travels only this fast (the sim honours Goal_Speed)
-    fbus._set(6, "Goal_Speed", int(steps_per_s))
+    fbus.speed_override[6] = steps_per_s         # a gripper motor that travels only this fast
     return fbus, arm, run
 
 

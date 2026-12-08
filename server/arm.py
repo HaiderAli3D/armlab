@@ -6,7 +6,8 @@ A loop thread runs at config.loop_hz. Each cycle it
   3. applies the safety watchdogs (jog watchdog, optional load auto-freeze; no temperature
      handling: the servo firmware has its own over-temperature cutoff),
   4. integrates the commanded target (jog / set_target / trick playback) with speed limits,
-  5. clamps every goal to the soft range in raw ticks and sync-writes Goal_Position.
+  5. clamps every goal to the soft range in raw ticks and sends it with its acceleration and
+     speed in one sync-write (see _send_goals).
 
 Public methods are thread-safe; methods that need the bus are executed inside the loop thread
 (via a queue) and block the caller until done. Units follow PROTOCOL.md: joints 0..4 in degrees
@@ -34,8 +35,13 @@ N = 6
 REARM_ACCEL = 10
 NORMAL_ACCEL = 120             # default of config "servo_accel": ~1050 deg/s^2, full speed in ~0.25 s
 NORMAL_GOAL_SPEED = 0          # 0 = servo max; the controller itself rate-limits the targets
-REARM_SETTLE_TICKS = 12        # re-arm is "done" when every joint is this close to its goal
-REARM_MAX_S = 30.0             # ...or after this long, whatever happens
+REARM_SETTLE_TICKS = 40        # a joint this close to its soft range is back in it (joints rest
+                               # up to ~30 ticks off their goal under their own weight)
+EASE_LEAD_TICKS = 150          # the command of a joint being eased in never runs further ahead than
+                               # this (13 deg: enough to pull a sagging joint into its range)
+PLAY_WAIT_S = 3.0              # a trick lets joints come back into range first, this long after
+                               # arming at most (a blocked joint must not make it start by surprise)
+SERVO_MAX_ACCEL = 254          # Maximum_Acceleration: the factory value (50) caps servo_accel
 JOG_LEAD_S = 0.3               # a jog target never runs further than this ahead of the joint
 # Playback rate net: the Player already stretches segments so the eased peak velocity stays
 # within max speed x speed_pct; this small factor only absorbs rounding.
@@ -71,6 +77,8 @@ GRIPPER_EEPROM_CONFIG = {      # LeRobot-style gripper protection
 
 # The 15-byte status block starting at Present_Position (56).
 BLOCK_ADDR, BLOCK_LEN = REG["Present_Position"][0], 15
+# The 7-byte motion block: Acceleration, Goal_Position, Goal_Time, Goal_Speed (41..47).
+MOTION_ADDR, MOTION_LEN = REG["Acceleration"][0], 7
 
 
 class PlayerLike(Protocol):
@@ -168,7 +176,8 @@ class Arm:
         self.rearm_preview: list[dict] | None = None
         self.fault_msg: str | None = None
         self.setup_summary: dict | None = None   # ScanResult while NEEDS_SETUP
-        self._rearm_since: float | None = None
+        self._easing = [False] * N        # joints being eased back into range after arming
+        self._easing_since = 0.0
         self._config_pending = False
         self._load_since: list[float | None] = [None] * N
         self._at_limit = [False] * N
@@ -470,7 +479,7 @@ class Arm:
                     pass
             self._cancel_motion()
             self.rearm_preview = None
-            self._rearm_since = None
+            self._easing = [False] * N
             try:
                 self.bus.close()
             except Exception:
@@ -544,7 +553,7 @@ class Arm:
             self._end_teleop("setup")
             self._cancel_motion()
             self.rearm_preview = None
-            self._rearm_since = None
+            self._easing = [False] * N
             try:
                 if not getattr(self.bus, "is_open", True):
                     self.bus.open()
@@ -759,9 +768,28 @@ class Arm:
         addr, size = REG[name]
         return self.bus.read(sid, addr, size)
 
-    def _sync_w(self, name: str, values: dict) -> None:
-        addr, size = REG[name]
-        self.bus.sync_write(addr, size, {s: int(v) for s, v in values.items()})
+    def _send_goals(self, goals: list[int]) -> None:
+        """Acceleration, goal and speed of every joint in ONE packet, sent every cycle.
+
+        Never split this up: a servo acts only on the last packet it got within its ~1 ms control
+        tick. With separate packets it stored an acceleration but kept moving with the old one
+        about 3 times in 4, and the register even read back right. Sync writes have no reply, so
+        repeating them is also what repairs a lost one."""
+        slow = int(round(float(self.cfg.get("rearm_speed_dps", 60)) * STEPS_PER_DEG))
+        block = {}
+        for k, sid in enumerate(self.ids):
+            acc, speed = (REARM_ACCEL, slow) if self._easing[k] else (self._accel(), NORMAL_GOAL_SPEED)
+            block[sid] = acc | encode_sm(goals[k], 15) << 8 | encode_sm(speed, 15) << 40   # time 0
+        self.bus.sync_write(MOTION_ADDR, MOTION_LEN, block)
+        self.goal_sent = list(goals)
+
+    def _raise_accel_cap(self) -> None:
+        """Let the motors use servo_accel. Lock stays 1, so this lasts until they lose power and
+        never touches the EEPROM; it counts from the next Acceleration write. A motor that does
+        not take it just accelerates less."""
+        for sid in self.ids:
+            if self._r(sid, "Maximum_Acceleration") != SERVO_MAX_ACCEL:
+                self._w(sid, "Maximum_Acceleration", SERVO_MAX_ACCEL)
 
     def _set_torque(self, value: int) -> None:
         assert value in (0, 1, 2)
@@ -782,7 +810,7 @@ class Arm:
 
     def _apply_config(self) -> None:
         """PID / return delay / gripper protection (EEPROM, only written when different, with
-        torque off and Lock=0 ... Lock=1), then normal RAM motion settings."""
+        torque off and Lock=0 ... Lock=1)."""
         for k, sid in enumerate(self.ids):
             want = dict(EEPROM_CONFIG)
             if k == GRIPPER:
@@ -797,8 +825,6 @@ class Arm:
                 self._w(sid, "Lock", 1)
             if k == GRIPPER:   # RAM copy of the torque cap only reloads at power-up
                 self._w(sid, "Torque_Limit", GRIPPER_EEPROM_CONFIG["Max_Torque_Limit"])
-        self._sync_w("Acceleration", {s: self._accel() for s in self.ids})
-        self._sync_w("Goal_Speed", {s: NORMAL_GOAL_SPEED for s in self.ids})
         self._config_pending = False
 
     def _read_state(self) -> None:
@@ -873,6 +899,7 @@ class Arm:
             # Torque was already on (app restarted while holding): do NOT drop the arm.
             # Hold in place safely (re-arm style) and defer the EEPROM config to the next arm().
             self._config_pending = True
+            self._raise_accel_cap()
             self._hold_here_slowly()
             self.state = "HOLDING"
             self._emit("armed", "Arm was already powered: holding position", {})
@@ -949,15 +976,12 @@ class Arm:
 
     def _hold_here_slowly(self) -> list[int]:
         """Invariant 2: slow speed/accel, Goal_Position = present clamped to the soft range."""
-        slow = int(round(float(self.cfg.get("rearm_speed_dps", 60)) * STEPS_PER_DEG))
-        self._sync_w("Goal_Speed", {s: encode_sm(slow, 15) for s in self.ids})
-        self._sync_w("Acceleration", {s: REARM_ACCEL for s in self.ids})
         if any(r is None for r in self.raw):     # never hold at a stale/unknown position
             raise OSError("lost the position of a servo")
         goals = [int(round(self.clamp_raw(k, self.raw[k]))) for k in range(N)]
-        self._sync_w("Goal_Position", {s: encode_sm(g, 15) for s, g in zip(self.ids, goals)})
-        self.goal_sent = list(goals)
-        self._rearm_since = self.clock()
+        self._easing = [True] * N
+        self._easing_since = self.clock()
+        self._send_goals(goals)
         return goals
 
     def _auto_arm(self) -> bool:
@@ -1019,6 +1043,7 @@ class Arm:
         self.tele_stale = False
         self._tele_stale_since = None
         self.state = "HOLDING"
+        self._drop_lead()
         self._emit("teleop", "Leader released", {"active": False, "reason": reason})
 
     def _do_set_target(self, pose) -> None:
@@ -1064,7 +1089,7 @@ class Arm:
         self._end_teleop("calibrate" if state == "CALIBRATING" else "relax")
         self._cancel_motion()
         self.rearm_preview = None
-        self._rearm_since = None
+        self._easing = [False] * N
         if self.state in ("FAULT", "DISCONNECTED"):
             raise ArmError("Not connected")
         # Prefer damping (2: joints move by hand but don't drop). Verify by read-back; any
@@ -1097,6 +1122,7 @@ class Arm:
             return {"needs_confirm": False, "moves": []}
         if self.arm_block:
             raise ArmError(self.arm_block)
+        self._raise_accel_cap()
         self._read_state()   # fresh positions
         moves = []
         for k in range(N):
@@ -1143,6 +1169,7 @@ class Arm:
             raise ValueError(f"unknown interp {interp!r}")
         self._end_teleop("move")
         self._require_torque("play")
+        self._drop_lead()              # the trick starts from where the joints really are
         player = self._make_player(keyframes, interp, loop, gentle)
         self._cancel_motion()
         self.player = player
@@ -1198,10 +1225,10 @@ class Arm:
             try:
                 self._read_state()
                 self._safety(now)
+                self._rearm_progress()
                 self._integrate(dt)
                 if self.torque_on:
                     self._write_goals()
-                self._rearm_progress(now)
             except OSError as e:
                 self._fault(e)
         self._publish()
@@ -1252,11 +1279,24 @@ class Arm:
         """Move cmd[k] toward target by at most rate*dt. True when reached."""
         d = target - self.cmd[k]
         step = rate * dt
-        if abs(d) <= step:
-            self.cmd[k] = target
-            return True
-        self.cmd[k] += math.copysign(step, d)
-        return False
+        self.cmd[k] = self._leash(k, target if abs(d) <= step else self.cmd[k] + math.copysign(step, d))
+        return self.cmd[k] == target
+
+    def _leash(self, k: int, cmd: float) -> float:
+        """A joint being eased into range is slow: its command stays close to it. A command that
+        ran far ahead would be caught up with at full speed later, perhaps after a stop."""
+        if not self._easing[k]:
+            return cmd
+        if self.raw[k] is None:
+            return self.cmd[k]
+        at = self.clamp_raw(k, self.raw[k])
+        return min(max(cmd, at - EASE_LEAD_TICKS), at + EASE_LEAD_TICKS)
+
+    def _drop_lead(self) -> None:
+        """A move ended: joints still being eased in only finish coming into their range."""
+        for k, r in enumerate(self.raw):
+            if self._easing[k] and r is not None:
+                self.cmd[k] = self.clamp_raw(k, r)
 
     def _integrate(self, dt: float) -> None:
         if not self.torque_on:
@@ -1270,6 +1310,9 @@ class Arm:
             self._end_teleop("move")          # a jog takes over (state MOVING below)
         if self.state == "TELEOP":
             self._teleop_step(dt)
+        elif (self.state == "PLAYING" and self.player is not None and any(self._easing)
+              and self.clock() - self._easing_since < PLAY_WAIT_S):
+            pass                 # the trick starts once the joints are back in their range
         elif self.state == "PLAYING" and self.player is not None:
             rate = self._grip_sync(dt)
             if self._play_loop:               # endless: a new speed setting applies at once
@@ -1304,14 +1347,15 @@ class Arm:
                 if hit and not self._at_limit[k]:
                     self._emit("limit", f"{self.names[k]} reached its limit", {"joint": k})
                 self._at_limit[k] = hit
-                self.cmd[k] = nxt
+                self.cmd[k] = self._leash(k, nxt)
         elif any(g is not None for g in self.goal):
             for k in range(N):
                 if self.goal[k] is not None and self._toward(k, self.goal[k], self.max_rate(k) * scale, dt):
                     self.goal[k] = None
             self.state = "MOVING" if any(g is not None for g in self.goal) else "HOLDING"
-        elif self.state == "MOVING":
+        elif self.state == "MOVING":          # the jog ended
             self.state = "HOLDING"
+            self._drop_lead()
         # invariant 3: every goal is clamped to the soft range
         self.cmd = [self.clamp_raw(k, c) for k, c in enumerate(self.cmd)]
 
@@ -1349,15 +1393,10 @@ class Arm:
                     else:
                         rate = rearm * STEPS_PER_DEG
                     self._toward(k, target[k], rate, dt)
-                if all(abs(self.to_user(k, self.cmd[k]) - self.to_user(k, target[k])) <= tol
+                if all(self._easing[k]         # (a blocked joint does not slow the others down)
+                       or abs(self.to_user(k, self.cmd[k]) - self.to_user(k, target[k])) <= tol
                        for k in range(N)):
                     self.tele_phase = "follow"
-                    if self._rearm_since is not None:
-                        # the re-arm's slow servo speed would make the follower lag: the
-                        # controller already rate-limits every target
-                        self._sync_w("Acceleration", {s: self._accel() for s in self.ids})
-                        self._sync_w("Goal_Speed", {s: NORMAL_GOAL_SPEED for s in self.ids})
-                        self._rearm_since = None
             else:
                 for k in range(N):
                     self._toward(k, target[k], self.max_rate(k), dt)
@@ -1383,20 +1422,29 @@ class Arm:
             self._emit("teleop", "Recording full", {"active": True, "reason": "full"})
 
     def _write_goals(self) -> None:
-        goals = [int(round(self.clamp_raw(k, self.cmd[k]))) for k in range(N)]
-        self._sync_w("Goal_Position", {s: encode_sm(g, 15) for s, g in zip(self.ids, goals)})
-        self.goal_sent = goals
+        self._send_goals([int(round(self.clamp_raw(k, self.cmd[k]))) for k in range(N)])
 
-    def _rearm_progress(self, now: float) -> None:
-        """After a safe re-arm, restore normal speed/accel once every joint has arrived."""
-        if self._rearm_since is None or not self.torque_on:
+    def _rearm_progress(self) -> None:
+        """After arming, a joint gets normal speed/accel once it is MEASURED back in its soft range
+        (one that was in range all along: at once). Never by time: a joint that was held back would
+        swing in at full speed when it comes free."""
+        if not self.torque_on:
             return
-        settled = all(r is not None and g is not None and abs(r - g) <= REARM_SETTLE_TICKS
-                      for r, g in zip(self.raw, self.goal_sent))
-        if settled or now - self._rearm_since > REARM_MAX_S:
-            self._sync_w("Acceleration", {s: self._accel() for s in self.ids})
-            self._sync_w("Goal_Speed", {s: NORMAL_GOAL_SPEED for s in self.ids})
-            self._rearm_since = None
+        for k, r in enumerate(self.raw):
+            if (not self._easing[k] or r is None
+                    or abs(r - self.clamp_raw(k, r)) > REARM_SETTLE_TICKS):
+                continue
+            self._easing[k] = False
+            if self.state == "TELEOP":
+                self.tele_phase = "catchup"    # the leader may be far from this joint by now
+            near = self.clamp_raw(k, min(max(self.cmd[k], r - REARM_SETTLE_TICKS),
+                                         r + REARM_SETTLE_TICKS))
+            if near == self.cmd[k]:
+                continue
+            # The rest of the way (EASE_LEAD_TICKS at most) at the normal rate, not in one jump.
+            if self.state in ("HOLDING", "MOVING") and self.goal[k] is None:
+                self.goal[k] = self.cmd[k]
+            self.cmd[k] = near
 
     # ============================================================================ state frame
     def _publish(self) -> None:
@@ -1412,6 +1460,8 @@ class Arm:
                     "load" if abs(self.load[k]) >= lwarn else
                     "range" if oor else None)
             tgt = self.cmd[k] if self.torque_on else r
+            if self._easing[k] and self.goal[k] is not None:
+                tgt = self.goal[k]             # its command waits for it (see _leash)
             vel = self.vel[k] / (mx - mn) * 100 if k == GRIPPER else self.vel[k] / STEPS_PER_DEG
             joints.append({
                 "id": sid,
@@ -1445,7 +1495,7 @@ class Arm:
                         if self.state == "PLAYING" else None),
             "alerts": list(self.alerts),
             "rearm_preview": copy.deepcopy(self.rearm_preview),
-            "rearming": self._rearm_since is not None,
+            "rearming": any(self._easing),
             "fault": self.fault_msg if self.state == "FAULT" else None,
             "setup_summary": copy.deepcopy(self.setup_summary) if self.state == "NEEDS_SETUP" else None,
             "teleop": ({"phase": self.tele_phase, "stale": self.tele_stale,

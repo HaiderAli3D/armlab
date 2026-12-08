@@ -1,9 +1,16 @@
 """Byte-level tests of the Feetech protocol-0 driver against a FakeSerial (no real port)."""
+import json
+from pathlib import Path
+
 import pytest
 
+from server.arm import Arm
 from server.feetech import (
     FeetechBus, checksum, decode_sm, encode_sm, make_packet, INST_SYNC_READ,
 )
+
+
+CONFIG = json.loads((Path(__file__).resolve().parents[2] / "config.json").read_text())
 
 
 class FakeSerial:
@@ -156,6 +163,23 @@ def test_sync_write_packet_no_reply():
     bus, fake = make_bus(lambda pkt, n: b"")
     bus.sync_write(42, 2, {1: 2048, 2: 1000})
     assert fake.tx == [make_packet(0xFE, 0x83, [42, 2, 1, 0x00, 0x08, 2, 0xE8, 0x03])]
+
+
+def test_arm_sends_acceleration_goal_time_and_speed_as_one_packet():
+    """Arm._send_goals on the wire: 7 bytes per servo from address 41, little-endian."""
+    bus, fake = make_bus(lambda pkt, n: b"")
+    arm = Arm(bus, CONFIG)
+    arm._easing[1] = True                                # gentle: acceleration 10, 683 steps/s
+    arm._send_goals([2048, 1000, 3, 4, 5, 6])
+    acc = CONFIG["servo_accel"]
+    assert fake.tx == [make_packet(0xFE, 0x83, [
+        41, 7,
+        1, acc, 0x00, 0x08, 0, 0, 0, 0,
+        2, 10, 0xE8, 0x03, 0, 0, 0xAB, 0x02,
+        3, acc, 3, 0, 0, 0, 0, 0,
+        4, acc, 4, 0, 0, 0, 0, 0,
+        5, acc, 5, 0, 0, 0, 0, 0,
+        6, acc, 6, 0, 0, 0, 0, 0])]
 
 
 # ------------------------------------------------------------------------------ safety
