@@ -1,9 +1,9 @@
-# ArmLab Desktop (Windows, trial)
+# ArmLab Desktop (Windows and Mac, trial)
 
 ArmLab in its own window: no console, no browser tab. It has the same screens and the same server
-as the browser version, and can be installed next to it. Macs keep the browser version for now.
+as the browser version, and can be installed next to it.
 
-## Install
+## Install on Windows
 
 1. Download **ArmLab-Setup.exe** from the
    [desktop release](https://github.com/HaiderAli3D/armlab/releases/tag/desktop).
@@ -17,8 +17,23 @@ as the browser version, and can be installed next to it. Macs keep the browser v
 choose *More info*, then *Run anyway*. If *Smart App Control* blocks it, Windows has no way to allow
 only this app. Use the browser version on that laptop.
 
-**Coming from the browser version.** The first start copies arm roles, calibration backups and
-saved tricks from `%LOCALAPPDATA%\ArmLab`. This happens once; afterwards the two versions do not
+## Install on a Mac
+
+Needs macOS 13.3 (Ventura) or newer.
+
+1. Download from the [desktop release](https://github.com/HaiderAli3D/armlab/releases/tag/desktop):
+   **ArmLab-Mac-arm64.dmg** for a Mac with an Apple chip (M1 or newer), **ArmLab-Mac-x86_64.dmg**
+   for an Intel Mac. (Apple menu > *About This Mac* says which one it is.)
+2. Open it and drag ArmLab onto *Applications*. Without an administrator password, make a folder
+   called *Applications* in your home folder and drag it there.
+3. Open ArmLab from that folder. The app is not signed by a registered developer yet, so the first
+   time macOS refuses: choose *Done*, then *System Settings > Privacy & Security > Open Anyway*.
+   Some school and work Macs do not allow that: use the browser version there.
+
+## Coming from the browser version
+
+The first start copies arm roles, calibration backups and saved tricks from the browser version
+(`%LOCALAPPDATA%\ArmLab`, on a Mac `~/ArmLab`). This happens once; afterwards the two versions do not
 share changes. Not copied: an unsaved Teach draft and display preferences, because they live in
 the browser. Save a Teach draft as a trick first. Close one version before starting the other.
 
@@ -26,45 +41,51 @@ the browser. Save a Teach draft as a trick first. Close one version before start
 
 - **Closing** stops every arm first. If an arm is holding, ArmLab asks: keep holding and quit,
   relax and quit (support the arm, it may drop), or cancel. Cancel does not resume a trick.
-- When Windows logs off or shuts down there is no question: arms stop and keep holding.
+- When the computer logs off or shuts down there is no question: arms stop and keep holding.
 - **File:** import / export a trick, back up / restore a calibration. A calibration can only be
   restored to the arm it came from, and that arm goes limp while it is written.
 - **Arm > Freeze all** works even when the page does not answer. If the page crashes, ArmLab
   freezes every arm and reloads it.
-- **F11** is full screen, **F5** reloads the page (and freezes). Esc and Space are still FREEZE.
+- **F11** is full screen, **F5** reloads the page (and freezes). On a Mac: the green button, and
+  Cmd+R. Esc and Space are still FREEZE.
 - **The 12 V plug is still the real emergency stop.**
 
 **Updates.** ArmLab offers a new build in the same dialog as before. *Update now* downloads and
 checks it, closes ArmLab (with the question above if an arm is holding), installs and reopens it.
 
-**Your files** are in `%LOCALAPPDATA%\ArmLabData` (*File > Show data folder*), the log in its `logs`
-folder. Uninstalling from *Installed apps* asks whether to delete calibration and tricks; the
+**Your files** are in `%LOCALAPPDATA%\ArmLabData`, on a Mac in
+`~/Library/Application Support/ArmLab` (*File > Show data folder*), the log in its `logs` folder.
+To uninstall on a Mac, move ArmLab to the Trash; your files stay. On Windows, uninstalling from *Installed apps* asks whether to delete calibration and tricks; the
 default is to keep them.
 
 ## Develop
 
 ```
-pip install -r packaging/requirements.txt       # Windows, Python 3.12
+pip install -r packaging/requirements.txt       # Windows, Python 3.12 (Mac: requirements-mac.txt)
 python -m desktop.main --sim
 ```
 
-Like the packaged app, this uses `%LOCALAPPDATA%\ArmLabData`. Set `ARMLAB_DATA_DIR` to another
+Like the packaged app, this uses the normal data folder. Set `ARMLAB_DATA_DIR` to another
 folder to keep a test apart.
 
 | File | What it does |
 |---|---|
 | `desktop/main.py` | start: one instance, log, data folder, server |
-| `desktop/window.py` | the window, menus, dialogs (the only pywebview code) |
+| `desktop/window.py` | the window, menus, dialogs (pywebview), the same on both systems |
+| `desktop/native_win.py`, `native_mac.py` | what differs: closing, log-off, crashes, updates |
 | `desktop/closing.py` | the close flow, tested in `server/tests/test_closing.py` |
 | `desktop/updater.py` | finds, checks and starts updates |
 | `server/runner.py` | the server on a background thread |
 | `web/js/desktop.js` | the page's side; does nothing in a browser |
-| `packaging/` | PyInstaller recipe, Inno Setup script, pinned packages |
+| `packaging/` | PyInstaller recipe, Inno Setup script, pinned packages, checks of the real window |
 
-**Build:** `python packaging/build_desktop.py --build <number>` (needs Inno Setup 6). It starts the
-packaged app with simulated arms before it makes the setup programs.
+**Build:** `python packaging/build_desktop.py --build <number>` on the system
+you build for (Windows needs Inno Setup 6). It starts the packaged app with simulated arms.
+`python packaging/check_window.py [logoff]` drives the real window through the safety cases.
+GitHub runs both on Windows, an Apple chip Mac and an Intel Mac. Its Intel Mac has no graphics
+card, so the 3D view is not checked there.
 
-**Release:** `.github/workflows/desktop.yml` makes a test build on every push. Users get one only
+**Release:** `.github/workflows/desktop.yml` makes test builds on every push. Users get one only
 when it is started by hand on `main`:
 `gh workflow run desktop.yml --ref main -f publish=true`. Keep the workflow's file name: its run
 number is the build number, and installed copies only accept a higher one.
@@ -72,7 +93,8 @@ number is the build number, and installed copies only accept a higher one.
 ### Check by hand before a release
 
 1. Install without internet and without admin rights; on a Windows 10 without WebView2 (both
-   setups); and on a laptop with Smart App Control on.
+   setups); and on a laptop with Smart App Control on. On a Mac: download the .dmg with a browser
+   and follow the steps above, with and without an administrator password.
 2. Close while idle, holding and moving, with one pair and with two; log off; sleep and wake.
 3. Hold a jog key, and a gamepad stick, while opening a menu.
 4. Update from the previous build. Uninstall, keeping and deleting the data.

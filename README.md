@@ -32,8 +32,8 @@ roles and saved tricks. The installed version is in the `VERSION` file of the in
 installer, runs it in its own window and restarts ArmLab, keeping calibration, tricks and arm roles.
 Nothing changes until you click it. A git checkout (no `VERSION` file) never updates itself.
 
-**Trial: ArmLab as a Windows app.** The same ArmLab in its own window, with a normal setup
-program, is available as an optional download: see [ArmLab Desktop](docs/DESKTOP.md).
+**Trial: ArmLab as a Windows or Mac app.** The same ArmLab in its own window, without a
+console or browser, is available as an optional download: see [ArmLab Desktop](docs/DESKTOP.md).
 
 ## Features
 
@@ -93,7 +93,7 @@ The tests only use the simulator.
 | Path | What it is |
 |---|---|
 | `server/` | Python backend: FastAPI app, arm controller, Feetech driver, port detection, simulator, tricks, calibration, motor setup, leader |
-| `desktop/`, `packaging/` | The Windows desktop app and how it is built ([docs/DESKTOP.md](docs/DESKTOP.md)) |
+| `desktop/`, `packaging/` | The desktop app (Windows, Mac) and how it is built ([docs/DESKTOP.md](docs/DESKTOP.md)) |
 | `server/tests/` | pytest suite (simulator only) |
 | `web/` | Browser app: 3D twin and vendor libraries are local, no internet needed |
 | `tricks/builtin.json` | Built-in tricks and idle animations; `tricks/user/` holds taught tricks |
@@ -111,7 +111,7 @@ The tests only use the simulator.
 
 - [Facilitator guide](docs/GUIDE.md): safety rules, setup, arm detection, modes, keyboard map,
   bring-up checklist, calibration and motor numbering.
-- [ArmLab Desktop](docs/DESKTOP.md): the Windows app: install, use, build and release.
+- [ArmLab Desktop](docs/DESKTOP.md): the Windows and Mac app: install, use, build and release.
 - [PROTOCOL.md](PROTOCOL.md): the WebSocket contract between backend and frontend.
 
 ## License

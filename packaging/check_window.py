@@ -190,9 +190,9 @@ def scenario(d):
 
         d.do_fullscreen()
         check("full screen", wait(lambda: d.gui(lambda: d.native.full), 10))
-        time.sleep(1.5)
+        time.sleep(8 if MAC else 1.5)         # macOS ignores the way back during the animation
         d.do_fullscreen()
-        check("and back", wait(lambda: not d.gui(lambda: d.native.full), 10))
+        check("and back", wait(lambda: not d.gui(lambda: d.native.full), 20))
         time.sleep(1.5)
 
         f = DATA / "file.json"
