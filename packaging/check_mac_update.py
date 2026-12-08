@@ -64,8 +64,10 @@ def wait(cond, secs=90):
 def check(name, ok, extra=""):
     print("PASS" if ok else "FAIL", name, extra, flush=True)
     if not ok:
-        log = nm.default_data_dir() / "logs" / "armlab.log"
-        print(log.read_text(encoding="utf-8")[-4000:] if log.exists() else "no log")
+        for log in (nm.default_data_dir() / "logs").glob("*.log"):
+            print(f"---- {log.name}\n{log.read_text(encoding='utf-8')[-4000:]}")
+        subprocess.run(["/bin/sh", "-c", "ps axo pid,ppid,stat,command | grep -i armlab; "
+                        "ls -la \"$1\"; lsof -nP -iTCP:8137-8139", "sh", str(APPS)])
         subprocess.run(["pkill", "-f", "ArmLabApp"])
         raise SystemExit(1)
 

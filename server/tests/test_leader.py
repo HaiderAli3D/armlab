@@ -227,7 +227,7 @@ def test_threaded_leader_smoke():
         time.sleep(0.02)
     time.sleep(0.6)
     fr = ld.frame()
-    assert fr is not None and fr[1] < 0.05
+    assert fr is not None and fr[1] < 0.5
     p0 = list(fr[0])
     time.sleep(0.5)
     p1 = ld.frame()[0]

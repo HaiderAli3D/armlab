@@ -272,6 +272,12 @@ class Desktop:
                             "use the version you have. An arm that was holding is still holding.")
         finally:
             self.win.destroy()
+            # everything is done: an event loop that does not notice must not keep ArmLab (and an
+            # update that waits for it) hanging
+            t = threading.Timer(10.0, lambda: (print("[desktop] had to end the window loop"),
+                                               os._exit(self.exit_code)))
+            t.daemon = True
+            t.start()
         return True
 
     def _install_update(self, path: Path) -> bool:

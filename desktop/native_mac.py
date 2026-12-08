@@ -126,8 +126,10 @@ def prepare_update(path: Path, target: Path | None = None) -> tuple[Path, Path]:
     return new, target
 
 
-# $1 our process id, $2 the new app, $3 the present one
+# $1 our process id, $2 the new app, $3 the present one (logs/update.log says what it did)
 SWAP = '''
+set -x
+date
 i=0
 while kill -0 "$1" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.2; i=$((i+1)); done
 if kill -0 "$1" 2>/dev/null; then rm -rf "$2"; exit 1; fi
@@ -141,10 +143,11 @@ open "$3" --args --update-failed
 
 def start_update(prepared: tuple[Path, Path], one: OneInstance) -> None:
     new, target = prepared
+    log = Path(os.environ.get("ARMLAB_DATA_DIR") or default_data_dir()) / "logs" / "update.log"
+    out = open(log, "w", encoding="utf-8")
     subprocess.Popen(["/bin/sh", "-c", SWAP, "armlab-update", str(os.getpid()), str(new),
                       str(target)], start_new_session=True, close_fds=True, cwd="/",
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL)
+                     stdin=subprocess.DEVNULL, stdout=out, stderr=out)
 
 
 # ------------------------------------------------------------------ the window
