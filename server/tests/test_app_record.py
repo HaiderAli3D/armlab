@@ -250,3 +250,40 @@ async def test_import_replaces_and_export_is_complete(rig):
     await rig.lab.cmd_save_trick({"trick": {"id": "given", "name": "Now keys", "keyframes": [
         {"pose": [0] * 5, "grip": 50, "t": 1}]}})
     assert "given" not in rig.lab.rec_frames
+
+
+@flow
+async def test_closing_keeps_trying_while_a_file_is_locked(rig):
+    """An antivirus or sync tool can lock a new file for a moment."""
+    await rig.ready()
+    await rig.take()
+    real, until = tr.save_trick, asyncio.get_running_loop().time() + 0.7
+
+    def locked(*a):
+        if loop.time() < until:
+            raise PermissionError("in use")
+        return real(*a)
+    loop = asyncio.get_running_loop()
+    tr.save_trick = locked
+    try:
+        await rig.lab.shutdown()
+    finally:
+        tr.save_trick = real
+    assert len(rig.files()) == 1 and rig.lab.exit_problems == []
+
+
+@flow
+async def test_a_page_showing_the_other_arm_hears_of_a_failed_save(rig):
+    other = Client("B")
+    rig.lab.clients.add(other)
+    await rig.ready()
+    await rig.take()
+    real = tr.save_trick
+    tr.save_trick = lambda *a: (_ for _ in ()).throw(OSError("disk full"))
+    try:
+        await rig.do(cmd="rec_stop")
+        await rig.lab._save_takes(rig.lab.pairs["A"])
+    finally:
+        tr.save_trick = real
+    (ev,) = other.events("record")
+    assert "arm A" in ev["msg"]

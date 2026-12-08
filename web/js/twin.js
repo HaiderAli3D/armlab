@@ -1041,6 +1041,8 @@ export function createTwin(container, config) {
     if (!ok) return;
     e.stopPropagation();
     e.preventDefault();
+    // preventDefault keeps the focus where it was: in a text field, Space would type, not FREEZE.
+    document.activeElement?.blur?.();
   };
   const onGrabMove = (e) => {
     if (!drag || e.pointerId !== drag.pointerId) return;

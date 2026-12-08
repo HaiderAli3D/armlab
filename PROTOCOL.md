@@ -87,7 +87,7 @@ Optional top-level fields (added for the leader): `"interp": "cosine" | "linear"
 12. `Arm.relax_confirmed` counts a motor as relaxed only when Torque_Enable reads back 0 or 2; silence counts as powered. `Arm.maybe_powered` stays true through a fault or an unplugged USB cable.
 13. Calibration survives a crash: before the first motor write of "Set middle", `calibration/interrupted.json` records `{<usb serial>: {"backup", "role"}}`. At the next start that backup is written back as soon as the board is ready; until then torque-on, teleop and a new calibration are refused. Torque-on is also refused from "Set middle" until the wizard has ended, even if a power blip takes the arm out of CALIBRATING. The record goes when the wizard ends (done, cancel, revert, clean shutdown). Not kept in the simulator or for boards without a USB serial.
 14. If a control cycle is more than 1 s late while the arm moves (the laptop slept), the arm freezes where it is at that moment (positions are read again first). Time spent in queued commands does not count. Auto-idle then waits its full delay again.
-15. Desktop app: while it is closing, every command is refused except `freeze`, `stop`, `teleop_stop` and a zero `jog`; both followers are frozen first, and board detection and auto-reconnect pause. While a native menu or dialog is open, jogs count as zero.
+15. Desktop app: while it is closing, every command is refused except `freeze`, `stop`, `teleop_stop`, `rec_stop` and a zero `jog`; both followers are frozen first, and board detection and auto-reconnect pause. While a native menu or dialog is open, jogs count as zero.
 16. A real follower that replaces a virtual arm neither moves nor powers up until the user clicks ARM (`Arm.motion_block`, see "Virtual arms").
 
 ## Leader arm
@@ -486,7 +486,7 @@ Up to two leader -> follower **pairs**, `"A"` and `"B"`, run side by side: leade
   - `"pairs": [{"id":"A","follower":"HOLDING","leader":"LIVE","teleop":false,"playing":null,"idle":false,"boards":2}, ...]` (short status of both; `boards` = present attached boards),
   - `"arms": [{"pair":"A","present":true,"state":"HOLDING","torque":true,"joints":[6 numbers]|null,"leader":{"state","joints":[6]}|null,"teleop":false,"playing":null,"idle":false}, ...]` (live pose of EVERY pair in user units; `present` false / `joints` null = no follower board; the page draws all of them),
   - `boards[i].pair`: `"A" | "B" | null` (the pair it is in, or remembered for; null for unknown / ignored boards).
-- Events of a pair's controllers, wizard and motor setup go only to the clients on that pair. `board` events and trick-library `saved` events go to everyone. `board` events carry `data.pair` and say "Follower arm B plugged in" for pair B.
+- Events of a pair's controllers, wizard and motor setup go only to the clients on that pair. `board` events, trick-library `saved` events and `record` events (a recording could not be saved) go to everyone. `board` events carry `data.pair` and say "Follower arm B plugged in" for pair B.
 
 ### Board assignment
 - Role detection is unchanged (known serial, else motor voltage, else the single-unknown guess, which only ever fills pair A; pins `--port` / `--leader` are pair A).
@@ -540,6 +540,7 @@ A row is `[seconds, 5 joint degrees, grip %]` (2..15000 rows, time rising from 0
 - `track` has no `speed_pct` scaling, no gripper floor (`gripper_min_pct_tricks`) and no gripper sync. The soft-range clamp and the top speed (`max_joint_speed_dps`, `max_gripper_speed_pps`) still hold, so a movement from another arm may be flattened, never unsafe.
 - `lead` follows `speed_pct`, also when it changes on the way.
 - With a fixed cycle time the goals are the recorded ones to the tick (`server/tests/test_record_motion.py`). The physical path can still differ with the load or the supply voltage.
+- One exception: a `stop` or the jog watchdog inside a take makes the goals jump back to where the arm was. Replay makes that jump at top speed, so a joint that lagged far behind may briefly go further than it did, before it ends at the same place.
 
 | Command | Reply `data` | Notes |
 |---|---|---|

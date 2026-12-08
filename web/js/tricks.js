@@ -199,7 +199,20 @@ export default function init(ctx) {
     h('div.m-tk-tilebar'));
   }
 
+  // Never replace the tiles under a pressed mouse button (the click that ends a rename would be
+  // lost with its button): that render comes right after the click.
+  let pressed = false;
+  let renderLater = false;
+  window.addEventListener('pointerdown', () => { pressed = true; }, true);
+  for (const type of ['pointerup', 'pointercancel']) {
+    window.addEventListener(type, () => {
+      pressed = false;
+      if (renderLater) { renderLater = false; setTimeout(render, 0); }
+    }, true);
+  }
+
   function render() {
+    if (pressed) { renderLater = true; return; }
     if (root.contains(document.activeElement) && document.activeElement.matches('.rec-name')) return;   // renaming: after that
     const idles = tricks.filter((t) => t.idle);
     const builtin = tricks.filter((t) => t.builtin !== false && !t.idle);

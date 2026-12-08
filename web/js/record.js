@@ -72,6 +72,7 @@ export default function init(ctx) {
   const status = document.getElementById('recStatus');
 
   let busy = false;          // rec_start / rec_stop in flight
+  let lastToggle = -1e9;     // a double click is one click
   let mine = false;          // this page pressed Record (an arm switch cancels a waiting one)
   let pair = ctx.pair;
   let phase = null;          // of the last frame: null | 'waiting' | 'recording'
@@ -91,12 +92,13 @@ export default function init(ctx) {
   }
 
   async function toggle() {
-    if (busy) return;
+    if (busy || performance.now() - lastToggle < 400) return;
     const st = ctx.store.state;
     const stop = !!st?.rec;
     const why = stop ? null : blocked(st);
     if (why) { ctx.ui.toast(why, 'info', { key: 'rec' }); return; }
     busy = true;
+    lastToggle = performance.now();
     try {
       if (stop) {
         const r = await ctx.ws.request({ cmd: 'rec_stop' });

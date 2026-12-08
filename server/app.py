@@ -441,9 +441,18 @@ class ArmLab:
                     await asyncio.to_thread(self.leader.stop)
                 # Freeze (keep holding), never relax on exit: relaxing would let the arm drop.
                 await asyncio.to_thread(self.arm.stop, False)
-            await self._save_takes(self.pairs[pid])
-            if self.pairs[pid].arm.takes():
+        # Only now that every arm has stopped: a file can be locked for a moment (antivirus, sync).
+        give_up = time.monotonic() + 3.0
+        while True:
+            for p in self.pairs.values():
+                await self._save_takes(p)
+            if not any(p.arm.takes() for p in self.pairs.values()):
+                break
+            if time.monotonic() >= give_up:
                 self.exit_problems.append("A recorded movement could not be saved.")
+                print("[armlab] WARNING: a recorded movement could not be saved.")
+                break
+            await asyncio.sleep(0.3)
         print("\n[armlab] Server stopped.")
         if holding:
             print("[armlab] NOTE: the arm is STILL HOLDING its position (torque on).")
@@ -860,10 +869,10 @@ class ArmLab:
         return snap
 
     def event(self, kind: str, msg: str, data: dict | None = None):
-        """An event of the current pair: sent to the clients looking at that pair. Board and
-        trick-library events concern everyone."""
+        """An event of the current pair: sent to the clients looking at that pair. Board,
+        trick-library and "could not save the recording" events concern everyone."""
         ev = {"type": "event", "kind": kind, "msg": msg, "data": data or {}}
-        if kind == "board" or "tricks" in ev["data"]:
+        if kind in ("board", "record") or "tricks" in ev["data"]:
             for c in list(self.clients):
                 c.send(ev)
         else:
@@ -1617,7 +1626,8 @@ class ArmLab:
                         if not p.save_failed:
                             p.save_failed = True
                             with self._as(p.id):
-                                self.event("record", f"Could not save the recording: {e}. Trying again.",
+                                self.event("record", f"Could not save the recording of arm {p.id}: {e}. "
+                                           "Trying again.",
                                            {"error": str(e)})
                         return
                     p.save_failed = False

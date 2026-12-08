@@ -1251,6 +1251,8 @@ class Arm:
             self._do_relax(state=self.state if self.state in ("RELAXED", "TEACH") else "RELAXED")
             raise ArmError(f"Servo(s) {failed} did not accept torque-on; arm left relaxed")
         self.cmd = [float(g) for g in goals]
+        if self.rec is not None and self.rec.phase == "waiting":
+            self.rec.armed(goals, self.raw, [round(self.to_user(k, g), 2) for k, g in enumerate(goals)])
         self.goal = [None] * N
         self.rearm_preview = None
         self.alerts = []

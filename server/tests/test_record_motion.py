@@ -411,3 +411,17 @@ def test_recording_never_writes_to_the_leader(rig):
     leader(rig)
     rig.arm.rec_stop()
     assert rig.lbus.write_log[n:] == []
+
+
+@pytest.mark.parametrize("dps", [30, 90])
+def test_arming_while_the_limp_arm_is_pushed_does_not_start_it(rig, dps):
+    rig.ready()
+    rig.arm.relax()
+    rig.arm.rec_start()
+    for _ in range(20):
+        rig.fbus.push(1, round(rig.arm.raw[0] + dps * 4096 / 360 * 0.02))
+        rig.run(0.02)
+    rig.fbus.push(1, round(rig.arm.raw[0] + dps * 4096 / 360 * 0.02))
+    rig.arm.arm()
+    rig.run(1)
+    assert rig.phase() == "waiting"

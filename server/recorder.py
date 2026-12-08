@@ -50,6 +50,12 @@ class Recorder:
         self._ring.append((now, tuple(goals), tuple(raw), tuple(pose)))
         self._hits, self._settle = 0, None
 
+    def armed(self, goals, raw, pose) -> None:
+        """Waiting, and a limp arm was just armed where it is now: nothing before that (a hand
+        still moving it) counts. Keeps the time of the last row: the first command comes after."""
+        if self._ring:
+            self.rest(self._ring[-1][0], goals, raw, pose)
+
     def hold(self, now, goals, raw, pose) -> None:
         """Waiting, and the arm is moving on its own account (leader catch-up, a trick)."""
         self.rest(now, goals, raw, pose)
