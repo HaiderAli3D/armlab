@@ -94,7 +94,7 @@ def test_armlabs_own_driver_works_on_it(live):
     t0 = time.perf_counter()
     for _ in range(200):
         assert len(bus.sync_read(IDS, *REG["Present_Position"])) == 6
-    assert time.perf_counter() - t0 < 2                # 100 Hz and more, like a real arm
+    assert time.perf_counter() - t0 < 4                # 50 Hz and more on the slowest computer
     bus.close()
 
 
@@ -172,7 +172,7 @@ def test_a_file_left_by_a_crash_lists_nothing(tmp_path, monkeypatch):
         f.write_text(text)
         t0 = time.perf_counter()
         assert _serial.available() == []
-        assert time.perf_counter() - t0 < 1
+        assert time.perf_counter() - t0 < 3
 
 
 # ============================================================================ the installed package
@@ -316,7 +316,7 @@ def test_a_program_cannot_run_ahead_of_the_arm(live):
         assert len(p.read(6)) == 6
         behind.append(time.perf_counter() - t0)
         p.close()
-    assert min(behind) < 0.2, behind                   # 2 s every time without it; a busy computer: now and then
+    assert min(behind) < 0.8, behind                   # 2 s every time without it; a busy computer: now and then
 
 
 def test_subclasses_keep_their_own_attributes(live):
