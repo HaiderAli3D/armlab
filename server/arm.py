@@ -120,12 +120,14 @@ SLEEP_GAP_S = 1.0    # a control cycle this late while moving: stop instead of c
 
 
 class Arm:
-    def __init__(self, bus, config: dict, clock: Callable[[], float] = time.monotonic,
+    def __init__(self, bus, config: dict, clock: Callable[[], float] = time.perf_counter,
                  player_factory: Callable[..., PlayerLike] | None = None):
         self.bus = bus
         self.cfg = config
+        # perf_counter: time.monotonic moves in ~15.6 ms steps on Windows before Python 3.13, far
+        # too coarse for 20 ms cycles. Compare these times only with each other.
         self.clock = clock
-        self._gap_clock = awake_clock if clock is time.monotonic else clock
+        self._gap_clock = awake_clock if clock is time.perf_counter else clock
         self._last_awake: float | None = None
         self._player_factory = player_factory
         joints = config["joints"]
