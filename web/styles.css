@@ -1077,7 +1077,7 @@ body.show .arm-tab b { font-size: 15px; }
    by side. Stack the number badge over the name so the whole word gets the column. */
 body.show .dock .m-kbd-lab { flex-direction: column; align-items: center; gap: 2px; padding: 3px 2px; }
 body.show .dock .m-kbd-lab span:last-child { text-align: center; }
-@container dock (min-width: 790.01px) and (max-width: 900px) {   /* three columns, just: as narrow as that */
+@container dock (min-width: 790.01px) and (max-width: 960px) {   /* three columns, just: as narrow as that */
   .dock .m-kbd-lab { flex-direction: column; align-items: center; gap: 2px; padding: 3px 2px; }
   .dock .m-kbd-lab span:last-child { text-align: center; }
 }

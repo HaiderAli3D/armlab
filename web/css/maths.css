@@ -15,7 +15,7 @@ body[data-tab="maths"] {
   --lab-size: var(--lab-l);
   --scene-min: 250px;                                                  /* width the arm keeps */
   --scene-w: calc(100vw - var(--f-left) - var(--f-right));
-  --lab-min: 284px;
+  --lab-min: 300px;
   --lab-max: max(var(--lab-min), calc(100vw - var(--c-left) - var(--c-right) - var(--pad) - var(--scene-min)));
   --dock-h: clamp(204px, 26.5vh, 292px);
   --dock-size: var(--dock-h);
@@ -23,7 +23,7 @@ body[data-tab="maths"] {
   --deck-min: 150px;
   --deck-max: var(--dock-max);
   --f-left: calc(var(--c-left) + var(--lab-size) + var(--pad));        /* the camera centres on what is left */
-  --dial: max(58px, min(clamp(84px, 12.5vh, 150px), var(--scene-w) / 4 - 24px));   /* width of a dial: four in a row fit */
+  --dial: max(58px, min(clamp(84px, 12.5vh, 150px), var(--scene-w) / 4 - 30px));   /* width of a dial: four in a row fit */
   --dials: calc(var(--dial) * .8 + 50px);                              /* height of the row of dials */
 }
 body[data-tab="maths"].dock-sized { --dock-size: var(--dock-h); }        /* that height is for the other tabs */

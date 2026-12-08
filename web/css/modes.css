@@ -378,7 +378,9 @@
   .m-cal-grid { grid-template-columns: 1fr; }
   .m-tc-save { margin-left: 0; }
 }
-/* the same in a large window, when the user has made the dock narrow (a wide inspector or sidebar) */
+/* the same in a large window, when the user has made the dock narrow (a wide inspector or sidebar).
+   The show layout's dock is narrower to begin with and keeps its columns down to 890px. */
+@container dock (max-width: 1000px) { :where(body:not(.show)) .m-dv-grid { grid-template-columns: 180px minmax(0, 1fr) 260px; gap: 14px; } }
 @container dock (max-width: 890px) {
   .m-dv-grid { grid-template-columns: 180px minmax(0, 1fr) 260px; gap: 14px; }
   .m-kbd-row { grid-template-columns: repeat(6, minmax(40px, 80px)); }
