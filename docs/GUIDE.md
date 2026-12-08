@@ -6,7 +6,7 @@ Not installed yet? Start with the [install steps](../README.md#install). The pic
 - [Safety rules](#safety-rules)
 - [Plug in and make the first move](#plug-in-and-make-the-first-move)
 - [The window](#the-window)
-- [Try it without an arm](#try-it-without-an-arm)
+- [Try it without an arm](#try-it-without-an-arm), also from [your own Python program](PYTHON.md)
 
 **The six modes**
 - [Drive](#drive): move the arm
@@ -102,10 +102,18 @@ many keyboards) for the show layout, which makes the important things bigger and
 You can mix them: a virtual leader can drive a real follower, and a real leader a virtual follower.
 
 - **Back to the real arm:** click **Real**. If a real arm is plugged in while you use a virtual one, it takes
-  over by itself. Either way a real follower stays still until you click **ARM**.
+  over by itself, unless [your own program](PYTHON.md) is driving the virtual one. Either way a real follower stays still until you click **ARM**.
 - **"Relax the follower first"** means the real arm is holding. Support it, press **RELAX**, then choose Virtual.
 - ArmLab always starts with real arms. A virtual arm cannot be calibrated, have its motors numbered, or be
   moved by hand in Teach.
+
+### Your own Python program
+
+A program written for a real SO-101 can drive the virtual follower: it opens port `ARMLAB` instead of, say,
+`COM15`. Click **Follower** to see the one command it needs, and read
+[Drive the virtual arm from your own Python program](PYTHON.md), which has examples.
+
+While a program drives the arm, ArmLab's own controls are off. **Disconnect program** ends it.
 
 ### Simulator
 
@@ -408,6 +416,7 @@ The state is shown at the top, next to **Recheck arms**.
 | PLAYING | A trick, an idle animation or a pose is playing |
 | TEACH | The arm is limp so you can pose it |
 | TELEOP | The leader is driving the follower |
+| PROGRAM | [Your own program](PYTHON.md) is driving the virtual follower |
 | CALIBRATING | Calibration is running |
 | MOTOR SETUP | The motors are being numbered. The arm is limp |
 | NEEDS SETUP | Motors share a number or are missing. Open [Motors](#motors) |

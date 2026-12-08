@@ -39,6 +39,10 @@ small **SIM** strip under the steps to "plug in" cables and "wiggle" joints.
 
 `python -m server.app --help` lists them too. The environment variable `ARMLAB_DATA_DIR` keeps settings,
 calibration and saved tricks in another folder. `server.app` needs a `config.json` in it; the desktop app makes one.
+`ARMLAB_PORT_FILE` moves the file through which programs find the [virtual arm](PYTHON.md) (`~/.armlab/port.json`).
+
+Programs cannot use the arms of `--sim`. To work on that without touching real arms, use a data folder whose
+`config.json` has `"usb_vids": []`, start without `--sim` and choose **Virtual**.
 
 ## Tests
 
@@ -90,6 +94,7 @@ pairs and the idle delay. Close ArmLab before you edit it.
 | `server/` | Python backend: FastAPI app, arm controller, Feetech driver, port detection, simulator, tricks, calibration, motor setup, leader |
 | `server/tests/` | pytest suite (simulator only) |
 | `web/` | The screens, shown by the app's window or a browser. The 3D view and all libraries are local, so no internet is needed |
+| `armlab_port/`, `tools/build_port_wheel.py` | The package for [the user's own Python](PYTHON.md), and what makes the wheel in `web/port/`. Run it after every change in `armlab_port/` and commit the wheel |
 | `desktop/`, `packaging/` | The desktop app (Windows, Mac) and how it is built ([DESKTOP.md](DESKTOP.md#develop)) |
 | `tricks/builtin.json` | Built-in tricks and idle animations. `tricks/user/` holds saved tricks |
 | `calibration/` | Calibration backups and LeRobot exports |

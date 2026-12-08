@@ -123,6 +123,11 @@ The [guide](docs/GUIDE.md) explains every screen.
 
 ![The Motors screen showing which cable to plug in next](docs/screenshots/motors-numbering.png)
 
+### Write your own code
+
+- **Program without an arm:** LeRobot, Feetech SDK and pyserial programs can drive ArmLab's
+  [virtual arm](docs/PYTHON.md) as if it were a real SO-101, and later the real one with the same code.
+
 ### See the maths
 
 - **Live control panel:** torque, power, reach, the Jacobian and the tip matrix, also drawn on the 3D arm.
@@ -138,6 +143,7 @@ The [guide](docs/GUIDE.md) explains every screen.
 | Download ArmLab | [Releases page](https://github.com/HaiderAli3D/armlab/releases/latest) |
 | Learn how to use it | [Guide](docs/GUIDE.md) |
 | Get help with installing, updating or removing it | [Install help](docs/DESKTOP.md) |
+| Drive the virtual arm from my own Python program | [Python guide](docs/PYTHON.md) |
 | Run a workshop | [Workshop guide](docs/WORKSHOP.md) |
 | Use it on a computer that blocks the app | [Old web version](docs/OLD-WEB-VERSION.md) |
 | Change the code or run it from source | [Developer notes](docs/DEVELOPING.md) |
