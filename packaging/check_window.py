@@ -102,6 +102,49 @@ def log_off(d, arm):
         check("server stopped, arm still holding", not d.server.alive and arm.maybe_powered)
 
 
+# The Maths tab is the page that leans most on the browser engine (equations, container queries), and
+# WKWebView and WebView2 differ there: what its instruments show, as JSON.
+MATHS_JS = r"""(() => {
+  const q = (s) => [...document.querySelectorAll(s)].filter((e) => e.getClientRects().length);
+  const box = (s) => q(s).map((e) => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round); });
+  const text = q('.m-mth, .rail').map((e) => e.innerText).join(' ');
+  return JSON.stringify({
+    dials: q('.m-mth-dial').length, motors: q('.jc-mth').length, instruments: q('.m-mth-mod').length,
+    equations: q('.m-mth-head math').map((e) => Math.round(e.getBoundingClientRect().width)),
+    tip: q('.m-mth-mid').map((e) => e.textContent.replace('−', '-')), watts: q('.m-mth-dialv b')[0]?.textContent,
+    bad: (text.match(/NaN|undefined|Infinity/) || [''])[0], ik: q('.is-ik .m-mth-line')[0]?.textContent,
+    deck: box('.m-mth-deck > *'), left: box('.m-mth-left')[0], rail: box('.inspector')[0],
+    size: [innerWidth, innerHeight], toasts: document.getElementById('toasts').innerText,
+  });
+})()"""
+
+
+def check_maths(d, gl):
+    def look():
+        return json.loads(d.js(MATHS_JS) or "{}")
+    d.js("window.armlab.ui.selectTab('maths')")
+    wait(lambda: (look().get("watts") or "--") != "--", 10)
+    time.sleep(1)                 # the panels slide to their new places
+    m = look()
+    number = [x.replace(".", "", 1).lstrip("-").isdigit()
+              for x in m.get("tip", [])]
+    check("maths: every instrument is there", m.get("dials") == 4 and m.get("motors") == 6
+          and m.get("instruments") == 8, m)
+    check("maths: live numbers", len(number) == 3 and all(number) and m["watts"] != "--"
+          and not m["bad"] and not m["toasts"], m)
+    check("maths: equations are drawn", len(m["equations"]) >= 3 and min(m["equations"]) > 30,
+          m["equations"])
+    deck = m["deck"]          # side by side along the bottom, between the sidebar and the motors
+    check("maths: laid out as a console", len(deck) == 4 and len({b[1] for b in deck}) == 1
+          and all(x[2] <= y[0] + 1 for x, y in zip(deck, deck[1:]))
+          and m["left"][3] <= deck[0][1] and m["left"][2] < m["rail"][0], m)
+    if gl:
+        d.js("document.querySelector('.m-mth-btns button').click()")
+        check("maths: a test target is solved", wait(
+            lambda: (look().get("ik") or "").startswith(("Found", "Ran out")), 10), look().get("ik"))
+    d.js("window.armlab.ui.selectTab('drive')")
+
+
 # ------------------------------------------------------------------ the scenario
 def scenario(d):
     lab = d.lab
@@ -130,6 +173,7 @@ def scenario(d):
         check("gamepad and sound available", info.get("pad") and info.get("audio"), info)
         check("3D view" if info.get("gl") else "no 3D view: this computer has no WebGL",
               bool(info.get("canvas")) == bool(info.get("gl")), info)
+        check_maths(d, info.get("gl"))
 
         a.arm()
         if MODE == "logoff":
