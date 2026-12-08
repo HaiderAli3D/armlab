@@ -419,7 +419,7 @@
 /* ---------- "show" layout (backtick): bigger type for the projector ---------- */
 body.show .m-drive, body.show .m-tricks, body.show .m-teach, body.show .m-cal { font-size: 16px; }
 body.show .m-key { height: 58px; }
-body.show .m-kbd-row { grid-template-columns: repeat(6, minmax(52px, 104px)); }
+body.show .m-kbd-row { grid-template-columns: repeat(6, minmax(40px, 104px)); }
 body.show .m-key-cap { font-size: 26px; }
 body.show .m-tk-name { font-size: 18px; }
 body.show .m-tk-grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }

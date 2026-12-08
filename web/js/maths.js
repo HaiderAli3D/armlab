@@ -156,7 +156,7 @@ export default async function init(ctx) {
   dock.append(deckGrip);
   edge(labGrip, { key: 'armlab.mathsLeftW', name: 'lab', axis: 'x', grow: 1, size: () => left.offsetWidth });
   edge(deckGrip, { key: 'armlab.mathsDeckH', name: 'deck', axis: 'y', grow: -1, size: () => dock.offsetHeight });
-  const splitLeft = split(left, { key: 'armlab.mathsRows', axis: 'y', min: [90, 60, 60, 60] });
+  const splitLeft = split(left, { key: 'armlab.mathsRows', axis: 'y', min: [90, 60, 60, 60], room: 520 });
   const splitDeck = split(deck, { key: 'armlab.mathsCols', axis: 'x', min: [160, 156, 192, 290] });
 
   function build() {          // on every hello: names, colours and settings can have changed

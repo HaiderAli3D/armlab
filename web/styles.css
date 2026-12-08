@@ -432,8 +432,10 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
 
 .banner {
   position: absolute; left: var(--focus-cx); top: var(--f-top); transform: translateX(-50%); transform-origin: 0 0;
-  display: flex; align-items: center; gap: var(--s3);
+  display: flex; align-items: flex-start; gap: var(--s3);
   max-width: min(720px, calc(100vw - var(--f-left) - var(--f-right) - 32px));
+  /* in a small scene it scrolls, clear of the dock and the play bar (--note-in: the Maths dials above it) */
+  max-height: calc(100vh - var(--f-top) - var(--note-in, 0px) - var(--f-bottom) - var(--play-h, 8px)); overflow: hidden auto; scrollbar-width: thin;
   padding: 10px var(--s3) 10px 14px; border-radius: var(--r-pop);
   /* tinted glass: colour on a near-opaque base so the message stays legible over the scene */
   background: color-mix(in srgb, var(--red) 16%, var(--mat-pop)); border: 1px solid color-mix(in srgb, var(--red) 60%, transparent);
@@ -442,6 +444,9 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
   z-index: 4;
   animation: materialize var(--t-spring) var(--spring) backwards;
 }
+.banner > * { margin-block: auto; }      /* centred, but never cut off at the top */
+.banner > button { flex: none; }
+body:has(#playbar:not([hidden])) { --play-h: 66px; }
 .banner .ic { width: 22px; height: 22px; color: var(--red); }
 .banner[data-kind="alert"] { background: color-mix(in srgb, var(--amber) 13%, var(--mat-pop)); border-color: color-mix(in srgb, var(--amber) 60%, transparent); }
 .banner[data-kind="alert"] .ic { color: var(--amber); }
@@ -454,15 +459,16 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
 .playbar {
   position: absolute; left: var(--focus-cx); bottom: calc(var(--f-bottom) + var(--s2)); transform: translateX(-50%); transform-origin: 0 100%;
   display: flex; align-items: center; gap: var(--s3);
-  width: min(560px, calc(100vw - var(--f-left) - var(--f-right) - 140px));
+  width: max(200px, min(560px, calc(100vw - var(--f-left) - var(--f-right) - 140px)));
   padding: var(--s2) var(--s2) var(--s2) 16px; border-radius: var(--r-pop);
   background: var(--glass); border: 0;
   -webkit-backdrop-filter: var(--chrome-blur); backdrop-filter: var(--chrome-blur);
   box-shadow: var(--mat-edge), var(--shadow-2);
-  z-index: 3;
+  z-index: 5;      /* Stop stays in reach, also under a banner */
   animation: materialize var(--t-spring) var(--spring) backwards;
 }
 .playbar .ic { color: var(--amber); }
+#playStop { flex: none; }
 .playbar-name { font: 600 14px var(--f-ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
 .playbar-track { flex: 1; height: 4px; border-radius: 2px; background: rgba(255,255,255,.1); overflow: hidden; }
 .playbar-fill { height: 100%; width: 0; background: var(--amber); border-radius: 2px; transition: width .1s linear; }
@@ -1111,7 +1117,7 @@ body.show .dock .m-kbd-lab span:last-child { text-align: center; }
 /* ---- viewport toolbar: title + legend, arm picker, view controls (a slim glass strip) ---- */
 .viewbar {
   top: var(--c-top); left: var(--c-left); right: var(--c-right);
-  height: var(--viewbar-h);
+  height: var(--viewbar-h); container: viewbar / inline-size;
   z-index: 4;
   display: flex; align-items: center; gap: var(--s3);
   min-width: 0; padding: 0 5px 0 var(--s4);
@@ -1122,6 +1128,15 @@ body.show .dock .m-kbd-lab span:last-child { text-align: center; }
 .viewbar .arm-tabs[hidden] { display: none; }
 /* two arms on a laptop: the legend gives way to the arm picker */
 @media (max-width: 1500px) { body.multi-arm .hud-legend { display: none; } }
+/* a narrow toolbar (Maths, with wide panels): the picker says less, so that every arm can be clicked */
+@container viewbar (max-width: 460px) { .arm-tab-word, .arm-tabs .arm-tabs-hint { display: none; } }
+@container viewbar (max-width: 370px) {
+  .arm-tab-arm { display: none; }
+  .viewbar-spacer { display: none; }
+  .view-btns { margin-left: auto; }
+  .arm-tabs { flex: none; margin-left: -8px; padding-left: 0; border-left: 0; }
+  .viewbar .arm-tab { padding: 0 8px; gap: 5px; }
+}
 
 /* ---- inspector: arm properties over the joint cards ---- */
 .inspector {

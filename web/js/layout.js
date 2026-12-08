@@ -39,7 +39,6 @@ function drag(grip, axis, { start, move, end, reset }) {
   grip.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || held) return;
     e.preventDefault();
-    e.stopPropagation();
     grip.setPointerCapture(e.pointerId);
     held = { id: e.pointerId, from: at(e), moved: false };
     grip.classList.add('is-held');
@@ -98,8 +97,10 @@ export function edge(grip, { key, name, axis, grow, size, snap = (px) => px }) {
 
 /** The borders between the children of a box, along one axis. Sizes are kept as shares of the box, so
  *  they follow it when it is resized. min: the smallest size of each child, in px.
+ *  room: a box that scrolls. Its content never gets less than this many px (or what it had when the
+ *  border was dragged, if that was less): in a small window it goes on scrolling instead of being squeezed.
  *  Returns attach(): call it whenever the children have been replaced. */
-export function split(box, { key, axis, min }) {
+export function split(box, { key, axis, min, room = 0 }) {
   const side = axis === 'x' ? 'width' : 'height';
   const floor = axis === 'x' ? 'minWidth' : 'minHeight';
   const sizes = () => [...box.children].map((el) => el.getBoundingClientRect()[side]);
@@ -114,7 +115,7 @@ export function split(box, { key, axis, min }) {
     box.classList.toggle('is-split', !!next);
     const all = next?.reduce((a, b) => a + b, 0);
     [...box.children].forEach((el, i) => {
-      el.style.flexBasis = next ? `${(next[i] / all) * 100}%` : '';
+      el.style.flexBasis = next ? `calc(max(100%, ${Math.min(room, all)}px) * ${next[i] / all})` : '';
       el.style[floor] = next ? `${min[i]}px` : '';
     });
     mark(key, !!next);
@@ -128,12 +129,18 @@ export function split(box, { key, axis, min }) {
     drag(grip, axis, {
       start() { was = null; },
       move(d) {
-        // The first move turns the automatic sizes into shares, which fills the box exactly.
-        if (!was) { apply(sizes()); was = sizes(); }
+        if (!was) {             // the first move turns the automatic sizes into shares
+          const now = sizes();
+          if (!now.every((v) => v > 0)) return;       // another tab was opened meanwhile: nothing to measure
+          const spare = box[axis === 'x' ? 'clientWidth' : 'clientHeight'] - now.reduce((a, b) => a + b, 0);
+          if (spare > 0) now[now.length - 1] += spare;       // empty space at the end goes to the last one, so no border jumps
+          apply(now);
+          was = sizes();
+        }
         const by = clamp(d, Math.min(0, min[i] - was[i]), Math.max(0, was[i + 1] - min[i + 1]));
         apply(was.map((v, k) => (k === i ? v + by : k === i + 1 ? v - by : v)));
       },
-      end() { save(key, JSON.stringify(shares.map((v) => Math.round(v * 10) / 10))); },
+      end() { if (shares) save(key, JSON.stringify(shares.map((v) => Math.round(v * 10) / 10))); },
       reset() { apply(null); save(key, null); },
     });
     return grip;

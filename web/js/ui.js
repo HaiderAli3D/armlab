@@ -288,7 +288,7 @@ export function createUI(ctx) {
     btn.type = 'button';
     btn.className = 'arm-tab';
     btn.dataset.pair = pair;
-    btn.innerHTML = `<i class="arm-tab-dot"></i><b>Arm ${escapeHtml(pair)}</b><span class="arm-tab-word"></span>`;
+    btn.innerHTML = `<i class="arm-tab-dot"></i><b><span class="arm-tab-arm">Arm </span>${escapeHtml(pair)}</b><span class="arm-tab-word"></span>`;
     btn.addEventListener('click', () => ctx.selectPair?.(pair));
     p = { btn, word: btn.querySelector('.arm-tab-word') };
     armPills.set(pair, p);

@@ -17,6 +17,9 @@ body[data-tab="maths"] {
   --scene-w: calc(100vw - var(--f-left) - var(--f-right));
   --lab-min: 300px;
   --lab-max: max(var(--lab-min), calc(100vw - var(--c-left) - var(--c-right) - var(--pad) - var(--scene-min)));
+  /* the sidebar and the inspector leave room for the left slab and the arm */
+  --side-room: calc(100vw - var(--rail-w) - var(--pad) * 5 - var(--lab-min) - var(--scene-min));
+  --rail-max: clamp(var(--rail-min), calc(100vw - var(--c-left) - var(--pad) * 3 - var(--lab-min) - var(--scene-min)), 720px);
   --dock-h: clamp(204px, 26.5vh, 292px);
   --dock-size: var(--dock-h);
   --stage-min: calc(var(--dials) + 130px);
@@ -34,7 +37,7 @@ body.show[data-tab="maths"] { --dock-h: clamp(204px, 28vh, 310px); --rail-w: cla
 /* The dials stand in a row over the arm; in a short wide window two on each side. The arm is framed clear
    of them. A narrow window (the desktop app goes down to 960x640) has small dials without their notes. */
 @media (max-width: 1180px) { body[data-tab="maths"] { --dial: 58px; --dials: calc(var(--dial) * .8 + 30px); } }
-@media (min-height: 700px), (max-width: 1180px) { body[data-tab="maths"] :is(.twin-focus, .banner, .absent-note, .offline) { top: calc(var(--f-top) + var(--dials)); } }
+@media (min-height: 700px), (max-width: 1180px) { body[data-tab="maths"] { --note-in: var(--dials); } body[data-tab="maths"] :is(.twin-focus, .banner, .absent-note, .offline) { top: calc(var(--f-top) + var(--dials)); } }
 @media (max-height: 699px) and (min-width: 1181px) { body[data-tab="maths"] { --scene-min: 400px; --stage-min: 250px; --dial: clamp(84px, 12.5vh, 150px); } body[data-tab="maths"] .twin-focus { left: calc(var(--f-left) + var(--dial) + 24px); right: calc(var(--f-right) + var(--dial) + 24px); } }
 body[data-tab="maths"] .viewbar { left: var(--f-left); }
 body[data-tab="maths"] :is(.dock-head, .dock-grip, .hud-legend, .insp-hint) { display: none; }
@@ -121,7 +124,7 @@ body:not([data-tab="maths"]) :is(.m-mth-left, .grip-lab, .grip-deck, .m-mth-hud,
 @container hud (max-width: 446px) {
   .m-mth-dialv b { font-size: 14px; }
   .m-mth-dialv i, .m-mth-dial small { display: none; }
-  .m-mth-dialn { margin-top: -3px; font-size: 9.5px; letter-spacing: -.02em; }
+  .m-mth-dial .m-mth-dialn { margin-top: -3px; font-size: 9.5px; letter-spacing: -.02em; }
 }
 
 /* ---------------------------------------------------------------- motor channels in the joint cards */
@@ -173,6 +176,7 @@ body:has(.grip-lab.is-held) .m-mth-left { box-shadow: var(--mat-edge), inset 0 0
    text grows with them, and what does not fit scrolls inside its own instrument. */
 .m-mth-deck.is-split { display: flex; }
 .is-split > .m-mth-mod { flex: 1 1 25%; max-height: none; container-type: size; }
+.m-mth-left.is-split > .m-mth-mod { flex-shrink: 0; }      /* this slab scrolls */
 :is(.is-split, body.deck-sized .m-mth-deck) > .m-mth-mod > .m-mth-body { margin: -3px; padding: 3px; overflow: hidden auto; scrollbar-width: thin; }
 
 /* ---------------------------------------------------------------- left slab */
@@ -320,17 +324,15 @@ body:has(#banner:not([hidden])) .m-mth-sheet { max-height: calc(100vh - var(--f-
   .m-mth-mid { font-size: 24px; line-height: 28px; }
   .m-mth-dir { grid-template-columns: 9em 1fr 40px; font-size: 14px; }
 }
-@container (max-width: 200px) { .is-split .m-mth-chip { padding: 0 4px; } .is-split .m-mth-poses .m-btn { padding: 0 2px; } }
+@container (max-width: 200px) { .is-split .m-mth-chip { padding: 0 4px; } .is-split .m-mth-poses .m-btn { padding: 0 2px; } .is-split .m-mth-stat .m-mth-v { font-size: 12.5px; } }
 /* resized instruments: text in step with the room (the module is the container here) */
-.m-mth-left.is-split {
-  .m-mth-jac { font-size: clamp(11px, min(6cqh, 3.3cqw), 22px); }
-  .m-mth-jac tbody :is(th, td) { font-size: inherit; }
-  .m-mth-dir { flex: 1 1 18px; max-height: 56px; font-size: clamp(11.5px, min(11cqh, 3.2cqw), 20px); grid-template-columns: 7.2em 1fr 2.6em; }
-  .m-mth-dir .m-mth-bar { height: 40%; min-height: 7px; max-height: 18px; border-radius: 9px; }
-  .m-mth-mid { font-size: clamp(14px, min(21cqh, 4.7cqw), 44px); line-height: 1.2; }
-  .m-mth-mat { flex: 1; }
-  .m-mth-mat td { width: 19cqw; height: auto; font-size: clamp(11px, min(8cqh, 3.3cqw), 24px); }
-}
+.m-mth-left.is-split .m-mth-jac { font-size: clamp(11px, min(6cqh, 3.3cqw), 22px); }
+.m-mth-left.is-split .m-mth-jac tbody :is(th, td) { font-size: inherit; }
+.m-mth-left.is-split .m-mth-dir { flex: 1 1 18px; max-height: 56px; font-size: clamp(11.5px, min(11cqh, 3.2cqw), 20px); grid-template-columns: 7.2em 1fr 2.6em; }
+.m-mth-left.is-split .m-mth-dir .m-mth-bar { height: 40%; min-height: 7px; max-height: 18px; border-radius: 9px; }
+.m-mth-left.is-split .m-mth-mid { font-size: clamp(14px, min(21cqh, 4.7cqw), 44px); line-height: 1.2; }
+.m-mth-left.is-split .m-mth-mat { flex: 1; }
+.m-mth-left.is-split .m-mth-mat td { width: 19cqw; height: auto; font-size: clamp(11px, min(8cqh, 3.3cqw), 24px); }
 @container deck (max-width: 1120px) { .m-mth-stat span:last-child { display: none; } }
 @container deck (max-width: 900px) { .is-ik .is-head { display: none; } .m-mth-chip { padding: 0 5px; } }
 @container deck (min-height: 240px) { .m-mth-mod { padding: 11px 16px 12px; } .m-mth-verdict { min-height: 32px; } }
