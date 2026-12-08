@@ -498,6 +498,69 @@ def test_auto_idle_waits_again_after_a_fault_and_never_overrides_a_takeover(tmp_
     asyncio.run(go())
 
 
+def update_page(lab):
+    """post(path) -> (status, body) as the ArmLab page sends it; ``lab.updater`` only counts."""
+    from fastapi.testclient import TestClient
+
+    class Counting:
+        version, applied = None, 0
+
+        def apply(self):
+            self.applied += 1
+            return {"ok": True}
+    lab.updater = Counting()
+    lab.origin_hosts, lab.origin_port, lab.origin_extra = app_mod.LOOPBACK, 8000, ()
+    tc = TestClient(app_mod.create_app(lab))         # no "with": the arm's own clock stays in charge
+
+    def post(path, origin="http://localhost:8000"):
+        r = tc.post(path, headers={"origin": origin})
+        return r.status_code, r.json()
+    return post
+
+
+def test_no_auto_idle_behind_the_open_update_dialog(tmp_path, monkeypatch):
+    """The dialog covers FREEZE. It reports every 10 s, or once a minute when the page is hidden."""
+    lab, arm, run = idle_lab(tmp_path, monkeypatch, idle_after_s=5)
+    post = update_page(lab)
+    real, later = time.monotonic, [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: real() + later[0])
+
+    async def broadcast():
+        lab._last_bcast = None                       # a jump of the clock is not a sleeping laptop
+        lab.broadcast_once()
+        await asyncio.sleep(0.2)
+    asyncio.run(lab._handle(client(), {"cmd": "arm"}))
+    asyncio.run(broadcast())
+    assert post("/api/update/open", "https://evil.example")[0] == 403 and not lab.update_open_until
+    assert post("/api/update/open") == (200, {"ok": True})
+    asyncio.run(lab._handle(client(), {"cmd": "speed", "pct": 50}))      # does not shorten it
+    for later[0] in (10.0, 30.0, 70.0):
+        asyncio.run(broadcast())
+        assert lab.idle is None and arm.snapshot()["state"] == "HOLDING"
+    later[0] = 80.0                                  # the dialog was closed: idles again
+    asyncio.run(broadcast())
+    assert lab.idle is not None and arm.snapshot()["state"] == "PLAYING"
+
+
+def test_update_now_ends_idling_but_never_a_trick(tmp_path, monkeypatch):
+    lab, arm, run = idle_lab(tmp_path, monkeypatch, idle_after_s=5)
+    post = update_page(lab)
+    cl = client()
+    for name in ("i1", "shuffle"):
+        asyncio.run(lab._handle(cl, {"cmd": "idle_start", "name": name}))
+        run(1.0)
+        assert arm.snapshot()["state"] == "PLAYING"
+        before = lab.updater.applied
+        assert post("/api/update") == (200, {"ok": True}) and lab.updater.applied == before + 1
+        assert lab.idle is None and arm.snapshot()["state"] == "HOLDING"
+    asyncio.run(lab._handle(cl, {"cmd": "play", "name": "wave"}))
+    run(0.5)
+    before = lab.updater.applied
+    code, body = post("/api/update")
+    assert code == 409 and "Stop the arm first" in body["error"]
+    assert lab.updater.applied == before and arm.snapshot()["state"] == "PLAYING"
+
+
 def test_websocket_only_from_our_own_page():
     ok = app_mod.origin_allowed
     hosts = app_mod.local_hosts("127.0.0.1")
