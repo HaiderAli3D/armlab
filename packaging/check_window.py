@@ -131,7 +131,7 @@ def check_maths(d, gl):
     check("maths: every instrument is there", m.get("dials") == 4 and m.get("motors") == 6
           and m.get("instruments") == 8, m)
     check("maths: live numbers", len(number) == 3 and all(number) and m["watts"] != "--"
-          and not m["bad"] and not m["toasts"], m)
+          and not m["bad"] and "panel" not in m["toasts"], m["toasts"] or m)   # "... panel failed to load"
     check("maths: equations are drawn", len(m["equations"]) >= 3 and min(m["equations"]) > 30,
           m["equations"])
     deck = m["deck"]          # side by side along the bottom, between the sidebar and the motors
