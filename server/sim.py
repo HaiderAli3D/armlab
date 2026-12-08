@@ -24,6 +24,8 @@ Model (good enough for UI work and tests, not a physics engine):
     collide (ping False, reads None, raw calls "garbled", writes reach all of them). Each slot
     has its own Baud_Rate; only slots at the bus baud and wired (chain[:connected_upto], or the
     single `plugged` slot in loose mode) answer.
+  * move_by_hand(id, raw): a limp joint goes there at HAND_STEPS_PER_S, as if someone moved it (the
+    virtual leader of the Arms menu, which has no drift).
 Time advances with the wall clock (realtime=True) or only via step(dt) (realtime=False).
 """
 from __future__ import annotations
@@ -60,6 +62,7 @@ DRIFT_PERIODS = {1: 9.0, 2: 7.0, 3: 6.0, 4: 8.0, 5: 11.0, 6: 10.0}   # s, per se
 DRIFT_AMP_FRAC = 0.25            # of the calibrated span, each side of the middle
 DRIFT_MAX_STEPS_PER_S = 1500.0   # drift never moves faster than this (smooth resume after push)
 DRIFT_PAUSE_S = 3.0              # push() pauses the drift on that servo this long
+HAND_STEPS_PER_S = 1024.0        # move_by_hand(): 90 deg/s
 WIGGLE_PERIOD_S = 0.8            # sim_wiggle(): one back-and-forth
 # Torque (N.m) that holds each link up = kc*cos(a) + ks*sin(a), a = its angle (the sum of the joint
 # angles from joint 2 on). From the URDF masses, wrist roll 0 and gripper 30 % open; a joint also
@@ -114,6 +117,7 @@ class SimBus:
         self.plugged: int | None = None
         self.drift_hold = False
         self._wiggle: dict[int, tuple[float, float, float, float]] = {}  # slot -> (t0, base, amp, secs)
+        self._hand: dict[int, float] = {}     # slot -> homed position move_by_hand() goes to
         self._t = 0.0                         # sim time (s), advanced by step()
         for sid, (pos, mn, mx, off) in (seed or SEED).items():
             if fresh:
@@ -273,6 +277,14 @@ class SimBus:
                 move = max(-stepmax, min(stepmax, d))
                 self._enc[sid] = (self._enc[sid] + move) % 4096
                 v = move / dt
+            elif torque != 1 and dt > 0 and sid in self._hand:
+                d = self._hand[sid] - self._present(sid)    # inside 0..4095: never over the wrap
+                stepmax = HAND_STEPS_PER_S * dt
+                move = max(-stepmax, min(stepmax, d))
+                self._enc[sid] = (self._enc[sid] + move) % 4096
+                v = move / dt
+                if abs(d) <= stepmax:
+                    del self._hand[sid]
             elif (self.drift and not self.drift_hold and dt > 0
                   and self._drift_t >= self._drift_pause.get(sid, -1.0)):
                 v = self._drift_step(sid, dt)
@@ -304,8 +316,16 @@ class SimBus:
     def push(self, sid: int, raw: int) -> None:
         """Test/demo hook: move a joint by hand to homed position `raw`."""
         self._enc[sid] = float((raw + self._offset(sid)) % 4096)
+        self._hand.pop(sid, None)
         self._drift_pause[sid] = self._drift_t + DRIFT_PAUSE_S
         self._refresh(sid)
+
+    def move_by_hand(self, sid: int, raw: float) -> None:
+        """Like push(), but at the speed of a hand and never past the joint's limits."""
+        mn, mx = self._limits(sid)
+        if mx <= mn:
+            mn, mx = 0, 4095
+        self._hand[sid] = float(max(mn, min(mx, raw)))
 
     # -- bus interface ------------------------------------------------------------------------
     def open(self) -> None:

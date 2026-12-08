@@ -156,6 +156,9 @@ class Arm:
         # an unplugged USB cable (torque outlives both), until a relax or a fresh read says no.
         self.maybe_powered = False
         self.arm_block: str | None = None  # why torque-on is refused (app.py: limits not restored)
+        # Why nothing may move or power the arm yet (app.py: it replaced a virtual arm). Unlike
+        # arm_block it also holds for an arm that is already powered. Set it with block_motion().
+        self.motion_block: str | None = None
         # control state
         self.state = "DISCONNECTED"
         self.cmd: list[float] = [2048.0] * N       # commanded target (raw, float)
@@ -331,7 +334,7 @@ class Arm:
             x = float(vel[k]) if k < len(vel) and vel[k] is not None else 0.0
             v.append(0.0 if not math.isfinite(x) else max(-1.0, min(1.0, x)))
         with self._lock:
-            self.jog_vel = v
+            self.jog_vel = [0.0] * N if self.motion_block else v
             now = self.clock()
             self.last_hb = now
             # Invariant 4 for jogs keys off jog messages only: the client that started a jog
@@ -381,10 +384,30 @@ class Arm:
                 raise ArmError(f"Still powered or not answering: {', '.join(bad)}")
         self._submit(go, timeout=timeout)
 
-    def arm(self, confirm: bool = True) -> dict:
+    def arm(self, confirm: bool = True, unlock: bool = False) -> dict:
         """Torque on. ``confirm`` is accepted for compatibility and ignored: arming never asks
-        any more (out-of-range joints are eased back in at rearm_speed_dps)."""
-        return self._submit(self._do_arm)
+        any more (out-of-range joints are eased back in at rearm_speed_dps). ``unlock``: the user
+        clicked ARM knowing about motion_block, which ends it (only if arming works)."""
+        def go():
+            why = self.motion_block
+            if unlock:
+                self.block_motion(None)
+            try:
+                return self._do_arm()
+            except BaseException:
+                self.block_motion(why)
+                raise
+        return self._submit(go)
+
+    def block_motion(self, why: str | None) -> None:
+        with self._lock:                 # jog() comes from other threads
+            self.motion_block = why
+            if why:
+                self.jog_vel = [0.0] * N
+
+    def _check_block(self) -> None:
+        if self.motion_block:
+            raise ArmError(self.motion_block)
 
     def ensure_armed(self) -> bool:
         """Arm if relaxed/teaching (no-op when already holding). Returns True if it armed."""
@@ -465,12 +488,15 @@ class Arm:
         """A follower board was plugged in: adopt this (freshly made) bus and connect."""
         self.switch_bus(bus, powered)
 
-    def detach(self, relax: bool = False) -> None:
+    def detach(self, relax: bool = False, only_if_limp: bool = False) -> None:
         """The follower board left (or was given another role): end teleop / tricks / teach,
         close the bus (relax first only when ``relax`` and the board is still there), state
-        ABSENT. Never raises for a dead port."""
+        ABSENT. Never raises for a dead port. ``only_if_limp``: ArmError, and nothing is changed,
+        while the motors are on (checked here, where nothing can arm it in between)."""
         def go():
             from .ports import AbsentBus
+            if only_if_limp and self.torque_on:
+                raise ArmError("Relax the follower first (support it by hand)")
             self._end_teleop("unplugged")
             if relax and (self.torque_on or self.state == "TEACH"):
                 try:
@@ -509,7 +535,10 @@ class Arm:
 
     def teach_start(self) -> None:
         """Relax and enter TEACH (move the arm by hand, read poses with pose())."""
-        self._submit(lambda: self._do_relax(state="TEACH"))
+        def go():
+            self._check_block()
+            self._do_relax(state="TEACH")
+        self._submit(go)
 
     def set_calibrating(self, on: bool) -> None:
         """Enter (relaxed, no goal writes, arm() refused) or leave CALIBRATING."""
@@ -1016,6 +1045,7 @@ class Arm:
             raise ArmError(NUMBER_FIRST)
         if self.state in ("CALIBRATING", "FAULT", "DISCONNECTED"):
             raise ArmError(f"Can't start teleop while {self.state.lower()}")
+        self._check_block()
         if leader is None or getattr(leader, "state", None) != "LIVE":
             raise ArmError("No leader arm connected")
         if self.state == "TELEOP":
@@ -1047,6 +1077,7 @@ class Arm:
         self._emit("teleop", "Leader released", {"active": False, "reason": reason})
 
     def _do_set_target(self, pose) -> None:
+        self._check_block()
         self._end_teleop("move")
         self._require_torque("move")
         if self.state == "PLAYING":
@@ -1118,6 +1149,7 @@ class Arm:
             raise ArmError(NUMBER_FIRST)
         if self.state in ("FAULT", "DISCONNECTED", "CALIBRATING"):
             raise ArmError(f"Can't arm while {self.state.lower()}")
+        self._check_block()
         if self.torque_on:
             return {"needs_confirm": False, "moves": []}
         if self.arm_block:
@@ -1167,6 +1199,7 @@ class Arm:
             raise ArmError("Trick has no keyframes")
         if interp not in ("cosine", "linear"):
             raise ValueError(f"unknown interp {interp!r}")
+        self._check_block()
         self._end_teleop("move")
         self._require_torque("play")
         self._drop_lead()              # the trick starts from where the joints really are
