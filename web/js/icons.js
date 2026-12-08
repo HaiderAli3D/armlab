@@ -41,6 +41,7 @@ const P = {
   unlock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/>',
   check: '<path d="M4 12l5 5L20 6"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  pencil: '<path d="M4 20l1-4.5L16.5 4l3.5 3.5L8.5 19z"/><path d="M14 6.5l3.5 3.5"/>',
   warn: '<path d="M12 3L2 21h20z"/><path d="M12 10v5"/><path d="M12 18v.5"/>',
   hand: '<path d="M8 13V5a1.5 1.5 0 0 1 3 0v6"/><path d="M11 11V3.5a1.5 1.5 0 0 1 3 0V11"/><path d="M14 11V5a1.5 1.5 0 0 1 3 0v8"/><path d="M8 13l-1.5-2a1.6 1.6 0 0 0-2.6 1.8L8 19a5 5 0 0 0 4 2h1a5 5 0 0 0 4-4.5V13"/>',
   camera: '<path d="M4 7h4l2-3h4l2 3h4v13H4z"/><circle cx="12" cy="13" r="4"/>',

@@ -1159,7 +1159,8 @@ export function createTwin(container, config) {
   // (played at 1.25x so hover previews feel snappy), short pause, then loops.
   // opts.loop (idle animations): the keyframes are a cycle; after one unhurried move to the first
   // it runs on without a pause, last pose straight to first. opts.interp: 'cosine' | 'linear'.
-  function previewKeyframes(kfs, startPose, { loop = false, interp = 'cosine' } = {}) {
+  // opts.exact (recorded movements): straight lines between the points, in real time.
+  function previewKeyframes(kfs, startPose, { loop = false, interp = 'cosine', exact = false } = {}) {
     if (preview) preview.stop();
     const start = (startPose || livePose).slice(0, 6).map((v, i) => (v == null ? livePose[i] : v));
     const frames = [];
@@ -1169,12 +1170,12 @@ export function createTwin(container, config) {
       const next = prev.slice();
       (kf.pose || []).forEach((v, i) => { if (i < 5 && v != null) next[i] = v; });
       if (kf.grip != null) next[5] = kf.grip;
-      let dur = Math.max(0.05, Number(kf.t) || 1) / 1.25;
+      let dur = exact ? Math.max(0.001, Number(kf.t) || 0) : Math.max(0.05, Number(kf.t) || 1) / 1.25;
       if (loop && !frames.length) {
         const far = Math.max(...next.slice(0, 5).map((v, i) => Math.abs(v - prev[i])));
         dur = Math.max(dur, 1, far / 45);
       }
-      const linear = loop && interp === 'linear' && frames.length > 0 && !kf.ease;
+      const linear = exact || (loop && interp === 'linear' && frames.length > 0 && !kf.ease);
       frames.push({ from: prev, to: next, t0: tAcc, t1: tAcc + dur, linear });
       tAcc += dur;
       prev = next;

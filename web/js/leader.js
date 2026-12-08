@@ -86,8 +86,5 @@ export function teleopLabel(st) {
   const tp = st?.teleop;
   if (!isTeleop(st) || !tp) return null;
   if (tp.stale) return 'leader lost: holding';
-  if (tp.phase === 'catchup') {
-    return tp.recording ? 'catching up… (recording starts when following)' : 'catching up…';
-  }
-  return tp.recording ? `recording ${Number(tp.rec_s || 0).toFixed(1)} s` : 'following';
+  return tp.phase === 'catchup' ? 'catching up…' : 'following';
 }

@@ -9,7 +9,7 @@ This is the single source of truth all ArmLab modules code against. If you need 
 - Gripper (index 5) user unit = **% open** = `(raw - min)/(max - min) * 100` (0 = closed = min, 100 = open = max). `[verify on hardware which end is open; config joints[5].dir=-1 would invert]`.
 - `dir` in config.json is ONLY for the 3D twin (URDF sign). Backend never applies it.
 - **Soft range**: `[min + m*(max-min), max - m*(max-min)]`, `m = soft_margin_frac` (0.03). All goals are clamped to the soft range in raw ticks before being sent. Wrist roll (full_turn): clamp to [min+m*span, max-m*span] too (avoids wrap).
-- Speeds: joints in deg/s, gripper in %/s. Global `speed_pct` (10..100) scales max_joint_speed_dps / max_gripper_speed_pps and trick playback rate.
+- Speeds: joints in deg/s, gripper in %/s. Global `speed_pct` (10..100) scales max_joint_speed_dps / max_gripper_speed_pps and trick playback rate (not teleop, and not a recorded movement: see "Recorded movements").
 
 ## Python module API (server/)
 - `feetech.py`
@@ -23,7 +23,7 @@ This is the single source of truth all ArmLab modules code against. If you need 
 - `arm.py`: `class Arm(bus, config: dict)`
   - `start()` (spawns the loop thread at loop_hz), `stop()`.
   - `snapshot() -> dict` (the `state` frame below, thread-safe copy).
-  - Leader additions (`teleop_start`, `teleop_stop`, `record_start`, `record_stop`, `switch_bus`, `play(..., interp)`): see "Leader arm" below.
+  - Leader additions (`teleop_start`, `teleop_stop`, `switch_bus`, `play(..., interp)`): see "Leader arm" below.
   - Command methods (thread-safe, called from asyncio via a queue or lock): `jog(vel: list[float])` (6 values in -1..1, fraction of max speed; the jog stays active until another jog or the jog watchdog times out), `set_target(pose: list[float|None])` (6 values in user units, None = keep), `freeze()`, `relax()`, `arm(confirm: bool = True)` -> returns `{"needs_confirm": false, "moves": [{"joint": i, "from": deg, "to": deg}]}` (`confirm` is accepted for compatibility and ignored: arming never asks; `moves` lists joints that will be eased back into range), `ensure_armed()` (arms a RELAXED/TEACH arm, no-op when holding), `set_speed(pct)`, `heartbeat()`, `play(keyframes, name)` / `stop_play()` (via tricks.Player), `run_exclusive(fn)` (runs `fn(bus)` inside the loop thread between cycles, for calibration; returns result).
   - States: `"RELAXED" | "HOLDING" | "MOVING" | "PLAYING" | "TELEOP" | "TEACH" | "CALIBRATING" | "FAULT" | "DISCONNECTED" | "ABSENT"` (ABSENT: no follower board plugged in, see "Board detection & hot-plug"). Torque is on in HOLDING, MOVING, PLAYING and TELEOP (`torque_on`).
 - `tricks.py`: `load_tricks(dir) -> list[dict]`, `save_trick(dir, trick)`, `class Player(keyframes, start_pose, speed_pct, grip_floor, max_dps=None, max_grip_pps=None, interp="cosine")` (keyframes -> time-parametrised target generator with cosine easing (or linear, see "Leader arm"), lead-in from current pose at <=90 deg/s (min 0.3 s), speed scaling, gripper floor; with max_dps/max_grip_pps every segment is stretched so the eased peak speed never exceeds max speed x speed_pct).
@@ -61,7 +61,8 @@ This is the single source of truth all ArmLab modules code against. If you need 
 - `{"cmd":"teach_start"}` (relax + state TEACH), `{"cmd":"teach_snapshot"}` -> reply data `{"pose":[...6]}`, `{"cmd":"save_trick","trick":{...}}`, `{"cmd":"delete_trick","id":"..."}`
 - `{"cmd":"cal_read"}`, `{"cmd":"cal_export"}` -> reply `{"path":..., "json":{...}}`, One-shot re-calibration: `{"cmd":"cal_begin"}` (silent backup to calibration/backup-*.json, or calibration/sim/ in --sim, relaxes even a holding arm, state CALIBRATING, step "begin") -> `{"cmd":"cal_middle"}` (writes homing offsets AND starts the sweep, step "sweep") -> `{"cmd":"cal_done"}` (stops the sweep and commits the limits at once; reply `{"calibration":[...],"old":[...],"backup":path,"kept":["<joint>: not swept ..."],"warnings":["servo N: ..."]}`, event `saved` "Calibration saved"). Commit never refuses: a joint swept < 100 ticks keeps its old limits (from the pre-wizard read/backup, shifted mod 4096 into the new homing frame; if it then crosses the 0/4095 seam the larger piece is kept; min < max always), wrist_roll is 0..4095; a servo whose write/readback fails is skipped and listed in `warnings`. `cal_sweep_stop` and `cal_commit` are aliases of `cal_done`; `cal_sweep_start` restarts the sweep. `{"cmd":"cal_revert"}` (latest backup, relaxes the arm first, works any time), `{"cmd":"cal_cancel"}` (reverts the backup if offsets were written). While the wizard runs, state frames carry `"cal":{"arm":"follower|leader","step":"begin|sweep","min":[...6 raw],"max":[...6 raw],"old":[cal...],"backup":path}`. Every `cal_*` command and `cal_export` take `"arm":"follower"|"leader"` (default `"follower"`): see "Leader arm".
 - `{"cmd":"reconnect"}` / `{"cmd":"reconnect","arm":"leader"}` (default `"follower"`).
-- Leader commands (`teleop_start`, `teleop_stop`, `record_start`, `record_stop`, `swap_arms`): see "Leader arm".
+- Leader commands (`teleop_start`, `teleop_stop`, `swap_arms`): see "Leader arm".
+- `rec_start`, `rec_stop`, `rename_trick`, and `play` with `loop`: see "Recorded movements".
 
 ## Trick JSON (tricks/builtin.json is a list; tricks/user/<id>.json one each)
 ```json
@@ -69,7 +70,7 @@ This is the single source of truth all ArmLab modules code against. If you need 
  "keyframes":[{"pose":[0,-30,40,-20,0],"grip":60,"t":1.2}, ...]}
 ```
 `pose` = 5 joint degrees (null = keep previous), `grip` = % open (null = keep), `t` = seconds from previous keyframe at 100% speed.
-Optional top-level fields (added for the leader): `"interp": "cosine" | "linear"` (default `"cosine"`) and `"source": "leader" | "teach" | null` (default null). `validate_trick` always outputs both keys (`interp` normalised, an unknown `interp` value -> ValueError; an unknown `source` -> null). `MAX_KEYFRAMES` is raised from 200 to 3000 (5 min of recording at 10 Hz).
+Optional top-level fields (added for the leader): `"interp": "cosine" | "linear"` (default `"cosine"`) and `"source": "leader" | "teach" | null` (default null). `validate_trick` always outputs both keys (`interp` normalised, an unknown `interp` value -> ValueError; an unknown `source` -> null). `MAX_KEYFRAMES` is 3000. A recorded movement has `"kind": "recording"` and no keyframes: see "Recorded movements".
 
 ## Safety invariants (must hold; reviewers check these)
 1. Torque_Enable is only ever written 0, 1 or 2. Never 128.
@@ -100,14 +101,12 @@ A second SO-101 (the **leader**) is optional and read-only: it is moved by hand 
 "leader":   {"port": "auto", "usb_serial": "5B90151232", "enabled": true, "loop_hz": 100, "stale_ms": 150},
 "leader_map": [{"scale": 1, "offset": 0}, {"scale": 1, "offset": 0}, {"scale": 1, "offset": 0},
                {"scale": 1, "offset": 0}, {"scale": 1, "offset": 0}, {"scale": 1, "offset": 0}],
-"teleop_catchup_tol_deg": 3,
-"record_hz": 10
+"teleop_catchup_tol_deg": 3
 ```
 - `follower.port` / `leader.port`: `"auto"` (find by USB serial) or an explicit port name such as `"COM15"`.
 - Backward compatibility: the top-level `"port"` key stays and is the legacy follower port. It is used only when `follower` is missing or has no `port` key. When `follower.port` is present, it wins. Every reader uses `.get()` with the defaults shown, so an old config without these keys still works (in that case there is no `usb_serial`, so the plain VID fallback below applies).
 - `leader_map[i]` (i = 0..5, joint order as everywhere): `follower_user[i] = leader_user[i] * scale + offset`, in user units (degrees for 0..4, % for the gripper). A missing, short or non-finite entry means `{"scale": 1, "offset": 0}`. Use it to fix direction (`scale: -1`) or a zero offset found on the hardware.
 - `teleop_catchup_tol_deg`: the catch-up ends when every joint is within this many degrees (and the gripper within this many %).
-- `record_hz`: the recording sample rate.
 
 ### Port identification (`server/ports.py`, new)
 - `list_candidates(cfg) -> list`: `serial.tools.list_ports.comports()` filtered by `usb_vids`, sorted by `.device`. Listing never opens a port. Returns `[]` if pyserial is missing.
@@ -144,14 +143,13 @@ This is a read-only arm with its own loop thread at `config["leader"]["loop_hz"]
   - Refused with ArmError while CALIBRATING, FAULT or DISCONNECTED, or when `leader` is None or `leader.state != "LIVE"` ("No leader arm connected").
   - It auto-arms a RELAXED or TEACH arm (like `_auto_arm`), cancels jog, goal and playback, then sets state `"TELEOP"`, phase `"catchup"`.
   - It returns `{"phase": "catchup", "armed": bool}` (armed = it just armed the arm). If the arm is already in TELEOP, it is a no-op that returns the current phase.
-- `Arm.teleop_stop() -> dict`: if TELEOP, it holds at the current commanded pose (clamped; a joint still being eased in stops at the edge of its range) with state `"HOLDING"`, stops any recording (the buffer is kept), and returns `{}`. Otherwise it is a no-op. Event `teleop` "Leader released", data `{"active": false, "reason": "stop"}`.
+- `Arm.teleop_stop() -> dict`: if TELEOP, it holds at the current commanded pose (clamped; a joint still being eased in stops at the edge of its range) with state `"HOLDING"`, and returns `{}`. Otherwise it is a no-op. Event `teleop` "Leader released", data `{"active": false, "reason": "stop"}`.
 - Each tick in TELEOP (in `_integrate`; the arm thread calls only `leader.frame()` and never touches the leader bus):
   1. `fr = leader.frame()`. If `fr` is None, or `age_s * 1000 > config.leader.stale_ms` (default 150), or any value is None, the frame is **stale**. Then the follower holds (`cmd` unchanged, goals keep being written) and `teleop.stale = true`. If a stale period lasts >= `stale_ms`, the phase goes back to `"catchup"`, so fresh frames never cause a jump.
   2. Fresh: `target_user[i] = pose[i] * map[i].scale + map[i].offset`, then `target_raw[i] = clamp_raw(i, to_raw(i, target_user[i]))` (soft-range clamp, invariant 3). The gripper is mapped % to %. There is no `gripper_min_pct_tricks` floor in teleop.
   3. `"catchup"`: `_toward(i, target_raw[i], rate, dt)`. For joints 0..4, `rate = rearm_speed_dps * STEPS_PER_DEG`. For the gripper, `rate = rearm_speed_dps` read as %/s, converted to ticks with the gripper span. When `|cmd[i] - target_raw[i]|` (in user units) is <= `teleop_catchup_tol_deg` for all 6 (joints still being eased into their range, invariant 2, don't count), the phase becomes `"follow"`. Back to `"catchup"` when such a joint is in its range again.
   4. `"follow"`: `_toward(i, target_raw[i], max_rate(i), dt)` (`max_joint_speed_dps` / `max_gripper_speed_pps` at 100 %; `speed_pct` is NOT applied in teleop).
-  5. If recording, sample (see below).
-- Teleop ends (state leaves TELEOP, `teleop` becomes null, recording stops but the buffer is kept) on:
+- Teleop ends (state leaves TELEOP, `teleop` becomes null; a recording goes on unless the same command ends it) on:
   - `freeze`, `relax`, `stop` (stop_play), `teach_start`, `set_calibrating(True)`, or a follower FAULT;
   - `set_target`, `pose` or `play` (which then do their normal thing);
   - a non-zero `jog` (the jog takes over, state MOVING).
@@ -160,16 +158,9 @@ This is a read-only arm with its own loop thread at `config["leader"]["loop_hz"]
 - The jog watchdog and heartbeat do not apply to TELEOP. The load auto-freeze (if enabled) does, and it ends teleop via freeze.
 - `Arm.teleop_start` emits event `teleop` "Leader drives", data `{"active": true}`.
 
-### Recording (`server/arm.py`)
-- `Arm.record_start() -> None`: requires TELEOP (ArmError "Start teleop first" otherwise). It clears the buffer and sets `recording = True`.
-- While recording in TELEOP **and in the `follow` phase** (the catch-up glide, including a re-catch-up after a stale leader, is never recorded), every `1 / record_hz` s of the arm clock (a sample is due when `now - last_sample >= period - 0.5 / loop_hz`), the follower's **measured** pose (`Arm.pose()`, user units) is appended. A sample with any None value is skipped. At 3000 samples, recording stops by itself (event `teleop` "Recording full", data `{"active": true, "reason": "full"}`).
-- `Arm.record_stop() -> dict`: stops recording (teleop continues) and returns:
-  `{"keyframes": [{"pose": [5 deg], "grip": pct, "t": 0.1}, ...], "interp": "linear", "duration": 12.4, "frames": 124}`
-  Every keyframe has `t = round(1 / record_hz, 3)`, values are rounded to 0.1, and `duration = round(frames * t, 2)`. Raises ArmError "Nothing recorded" when the buffer is empty. It may be called after teleop has already ended, and then it returns what was captured.
-
 ### Linear interpolation (`server/tricks.py`)
 - `Player(..., interp="cosine")`: with `"linear"`, segments 1..n use linear interpolation (u unchanged), and the peak-velocity bound uses factor 1 instead of pi/2 (`need = delta / max_dps`). Segment 0, the lead-in from the current pose, is always cosine-eased. Any other value raises ValueError.
-- A keyframe may carry `"ease": true`: its segment is then cosine-eased (with the pi/2 peak-velocity factor) even in a `"linear"` trick. The Teach tab sets it on hand-taught keyframes and on the first keyframe of each recorded take, so joins between items start and stop smoothly; the dense samples inside a take stay linear. `validate_trick` keeps `ease` only when truthy.
+- A keyframe may carry `"ease": true`: its segment is then cosine-eased (with the pi/2 peak-velocity factor) even in a `"linear"` trick. The Teach tab sets it on hand-taught keyframes and on the first keyframe of each recorded take (drafts from before "Recorded movements"), so joins between items start and stop smoothly; the dense samples inside a take stay linear. `validate_trick` keeps `ease` only when truthy.
 - `Arm.play(keyframes, name="trick", interp="cosine")` passes `interp=` to the player factory as a keyword (test fakes accept `**kw`).
 - `{"cmd":"play","keyframes":[...],"name":"...","interp":"linear"}` is accepted. Playing a stored trick by name uses its `trick["interp"]`.
 
@@ -179,8 +170,6 @@ All of these reply through `req` as usual; errors are `ok: false` with a readabl
 |---|---|---|
 | `{"cmd":"teleop_start"}` | `{"phase":"catchup","armed":bool}` | Refused while any calibration wizard runs ("Finish or cancel calibration first"), or with no LIVE leader. |
 | `{"cmd":"teleop_stop"}` | `{}` | No-op if not in TELEOP. |
-| `{"cmd":"record_start"}` | `{"teleop_started":bool}` | Starts teleop first if the follower is not in TELEOP (same refusals as `teleop_start`). |
-| `{"cmd":"record_stop"}` | `{"keyframes":[...],"interp":"linear","duration":float,"frames":int}` | Does not stop teleop. |
 | `{"cmd":"swap_arms"}` | `{"boards":[...],"follower":{"port":str,"usb_serial":str},"leader":{"port":str,"usb_serial":str}}` | Now a convenience over `set_board_role` (see "Board detection & hot-plug"); "Swap needs both arms plugged in" otherwise. Works in sim. |
 | `{"cmd":"reconnect","arm":"follower"\|"leader"}` | `{}` | Default follower. On an ABSENT arm (or no Leader object) it re-runs board detection; still nothing plugged in is not an error. |
 | `cal_read`, `cal_export`, `cal_begin`, `cal_middle`, `cal_sweep_start`, `cal_done` (+ aliases), `cal_revert`, `cal_cancel` | as before | Gain `"arm":"follower"\|"leader"` (default `"follower"`), see below. |
@@ -212,7 +201,7 @@ All of these reply through `req` as usual; errors are `ok: false` with a readabl
 `state` gains two keys (always present):
 ```json
 "teleop": null,
-"teleop": {"phase": "catchup", "stale": false, "err_deg": 12.3, "recording": false, "frames": 0, "rec_s": 0.0},
+"teleop": {"phase": "catchup", "stale": false, "err_deg": 12.3},
 "leader": {"state": "LIVE", "connected": true, "port": "COM16", "usb_serial": "5B90151232", "sim": false,
            "fault": null, "age_ms": 8, "uncalibrated": false,
            "joints": [{"id": 1, "raw": 2048, "pos": 0.0, "mapped": 0.0, "min": 569, "max": 3253,
@@ -221,7 +210,6 @@ All of these reply through `req` as usual; errors are `ok: false` with a readabl
 - `teleop` is null unless the follower state is TELEOP.
   - `phase`: `"catchup" | "follow"`. `stale`: bool.
   - `err_deg`: max over joints 0..4 of |follower measured pos - clamped mapped target| in degrees, rounded to 0.1. It is null while stale.
-  - `recording`: bool. `frames`: samples in the buffer. `rec_s` = frames / record_hz, rounded to 0.1.
 - `leader` is built by `Leader.snapshot()`.
   - `state`: `"NONE" | "DISCONNECTED" | "LIVE" | "CALIBRATING" | "FAULT"`. `connected` = state in (LIVE, CALIBRATING). `age_ms`: int, or null before the first read.
   - With no Leader object, the app sends `{"state":"NONE","connected":false,"port":null,"usb_serial":null,"sim":false,"fault":null,"age_ms":null,"uncalibrated":false,"joints":[]}`.
@@ -232,7 +220,7 @@ All of these reply through `req` as usual; errors are `ok: false` with a readabl
 - The wizard `cal` object gains `"arm": "follower" | "leader"`. The UI resumes the wizard when `cal.arm == "follower"` and `state == "CALIBRATING"`, or when `cal.arm == "leader"` and `leader.state == "CALIBRATING"`.
 
 Events:
-- `{"kind":"teleop","msg":"Leader drives"|"Leader released"|"Recording full","data":{"active":bool,"reason":str|null}}`
+- `{"kind":"teleop","msg":"Leader drives"|"Leader released","data":{"active":bool,"reason":str|null}}`
 - `{"kind":"leader","msg":"Leader connected on COM16"|"Lost contact with the leader: ...","data":{"connected":bool,"port":str|null,"error":str|null}}`
 
 ### Leader invariants (reviewers check these)
@@ -473,7 +461,7 @@ In the normal app (not `--sim`) the follower and / or leader of a pair can be a 
 - `{"cmd":"virtual_arm","arm":"follower"|"leader","on":bool}` (pair: the client's, or `"pair"`) -> `{"boards":[...]}`. It does not hold up the client's later messages (FREEZE). Refused with `--sim`, with the leader turned off, during a wizard / motor setup / restore, while that arm is connecting, and, for `on`, while the real follower's motors are on ("Relax the follower first"; checked on the controller thread, in `Arm.detach(only_if_limp=True)`).
 - Choosing Virtual sets the real board **aside** (and any other unattached board of that role that is plugged in): listed, never opened. It is used again after `on: false`, `set_board_role`, a re-plug, or when another real board has replaced that virtual arm.
 - **Takeover:** a real board with a known role treats a place held by a virtual arm as free. The virtual arm is removed, and teleop, tricks and idling end with it. A board whose role is only a guess never replaces one. The `board` event then says "...plugged in: it replaces the virtual one".
-- **`Arm.motion_block`:** a real follower that replaces a virtual one (takeover, `on: false` or `set_board_role`) refuses everything that would move, power or release it for teaching (`jog`, `set_target`, `play`, `pose`, `arm`, `teleop_start`, `record_start`, `teach_start`, `idle_start`, auto-idle), also when its motors are already on: a key, stick or drag meant for the virtual arm may still be held. `freeze`, `stop`, `relax` and a zero jog always work. Only `{"cmd":"arm","unlock":true}` ends it; the page sends `unlock` from the ARM button alone, and only once it has shown the block. Unplugging the arm or moving it to the other pair does not end it (`state.motion_block` is null while no follower is there).
+- **`Arm.motion_block`:** a real follower that replaces a virtual one (takeover, `on: false` or `set_board_role`) refuses everything that would move, power or release it for teaching (`jog`, `set_target`, `play`, `pose`, `arm`, `teleop_start`, `rec_start`, `teach_start`, `idle_start`, auto-idle), also when its motors are already on: a key, stick or drag meant for the virtual arm may still be held. `freeze`, `stop`, `relax` and a zero jog always work. Only `{"cmd":"arm","unlock":true}` ends it; the page sends `unlock` from the ARM button alone, and only once it has shown the block. Unplugging the arm or moving it to the other pair does not end it (`state.motion_block` is null while no follower is there).
 - Replacing a leader, in either direction, ends teleop before the new one is attached.
 - `{"cmd":"virtual_leader_pose","pose":[6]}` (leader user units, null = leave that joint) moves a virtual leader at 90 deg/s (`SimBus.move_by_hand`), within its limits. It has no drift. Nothing is written to a register, so L1 holds; a real leader refuses it.
 - Refused for a virtual arm: `cal_begin`, `cal_revert`, `cal_export`, `motors_scan`, `motors_setup_begin`, `motors_fix_baud`, File > Back up / Restore calibration, `swap_arms`, `set_board_role` on the virtual board. Closing never asks about one.
@@ -519,13 +507,51 @@ Gentle looping moves an arm can be left doing.
 - `Arm.play(keyframes, name, interp, loop=False, guard=None, gentle=False)`: with `loop=True` the `Player` does one eased lead-in and then runs the cycle without a seam until something stops it; no `trick_done` is emitted, `progress` is 0 in the lead-in and 0..1 per cycle, and a new `speed` applies at once. `gentle` (all idling, loop and shuffle): the lead-in is at most 45 deg/s and at least 1 s, and a one-shot linear trick slows to rest at its end. `playing` gains `"loop": bool`. Everything that ends playback ends the loop.
 - `{"cmd":"idle_start","name":"<trick id>"}` loops that trick; `{"cmd":"idle_start"}` (or `"name":"shuffle"`) plays idle tricks one after another at random (never the same twice in a row), each starting from where the last one ended. Reply `{"idle":{"name","mode":"loop"|"shuffle"}}`. It arms a relaxed arm like `play`; refused during a calibration wizard or motor setup.
 - State frame: `"idle": {"name","mode"} | null` and `"idle_after_s": float`.
-- Idling ends on `stop`, `freeze`, `relax`, `arm`, `set_target`, `pose`, `play`, a non-zero `jog`, `teleop_start`, `record_start`, `teach_start`, `cal_begin`, motor setup, `reconnect`, a fault or a safety freeze. The `trick_done` between two shuffled idle tricks is not sent to clients.
-- Auto-idle: `{"cmd":"idle_auto","seconds":N}` (0 = off, max 3600) sets config `idle_after_s` (saved to config.json, both pairs). A pair whose follower is `HOLDING` with torque on and has had no command for that long starts a shuffle. It never switches the motors on by itself and never starts during a wizard / motor setup, nor behind the update dialog, which covers FREEZE: while that is open the page sends `POST /api/update/open` every 10 s, and each one holds auto-idle off for 75 s on every pair.
+- Idling ends on `stop`, `freeze`, `relax`, `arm`, `set_target`, `pose`, `play`, a non-zero `jog`, `teleop_start`, `rec_start`, `teach_start`, `cal_begin`, motor setup, `reconnect`, a fault or a safety freeze. The `trick_done` between two shuffled idle tricks is not sent to clients.
+- Auto-idle: `{"cmd":"idle_auto","seconds":N}` (0 = off, max 3600) sets config `idle_after_s` (saved to config.json, both pairs). A pair whose follower is `HOLDING` with torque on and has had no command for that long starts a shuffle. It never switches the motors on by itself and never starts during a wizard / motor setup, nor while a recording waits or runs, nor behind the update dialog, which covers FREEZE: while that is open the page sends `POST /api/update/open` every 10 s, and each one holds auto-idle off for 75 s on every pair.
 - `POST /api/update` ("Update now") ends the idle animations of every pair first. A trick or teleop still refuses it (409).
 - Idle tricks obey the same soft-range clamp and speed limits as every trick.
 - `{"cmd":"freeze","all":true}` freezes the follower of EVERY pair and ends their idle animations (the page's FREEZE button, Space and the gamepad send this); without `all` only the client's pair.
 - After `select_pair`, non-zero `jog` messages from that client are ignored until it sends a zero jog or 0.6 s pass, so a key or stick still held from the old arm never moves the new one.
 - `_assign` remembers the pair a board actually got whenever it differs from the remembered one, so two boards never keep the same remembered pair.
+
+## Recorded movements
+
+Press Record, move the arm with anything, press Stop: a movement that can be repeated exactly. `server/recorder.py` decides when a take starts and what it keeps (pure logic), `Arm` feeds it once per control cycle, `app.py` saves it, `tricks.TrackPlayer` repeats it, `web/js/record.js` is the button and the card.
+
+**What is recorded:** the goals sent to the motors (`goal_sent`, after every limit), one row per control cycle with its time, whoever commands them: sliders, 3D handle, jogs, leader, tricks. Sending the same goals again gives the same movement; repeating measured positions would add the motors' lag and sag a second time.
+
+**Start:** the first measured movement. A joint counts as moving when it is `MOVE_TICKS` (5) from where it was at most 2 s ago, in the direction its goal moved by at least `CMD_TICKS` (6), two cycles in a row. The goal half rejects reading noise, sag and pushes. The take then begins 0.1 s before that command did, so the motors' reaction time is not cut off. Not counted while waiting: a limp arm moved by hand, joints being eased into their range after arming, the leader catch-up, and a trick or pose (Home pressed after Record sets the start pose), nor the joints settling after those two (until still for 0.2 s, 0.5 s at most).
+The 5 ticks were chosen without a real arm (the simulator has no noise or sag).
+
+**End:** `rec_stop`, `freeze`, `relax` / `teach_start`, calibration or motor setup, a fault, unplugging, `reconnect`, a computer that slept, closing the app, or 5 min (`MAX_S`, `MAX_FRAMES`). Every take that started is saved. `stop`, the jog watchdog, teleop ending and a page that goes away do not end it. While waiting, the same things cancel it, except `relax` and `teach_start` (pose the arm first) and the limit.
+
+**File:** `tricks/user/<id>.json`, written row by row (one big `json.dumps` would hold up the control loops):
+```json
+{"kind":"recording","id":"movement_20261208_143012","name":"Movement 3","icon":"film","desc":"","builtin":false,
+ "created":"2026-12-08T14:30:12","duration":12.42,"cal":[[min,max,offset], ...6],"serial":"5C94086722",
+ "frames":[[0.0,12.34,-40.1,55.0,10.02,0.0,8.5], ...]}
+```
+A row is `[seconds, 5 joint degrees, grip %]` (2..15000 rows, time rising from 0). `cal` and `serial`: the follower it was recorded on. Older versions of ArmLab skip these files.
+
+**Library:** `hello.tricks`, `saved.tricks` and `/api/config` carry a recording without `frames`, but with `preview`: up to 64 points in keyframe form. The server keeps all rows in memory (`ArmLab.rec_frames`), so playing never waits for the disk. `ArmLab.full_trick` puts them together again (export).
+
+**Playback** (`Arm.play_recording(rows, name, loop)`): `TrackPlayer.phase` goes `"lead"` (a speed-limited move to the first row) -> `"settle"` (0.3 s there, longer for a slow gripper) -> `"track"` (the rows in recorded time). With `loop`: `"end"` (the last row for 0.3 s) -> `"lead"` ... until something stops it, without `trick_done`.
+- `track` has no `speed_pct` scaling, no gripper floor (`gripper_min_pct_tricks`) and no gripper sync. The soft-range clamp and the top speed (`max_joint_speed_dps`, `max_gripper_speed_pps`) still hold, so a movement from another arm may be flattened, never unsafe.
+- `lead` follows `speed_pct`, also when it changes on the way.
+- With a fixed cycle time the goals are the recorded ones to the tick (`server/tests/test_record_motion.py`). The physical path can still differ with the load or the supply voltage.
+
+| Command | Reply `data` | Notes |
+|---|---|---|
+| `{"cmd":"rec_start"}` | `{"phase":"waiting"}` | Powers nothing and does not start teleop. Ends an idle animation; refused during a trick or pose, by `motion_block`, and when the arm cannot move. Sent again: returns the current phase. |
+| `{"cmd":"rec_stop"}` | `{"saving":bool}` | `false`: it was still waiting (now cancelled), or off. `"only_waiting":true` leaves a running take alone (the page sends it, with `pair`, when another arm is selected). |
+| `{"cmd":"play","name":id,"loop":bool}` | `{"name","note":str\|null}` | `loop` is for recordings only. `note`: recorded with another calibration or on another arm, so positions may differ. |
+| `{"cmd":"rename_trick","id","name"}` | `{"trick","tricks"}` | Any user trick; the id stays. |
+
+- State frame: `"rec": null | {"phase":"waiting"|"recording","t":seconds}`; `arms[].rec`: the phase or null; `playing` gains `"title"` (display name) and `"phase"` (null for ordinary tricks).
+- The app saves finished takes from the broadcast loop and then sends `saved` to every client with `{"trick","tricks","recorded":true,"pair","reason":"user"|"freeze"|"relax"|"lost"|"sleep"|"full"}`. A take that cannot be written is kept and tried again every 5 s, with one `record` event.
+- `saved` after a rename has an empty `msg` and `"renamed":true`.
+- `save_trick`, `rename_trick` and `delete_trick` do not hold up the client's later messages (FREEZE).
 
 ## Speed
 - Config `max_joint_speed_dps` (now 270): joint speed at 100 %. `servo_accel` (default 120, 1..254; one unit is about 8.8 deg/s^2) is the follower servos' acceleration for normal motion (re-arming still uses the gentle `REARM_ACCEL`). `lead_in_dps` (default 150): the top speed of a trick's lead-in from the current pose; `Player(..., lead_in_dps=None)` falls back to `LEAD_IN_DPS` (90).

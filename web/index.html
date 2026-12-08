@@ -147,6 +147,7 @@
         <span class="arm-tabs-hint" id="armTabsHint" hidden>Click an arm to control it</span>
       </div>
       <div class="viewbar-spacer"></div>
+      <button class="rec-btn" id="recBtn" data-phase="ready" aria-keyshortcuts="C"><i class="rec-ic" aria-hidden="true"></i><span class="rec-txt">Record</span><span class="rec-time"></span><kbd>C</kbd></button>
       <div class="view-btns">
         <button class="icon-btn" id="leaderTwinBtn" title="Show / hide the leader arm in 3D" aria-pressed="true" hidden><svg><use href="#i-leader"/></svg></button>
         <button class="icon-btn" id="ikBtn" title="IK handle on/off (drag the sphere at the gripper; Shift = up/down)" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
@@ -185,6 +186,10 @@
         <div class="playbar-track"><div class="playbar-fill" id="playFill"></div></div>
         <button class="btn btn-small" id="playStop"><svg class="ic"><use href="#i-square"/></svg>Stop</button>
       </div>
+
+      <!-- Recording a movement (js/record.js): what starts it, then the saved movement -->
+      <div class="reccard" id="recCard" hidden></div>
+      <span class="vis-hidden" id="recStatus" role="status"></span>
     </main>
 
     <!-- ============ INSPECTOR (arm + joints) ============ -->
@@ -290,6 +295,7 @@
           <ul>
             <li><kbd>Tab</kbd><span>next tab</span></li>
             <li><kbd>O</kbd><span>leader drives on / off</span></li>
+            <li><kbd>C</kbd><span>record a movement / stop</span></li>
             <li><kbd>P</kbd><span>play</span></li>
             <li><kbd>K</kbd><span>add keyframe (Teach / leader)</span></li>
             <li><kbd>L</kbd><span>loop (Teach)</span></li>

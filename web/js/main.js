@@ -31,7 +31,7 @@ const DEFAULT_CONFIG = {
 };
 
 const HELLO_WAIT_MS = 1500;
-const MODES = ['drive', 'tricks', 'teach', 'calibrate', 'motors', 'maths', 'gamepad'];
+const MODES = ['drive', 'tricks', 'teach', 'record', 'calibrate', 'motors', 'maths', 'gamepad'];
 
 function createEmitter() {
   const map = new Map();
@@ -370,13 +370,17 @@ function wireEvents(ctx) {
       case 'alarm': sound.alarm(); ui.toast(msg || 'Safety stop', 'error'); break;
       case 'limit': sound.bonk(0.35); break;   // soft-limit: quiet thud only, no toast
       case 'trick_done': sound.chime(); break;
-      case 'saved': sound.chime(); if (msg) ui.toast(msg, 'ok'); break;
+      case 'saved':
+        if (ev.data?.renamed) break;
+        sound.chime();
+        if (msg && !ev.data?.recorded) ui.toast(msg, 'ok');    // a recording: record.js shows it
+        break;
+      case 'record': ui.toast(msg, 'error'); break;            // it could not be saved (yet)
       case 'cal_step': break; // calibrate.js shows these
       case 'teleop':
         // Starting / stopping is already obvious from the button; only say why it ended
         // when something else ended it.
-        if (ev.data?.active) { if (ev.data?.reason === 'full') ui.toast(msg || 'Recording full', 'warn'); }
-        else if (['fault', 'calibrate'].includes(ev.data?.reason)) ui.toast(msg || 'Leader released', 'warn');
+        if (!ev.data?.active && ['fault', 'calibrate'].includes(ev.data?.reason)) ui.toast(msg || 'Leader released', 'warn');
         break;
       case 'motors':
         // motors.js plays the chime and shows the step; only toast when that tab is not open.

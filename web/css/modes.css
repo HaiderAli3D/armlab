@@ -252,6 +252,18 @@
 .m-tk-empty { margin: 0 0 8px; font-size: 13px; }
 .m-tk-empty[hidden] { display: none; }
 
+/* a recorded movement: its joints over time, and all its buttons in sight */
+.m-tk-rec { flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 8px 10px; cursor: default; }
+.m-tk-spark { display: block; width: 100%; height: 44px; padding: 0; border: 0; border-radius: 6px; background: var(--m-bg); color: var(--m-muted); overflow: hidden; cursor: pointer; }
+.m-tk-spark svg { display: block; }
+.m-tk-recname { display: flex; align-items: center; gap: 4px; min-height: 28px; }
+.m-tk-recname .m-tk-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-tk-acts { display: flex; align-items: center; gap: 6px; }
+.m-tk-acts .m-btn { flex: 1; justify-content: center; min-height: 32px; padding: 0 8px; font-size: 12.5px; }
+.m-tk-rec.is-playing .m-tk-play { border-color: var(--m-danger); }
+.m-tk-rec.is-playing .m-tk-again { opacity: .45; pointer-events: none; }
+:is(.m-tk-spark):focus-visible { outline: 2px solid var(--m-accent); outline-offset: 1px; }
+
 @keyframes m-pulse { 50% { opacity: .6; } }
 
 /* ======================================================================
@@ -466,15 +478,10 @@ body.show .m-wiz-lead { font-size: 22px; }
 .m-ld-state[data-kind="catchup"] { color: var(--m-leader); border-color: color-mix(in srgb, var(--m-leader) 50%, transparent); }
 .m-ld-state[data-kind="warn"], .m-ld-state[data-kind="fault"] { color: var(--m-warn); border-color: color-mix(in srgb, var(--m-warn) 50%, transparent); }
 
-/* Teach: record from leader */
-.m-tc-rec[hidden] { display: none; }
-.m-btn-rec { border-color: color-mix(in srgb, var(--m-danger) 55%, var(--m-line)); }
+/* Teach: recordings in older drafts */
+.m-tc-hint { margin: 8px 0 0; font-size: 12.5px; }
+.m-tc-hint b { color: var(--m-text); }
 .m-rec-dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: var(--m-danger); box-shadow: 0 0 6px var(--m-danger); flex: none; }
-.m-btn-rec.is-on { background: color-mix(in srgb, var(--m-danger) 24%, var(--m-panel)); border-color: var(--m-danger); }
-.m-btn-rec.is-on .m-rec-dot { border-radius: 2px; animation: m-rec-blink 1s steps(2) infinite; }
-.m-rec-time { font: 700 15px/1 var(--m-mono); color: var(--m-danger); min-width: 6ch; font-variant-numeric: tabular-nums; }
-.m-rec-time[hidden] { display: none; }
-@keyframes m-rec-blink { 50% { opacity: .35; } }
 .m-frame-rec { width: 250px; border-color: color-mix(in srgb, var(--m-leader) 45%, var(--m-line)); }
 .m-rec-badge { display: inline-flex; align-items: center; gap: 5px; font: 600 11px/1 var(--m-mono); letter-spacing: var(--track-label, .04em); color: var(--m-leader); }
 .m-rec-badge .m-rec-dot { width: 8px; height: 8px; box-shadow: none; }

@@ -110,7 +110,8 @@ The [guide](docs/GUIDE.md) explains every screen.
 
 - **29 ready-made tricks,** such as Wave hello, Dance and Pick & place, each with a 3D preview.
 - **27 idle animations** that loop on their own, and **Shuffle** to mix them.
-- **Teach your own:** pose the arm by hand or record a leader arm, then save the move as a trick.
+- **Record a movement:** press **Record**, move the arm with the sliders, the blue ball or a leader arm, and press **Stop recording**. ArmLab repeats it with the same timing, once or over and over.
+- **Teach your own:** pose the arm by hand, pose by pose, and save the move as a trick.
 - **Share tricks** as files with **File > Import trick** and **Export trick**.
 
 ![The Tricks screen previewing a bow on a see-through arm](docs/screenshots/tricks.png)
