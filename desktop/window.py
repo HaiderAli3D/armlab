@@ -27,16 +27,9 @@ GUIDE_URL = "https://github.com/HaiderAli3D/armlab/blob/main/docs/GUIDE.md"
 JSON_TYPES = ("ArmLab files (*.json)",)
 PAGE_S = 3.0                # a page that does not answer within this is treated as hung
 
-GPU_JS = """(() => { const r = {};
-  for (const [k, o] of Object.entries({plain: {}, alpha: {alpha: true}, aa: {antialias: true},
-      high: {powerPreference: 'high-performance'},
-      three: {alpha: true, depth: true, stencil: false, antialias: true, premultipliedAlpha: true,
-              preserveDrawingBuffer: false, powerPreference: 'high-performance',
-              failIfMajorPerformanceCaveat: false}})) {
-    const g = document.createElement('canvas').getContext('webgl2', o);
-    r[k] = g ? [g.getParameter(g.RENDERER), !!g.getShaderPrecisionFormat(g.VERTEX_SHADER, g.HIGH_FLOAT),
-                g.isContextLost()].join() : null; }
-  return JSON.stringify(r); })()"""
+# a computer without a usable graphics card gives a context that is lost from the start
+WEBGL_JS = """(() => { const g = document.createElement('canvas').getContext('webgl2');
+  return !!g && !g.isContextLost(); })()"""
 
 
 class Api:
@@ -274,11 +267,16 @@ class Desktop:
             self.win.destroy()
             # everything is done: an event loop that does not notice must not keep ArmLab (and an
             # update that waits for it) hanging
-            t = threading.Timer(10.0, lambda: (print("[desktop] had to end the window loop"),
-                                               os._exit(self.exit_code)))
+            t = threading.Timer(10.0, self._force_exit)
             t.daemon = True
             t.start()
         return True
+
+    def _force_exit(self) -> None:
+        if self.server.alive:            # it was not done in time: motor writes come first
+            self.server.stop()
+        print("[desktop] had to end the window loop")
+        os._exit(self.exit_code)
 
     def _install_update(self, path: Path) -> bool:
         ready = native.prepare_update(path)
@@ -480,8 +478,7 @@ class Desktop:
                        arms=[p.arm.state for p in self.lab.pairs.values()],
                        tricks=len(self.lab.tricks),
                        canvas=self.js("document.querySelectorAll('canvas').length"),
-                       webgl=self.js("!!document.createElement('canvas').getContext('webgl2')"),
-                       gpu=self.js(GPU_JS), no_3d=self.page("twinError"))
+                       webgl=self.js(WEBGL_JS), no_3d=self.page("twinError"))
             # a computer without WebGL (some build machines) runs ArmLab without the 3D view
             if not (res["ping"] is True and res["clients"] and res["tricks"]
                     and (res["canvas"] or res["webgl"] is False)):

@@ -237,6 +237,21 @@ def test_stop_jogs(rig):
     assert rig.a.jog_vel == [0.0] * 6
 
 
+def test_the_port_is_free_again_at_once():
+    """After an update ArmLab restarts within seconds; another port would lose the page's
+    saved preferences."""
+    import socket
+    s = bind([0])
+    port = s.getsockname()[1]
+    c = socket.create_connection(("127.0.0.1", port))
+    x, _ = s.accept()
+    x.close()               # closed by our side first: that end keeps the port busy for a while
+    c.close()
+    s.close()
+    again = bind([port])
+    again.close()
+
+
 def test_a_busy_port_is_found_before_any_arm_is_opened():
     s = bind([0])
     port = s.getsockname()[1]

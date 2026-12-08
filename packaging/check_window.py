@@ -124,7 +124,7 @@ def scenario(d):
         check("page ready", d._page.wait(60))
         check("arms connected", wait(lambda: a.state == b.state == "RELAXED" and lab.quiet(), 20))
         info = json.loads(d.js(
-            "JSON.stringify({gl: !!document.createElement('canvas').getContext('webgl2'),"
+            "JSON.stringify({gl: " + W.WEBGL_JS + ","
             " pad: 'getGamepads' in navigator, audio: 'AudioContext' in window,"
             " canvas: document.querySelectorAll('canvas').length})") or "{}")
         check("gamepad and sound available", info.get("pad") and info.get("audio"), info)

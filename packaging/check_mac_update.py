@@ -126,6 +126,7 @@ check("accepts the update", (call("/api/update", True) or {}).get("ok"))
 check("comes back as the new version by itself", wait(
     lambda: (call("/api/update") or {}).get("version", "").endswith(f"build {build + 1}"), 120),
     (call("/api/update") or {}).get("error"))
+check("on the same port", call("/api/update") is not None)
 check("window size remembered", (nm.default_data_dir() / "window.json").exists())
 check("nothing left behind", wait(lambda: [p.name for p in APPS.iterdir()] == [nm.APP], 20),
       [p.name for p in APPS.iterdir()])

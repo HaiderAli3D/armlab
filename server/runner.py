@@ -15,6 +15,8 @@ def bind(ports, host: str = "127.0.0.1") -> socket.socket:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:       # Mac, Linux: a port we used a moment ago is free again (one in use is not)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             s.bind((host, port))
             s.listen(128)
