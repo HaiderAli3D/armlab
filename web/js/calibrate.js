@@ -13,6 +13,7 @@
 // to the wizard's arm. "Swap arms" (swap_arms) exchanges which board is which (roles can also
 // be set per board in the top bar's Arms popover, arms.js).
 
+import { isVirtual } from './arms.js';
 import { h, applyJointVars, icon } from './icons.js';
 import { hasLeader, leaderOf } from './leader.js';
 
@@ -74,18 +75,24 @@ export default function init(ctx) {
     segF.disabled = (step > 0 && wizArm === 'leader') || !fPresent;
     const l = leaderOf(s);
     const f = ctx.store.hello?.follower;
+    const virt = isVirtual(s, arm);
+    const anyVirt = isVirtual(s, 'follower') || isVirtual(s, 'leader');
     armInfo.textContent = arm === 'leader'
       ? `${l.sim ? 'virtual leader' : (l.port || '')}${l.usb_serial ? ` · USB ${l.usb_serial}` : ''}${l.state !== 'LIVE' ? ` · ${String(l.state).toLowerCase()}` : ''}`
       : !fPresent ? 'not plugged in'
-        : `${s?.sim ? 'virtual arm' : (s?.port || f?.port || '')}${f?.usb_serial ? ` · USB ${f.usb_serial}` : ''}`;
-    swapLink.disabled = !present || !fPresent || step > 0;
+        : `${s?.sim || virt ? 'virtual arm' : (s?.port || f?.port || '')}${f?.usb_serial ? ` · USB ${f.usb_serial}` : ''}`;
+    swapLink.disabled = !present || !fPresent || anyVirt || step > 0;
     swapLink.title = !present || !fPresent ? 'Swap needs both arms plugged in (roles can also be set from the Arms list on the top bar)'
+      : anyVirt ? 'Swap needs two real arms'
       : 'The boards are the wrong way round? Swap which one is the leader.';
     uncalHint.hidden = !(present && (l.uncalibrated ?? ctx.store.hello?.leader_uncalibrated));
     uncalHint.querySelector('.m-hint-btn').hidden = arm === 'leader';
     secTitle.innerHTML = `${icon('ruler', 16)} ${arm === 'leader' ? 'Leader' : 'Follower'} calibration (read from the motors)`;
-    recalBtn.disabled = (arm === 'leader' && l.state !== 'LIVE') || (arm === 'follower' && !fPresent);
-    recalBtn.title = recalBtn.disabled ? `The ${arm} must be plugged in` : 'Start re-calibration (a backup is saved automatically)';
+    unlockText.textContent = virt ? 'A virtual arm needs no calibration.' : UNLOCK_TEXT;
+    exportBtn.disabled = virt || exporting;
+    revertLink.disabled = virt;
+    recalBtn.disabled = virt || (arm === 'leader' && l.state !== 'LIVE') || (arm === 'follower' && !fPresent);
+    recalBtn.title = virt ? 'A virtual arm needs no calibration' : recalBtn.disabled ? `The ${arm} must be plugged in` : 'Start re-calibration (a backup is saved automatically)';
   }
 
   async function doSwap() {
@@ -152,7 +159,9 @@ export default function init(ctx) {
   // --- export ---------------------------------------------------------------
   const exportOut = h('div.m-export', { hidden: true });
   const exportBtn = h('button.m-btn', { onclick: doExport }, h('span', { html: icon('download', 16) }), 'Export LeRobot JSON');
+  let exporting = false;
   async function doExport() {
+    exporting = true;
     exportBtn.disabled = true;
     const seq = armSeq;
     try {
@@ -169,7 +178,7 @@ export default function init(ctx) {
         copyBtn,
         h('details', {}, h('summary', {}, 'Show JSON'), h('pre.m-pre', {}, text)));
       exportOut.hidden = false;
-    } catch (err) { ctx.ui.toast(`Export failed: ${err?.message || err}`, 'error'); } finally { exportBtn.disabled = false; }
+    } catch (err) { ctx.ui.toast(`Export failed: ${err?.message || err}`, 'error'); } finally { exporting = false; syncSwitch(ctx.store.state); }
   }
 
   // =========================================================================
@@ -178,9 +187,11 @@ export default function init(ctx) {
     h('span', { html: icon('ruler', 16) }), 'Re-calibrate');
   const revertLink = h('button.m-link', { onclick: doRevert, title: 'Write the latest backup back to the motors' },
     'Revert to previous calibration');
+  const UNLOCK_TEXT = 'Only needed if a joint was re-assembled or the readings look wrong.';
+  const unlockText = h('p.m-muted', {}, UNLOCK_TEXT);
   const unlockBox = h('div.m-unlock', {},
     h('div.m-unlock-title', { html: `${icon('ruler', 18)} Re-calibration` }),
-    h('p.m-muted', {}, 'Only needed if a joint was re-assembled or the readings look wrong.'),
+    unlockText,
     recalBtn, h('p.m-small', {}, revertLink));
 
   // =========================================================================

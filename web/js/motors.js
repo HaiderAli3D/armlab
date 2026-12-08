@@ -14,6 +14,7 @@
 //
 // Shell contract: ctx.motors = { showArm(arm) }; ctx.twin.highlightJoint(i | null).
 
+import { isVirtual } from './arms.js';
 import { h, icon, esc, applyJointVars } from './icons.js';
 import { hasLeader, leaderOf } from './leader.js';
 
@@ -54,6 +55,7 @@ export default function init(ctx) {
   let lastSig = '';
   let lastSimSig = '';
   let prevArmState = { follower: null, leader: null };
+  const prevVirtual = { follower: false, leader: false };
   let pairSeq = 0;                                     // bumped when another pair is selected:
   const stale = (seq) => seq !== pairSeq;              // ... replies asked before it are dropped
 
@@ -113,7 +115,7 @@ export default function init(ctx) {
   async function scan(a = arm, bauds = false) {
     if (scanning[a]) return;
     if (session()) return;
-    if (!armPresent(a)) return;
+    if (!armPresent(a) || isVirtual(st(), a)) return;
     if (['CALIBRATING', 'MOTOR_SETUP'].includes(armState(a))) return;
     scanning[a] = true; scanErr[a] = null; render(true);
     const seq = pairSeq;
@@ -517,6 +519,15 @@ export default function init(ctx) {
     if (aState === 'NEEDS_SETUP' && stateSummary(arm) && (!sc || sc.ok)) sc = stateSummary(arm);
     const busy = scanning[arm];
 
+    if (isVirtual(s, arm)) {
+      return h('div.m-mot-card.m-mot-health.is-none', {},
+        h('div.m-mot-badge', { html: icon('motor', 40) }),
+        h('div.m-mot-hl-text', {},
+          h('div.m-mot-kicker', {}, `${ArmWord(arm)} motors`),
+          h('h2.m-mot-title', {}, 'A virtual arm has no motors to set up'),
+          h('p.m-mot-say-sub', {}, `To check or number real motors, click ${ArmWord(arm)} at the top and choose Real.`)));
+    }
+
     if (!present) {
       const off = arm === 'leader' && leaderOf(s).state === 'NONE';
       const other = arm === 'leader' ? 'follower' : 'leader';
@@ -810,7 +821,7 @@ export default function init(ctx) {
     segL.disabled = !!ms && ms.arm !== 'leader';
     const aState = armState(arm, s);
     const l = leaderOf(s);
-    const port = arm === 'leader' ? (l.sim ? 'virtual leader' : l.port) : (s.sim ? 'virtual arm' : s.port);
+    const port = arm === 'leader' ? (l.sim ? 'virtual leader' : l.port) : (s.sim || s.virtual ? 'virtual arm' : s.port);
     armInfo.textContent = !armPresent(arm, s) ? 'not plugged in' : `${port || ''}${aState ? ` · ${String(aState).toLowerCase().replace('_', ' ')}` : ''}`;
   }
 
@@ -931,6 +942,12 @@ export default function init(ctx) {
       if (now !== prevArmState[a] && (now === 'ABSENT' || prevArmState[a] === 'ABSENT')) scans[a] = null;
       if (now !== prevArmState[a] && (prevArmState[a] == null || now === 'ABSENT' || prevArmState[a] === 'ABSENT')) plugChanged = true;
       prevArmState[a] = now;
+      // Real <-> virtual (the ABSENT frame in between may be missed): another arm altogether.
+      if (isVirtual(s, a) !== prevVirtual[a]) {
+        prevVirtual[a] = isVirtual(s, a);
+        scans[a] = null; scanErr[a] = null; plugChanged = true;
+        if (a === arm) { view = 'home'; lastSig = ''; }
+      }
     }
     // The shown arm is not plugged in but the other one is (after a plug / unplug): show that one.
     const other = arm === 'leader' ? 'follower' : 'leader';

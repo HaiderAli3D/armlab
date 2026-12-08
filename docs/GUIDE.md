@@ -69,7 +69,7 @@ one hand, press **RELAX**, close ArmLab and unplug the power.
 
 | Where | What it does |
 |---|---|
-| **Top, left** | The **Follower** and **Leader** boxes show which arms are plugged in. Click one for [details](#how-armlab-finds-the-arms). **Recheck arms** looks for them again. Next to it is the arm's [state](#arm-states) |
+| **Top, left** | The **Follower** and **Leader** boxes show which arms are plugged in. Click one for [details](#how-armlab-finds-the-arms) or to use a [virtual arm](#try-it-without-an-arm). **Recheck arms** looks for them again. Next to it is the arm's [state](#arm-states) |
 | **Top, right** | **ARM** switches the motors on. **RELAX** lets the arm go limp. **FREEZE** stops every arm and holds it |
 | **Left** | The six modes. Below them: check for updates, sound, the large show layout, and keyboard help |
 | **Middle** | The live 3D view of your arm |
@@ -93,9 +93,23 @@ many keyboards) for the show layout, which makes the important things bigger and
 
 ## Try it without an arm
 
-The simulator gives you a virtual follower and leader. Everything works as with real arms.
+1. Click **Follower** at the top left.
+2. Next to Follower, click **Virtual**. The box now says **Follower (virtual)**, or **(v)** in a small window, and you can drive it, play
+   tricks and look at the Maths tab as with a real arm.
+3. For a leader, click **Virtual** next to Leader too. It stays still until you move it with the sliders below.
+   Press **LEADER DRIVES** and the follower copies it.
 
-On **Windows**:
+You can mix them: a virtual leader can drive a real follower, and a real leader a virtual follower.
+
+- **Back to the real arm:** click **Real**. If a real arm is plugged in while you use a virtual one, it takes
+  over by itself. Either way a real follower stays still until you click **ARM**.
+- **"Relax the follower first"** means the real arm is holding. Support it, press **RELAX**, then choose Virtual.
+- ArmLab always starts with real arms. A virtual arm cannot be calibrated, have its motors numbered, or be
+  moved by hand in Teach.
+
+### Simulator
+
+The simulator replaces every arm, and also lets you rehearse calibrating and numbering motors. On **Windows**:
 
 1. Close ArmLab.
 2. Press **Windows key + R**.
@@ -430,7 +444,8 @@ The [old web version](OLD-WEB-VERSION.md) has no menus and does not ask when you
 | The 3D arm does not match the real arm | [Calibrate](#calibrate) the arm |
 | A joint says OUT OF RANGE | Normal for a folded arm. If it stays after the motors are on, [calibrate](#calibrate) the arm |
 | A joint says STRAIN | Press FREEZE and look for something in the way or a load that is too heavy |
-| LEADER DRIVES is missing | It only shows when a follower and a leader are both plugged in |
+| LEADER DRIVES is missing | It only shows when there is a follower and a leader, real or [virtual](#try-it-without-an-arm) |
+| "Real arm connected" and nothing moves | It replaced a virtual arm. Click **ARM** once |
 | "A trick is already playing" | Press **Stop**, then start the other one |
 | **Add keyframe** does nothing | Click **Start teaching** first |
 | "The browser version of ArmLab is running" | Close the old web version's black window, then click **Retry** |

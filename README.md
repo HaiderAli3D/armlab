@@ -70,8 +70,8 @@ The [SO-101](https://github.com/TheRobotStudio/SO-ARM100) is a small 3D-printed 
 ArmLab finds the arm when you plug it in, shows it live in 3D, and lets you move it with the keyboard, the
 mouse, a gamepad or a second arm. It also numbers and calibrates the motors of a newly built arm.
 
-It is made for workshops, classrooms and demos, and for anyone who has built an SO-101. It has a built-in
-[simulator](docs/GUIDE.md#try-it-without-an-arm), so you can try it without an arm.
+It is made for workshops, classrooms and demos, and for anyone who has built an SO-101. It has
+[virtual arms](docs/GUIDE.md#try-it-without-an-arm), so you can try it without any hardware.
 
 > [!WARNING]
 > **The arm's power plug is the real emergency stop.** The FREEZE button is only software. If anything looks

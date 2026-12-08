@@ -371,6 +371,23 @@ class Leader:
                     self._set_state("LIVE", None)
         self._submit(go, keep=not on)
 
+    def move_virtual(self, pose) -> None:
+        """Move a VIRTUAL leader as a hand would (user units, None = leave that joint). Nothing is
+        written to a register, and a real leader has no such thing (L1)."""
+        def go():
+            if not self.is_sim:
+                raise ArmError("Only a virtual leader can be moved from here")
+            if self.state != "LIVE":
+                raise ArmError("The virtual leader is not ready")
+            for k, u in enumerate(pose):
+                if u is None:
+                    continue
+                mn, mx = self.lim[k]
+                raw = (mn + u / 100.0 * (mx - mn) if k == GRIPPER
+                       else (mn + mx) / 2.0 + u * STEPS_PER_DEG)
+                self.bus.move_by_hand(self.ids[k], raw)
+        self._submit(go)
+
     def drain_events(self) -> list[dict]:
         out = []
         with self._lock:

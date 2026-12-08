@@ -30,7 +30,7 @@ const DEG = Math.PI / 180;
 
 const STATUS = {
   live: ['Live', 'Measured values come from the arm, many times a second.'],
-  sim: ['Simulated', 'The simulator makes these readings up. They act like a real arm but are not measured.'],
+  sim: ['Simulated', 'This arm is virtual, so its readings are made up. They act like a real arm but are not measured.'],
   paused: ['Paused', 'The arm is busy with its motors. Readings carry on in a moment.'],
   model: ['Model only', 'No follower arm plugged in. The sums use the folded rest pose; measured values show as --.'],
   none: ['No readings', 'The arm is not answering, so measured values are hidden. The sums use its last known pose.'],
@@ -108,7 +108,7 @@ export default async function init(ctx) {
     if (st.state === 'ABSENT') return 'model';
     if (!isLive(st)) return 'none';
     if (now - lastTick > PAUSED_MS) return 'paused';
-    return st.sim ? 'sim' : 'live';
+    return st.sim || st.virtual ? 'sim' : 'live';
   }
 
   /** Everything the cards show, from the pose the 3D arm is in and the latest readings. */
@@ -306,8 +306,10 @@ export default async function init(ctx) {
   ctx.store.on('pair', () => { reset(); channels.attach(); syncOverlay(); paint(); });   // joints.js has just made new cards
   ctx.store.on('connection', (up) => { if (!up) { gap(); stopPreview(); paint(); } });
   let serial = ctx.store.hello?.follower?.usb_serial;
+  let virtual = !!ctx.store.hello?.virtual;
   ctx.store.on('hello', (msg) => {
     const s = msg.follower?.usb_serial;
+    if (!!msg.virtual !== virtual) { virtual = !!msg.virtual; reset(); }
     if (s && s !== serial) { serial = s; reset(); }     // no serial = unplugged: it may be the same arm again
     build();
   });

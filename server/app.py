@@ -23,6 +23,7 @@ import argparse
 import asyncio
 import contextvars
 import json
+import math
 import os
 import random
 import sys
@@ -69,6 +70,10 @@ SIM_SERIALS = {v[1]: v for v in SIM_BOARDS.values()}
 SIM_PAIRS = {"SIMF": "A", "SIML": "A", "SIMF2": "B", "SIML2": "B"}
 RESTORE_FIRST = ("Calibration was interrupted: open Calibrate and use Revert to put the old "
                  "values back first")
+VIRTUAL_NO_CAL = "A virtual arm needs no calibration or motor setup"
+# A real follower took the place of a virtual one: a key, stick or drag meant for the virtual arm
+# may still be held, so only a click on ARM lets it move (Arm.motion_block).
+CLICK_ARM = "Real arm connected. Click ARM to use it."
 ROLE_NAME = {"follower": "Follower", "leader": "Leader"}
 # Pairs (PROTOCOL.md "Pairs"): up to two leader -> follower pairs run side by side. Every
 # per-pair attribute of ArmLab (arm, leader, calibration, wizard, motor setup...) lives in a
@@ -267,6 +272,7 @@ class PairState:
         self._ms_task: asyncio.Task | None = None
         self.idle: dict | None = None        # {"name", "mode": "loop"|"shuffle"} while idling
         self.last_active = time.monotonic()  # last user command (auto-idle)
+        self.was_virtual: set[str] = set()   # roles whose virtual arm is making way for a board
 
 
 PAIR_ATTRS = ("arm", "port", "leader", "follower_info", "leader_info", "leader_calibration",
@@ -360,6 +366,8 @@ class ArmLab:
         self.sim_plugged = dict(sim_arms or {"follower": True, "leader": True})
         self._sim_opts = dict(sim_opts or {})
         self._sim_bus: dict[str, object] = {}
+        self._slow_cmds: set[asyncio.Task] = set()   # commands that do not hold up their socket
+        self._virtual_bus: dict[str, object] = {}    # board key -> SimBus ("Virtual arms")
         if list_ports is None and sim:
             list_ports = self._sim_list_ports
         self._list_ports = list_ports          # None: no watcher (tests with hand-made buses)
@@ -416,7 +424,8 @@ class ArmLab:
                     if t:
                         t.cancel()
                 await self._abort_calibration_on_exit()
-                holding = holding or bool(self.arm.snapshot().get("torque"))
+                holding = holding or (bool(self.arm.snapshot().get("torque"))
+                                      and not self._is_virtual("follower"))
                 if self.leader is not None:
                     await asyncio.to_thread(self.leader.stop)
                 # Freeze (keep holding), never relax on exit: relaxing would let the arm drop.
@@ -472,6 +481,8 @@ class ArmLab:
         out = []
         for pid, p in self.pairs.items():
             arm = p.arm
+            if self._is_virtual("follower", pid):
+                continue
             if arm.torque_on:
                 status = "holding"
             elif arm.maybe_powered and arm.state != "ABSENT":
@@ -556,9 +567,11 @@ class ArmLab:
         """(pair, "follower" | "leader") of every connected arm."""
         out = []
         for pid, p in self.pairs.items():
-            if p.arm.torque_on or p.arm.state in ("RELAXED", "TEACH"):
+            if (p.arm.torque_on or p.arm.state in ("RELAXED", "TEACH")) \
+                    and not self._is_virtual("follower", pid):
                 out.append((pid, "follower"))
-            if p.leader is not None and p.leader.state == "LIVE":
+            if p.leader is not None and p.leader.state == "LIVE" \
+                    and not self._is_virtual("leader", pid):
                 out.append((pid, "leader"))
         return out
 
@@ -568,6 +581,7 @@ class ArmLab:
 
     async def calibration_backup(self, pid: str, which: str) -> dict:
         async with self._job(pid):
+            self._no_virtual(which)
             if self.cal_step or self._needs_revert(which):
                 raise ArmError("Finish or undo the calibration first")
             # not calib.backup(): a new file in that folder would be what Revert goes back to
@@ -579,6 +593,7 @@ class ArmLab:
         """Write a checked backup into the motors (the arm goes limp). The values it replaces are
         backed up, and put back if this is interrupted."""
         async with self._job(pid):
+            self._no_virtual(which)
             if self.cal_step:
                 raise ArmError("Finish or cancel calibration first")
             if self.ms is not None:
@@ -796,6 +811,7 @@ class ArmLab:
         linfo = self.leader_info or {}
         return {"type": "hello", "version": self.updater.version, "config": self.cfg, "tricks": self.tricks,
                 "calibration": self.calibration, "sim": self.sim, "port": self.port,
+                "virtual": self._is_virtual("follower"),
                 "follower": {"port": self.port, "usb_serial": self.follower_info.get("usb_serial")},
                 "leader": {"port": ld.port if ld else None,
                            "usb_serial": linfo.get("usb_serial") if ld else None,
@@ -841,6 +857,8 @@ class ArmLab:
         """The `state` frame of the current pair (same shape as with a single pair)."""
         snap = self.arm.snapshot() if snap is None else snap
         snap["sim"] = self.sim
+        snap["virtual"] = self._is_virtual("follower")
+        snap["motion_block"] = self.arm.motion_block if snap.get("state") != "ABSENT" else None
         snap.setdefault("teleop", None)
         snap["leader"] = self.leader_snapshot()
         if self.cal_step:
@@ -1013,7 +1031,14 @@ class ArmLab:
                 except ValueError as e:
                     client.send({"type": "reply", "req": None, "ok": False, "error": f"bad message: {e}"})
                     continue
-                await self._handle(client, msg)
+                if msg.get("cmd") == "virtual_arm":
+                    # It can take seconds (a watcher pass, a leader without power), and FREEZE
+                    # comes on this same socket: never make it wait.
+                    t = asyncio.create_task(self._handle(client, {"pair": client.pair, **msg}))
+                    self._slow_cmds.add(t)
+                    t.add_done_callback(self._slow_cmds.discard)
+                else:
+                    await self._handle(client, msg)
         except WebSocketDisconnect:
             pass
         except Exception as e:
@@ -1090,6 +1115,11 @@ class ArmLab:
                         client.send({"type": "reply", "req": req, "ok": True, "data": {}})
                     return
                 client.jog_hold_until = 0.0
+            if any(bool(v) for v in vel) and self.arm.motion_block and self.arm.state != "ABSENT":
+                if req is not None:
+                    client.send({"type": "reply", "req": req, "ok": False,
+                                 "error": self.arm.motion_block})
+                return
             if any(bool(v) for v in vel):
                 self.last_active = time.monotonic()
                 if self.idle is not None:
@@ -1227,7 +1257,8 @@ class ArmLab:
 
     async def cmd_arm(self, msg):
         # "confirm" is accepted for compatibility; arming never asks any more.
-        return await self._call(self.arm.arm, True)
+        # "unlock": a click on the ARM button while the page showed motion_block.
+        return await self._call(self.arm.arm, True, bool(msg.get("unlock")))
 
     async def cmd_speed(self, msg):
         return {"pct": self.arm.set_speed(float(msg.get("pct", 40)))}
@@ -1366,6 +1397,10 @@ class ArmLab:
         """Once per broadcast, per pair: keep a shuffle going, notice that the idle animation
         was ended by something else, start the auto-idle."""
         if self.closing:
+            return
+        if self.arm.motion_block:            # nothing starts by itself on an arm just swapped in
+            self.idle = None
+            self.last_active = time.monotonic()
             return
         st = self.idle
         state = snap.get("state")
@@ -1534,6 +1569,8 @@ class ArmLab:
         fb, lb = self._attached("follower"), self._attached("leader")
         if fb is None or lb is None:
             raise ArmError("Swap needs both arms plugged in")
+        if fb["virtual"] or lb["virtual"]:   # the real one would be saved with the wrong role
+            raise ArmError("Swap needs two real arms")
         await self._set_role(fb, "leader", _CUR_PAIR.get())
         return {"boards": self.boards_frame(),
                 "follower": dict(self.follower_info), "leader": dict(self.leader_info or {})}
@@ -1558,6 +1595,106 @@ class ArmLab:
         self.sim_plugged[which] = bool(msg.get("plugged", True))
         await self.poll_boards()
         return {"boards": self.boards_frame()}
+
+    # ---- virtual arms (PROTOCOL.md "Virtual arms"): a SimBus in the place of a real board,
+    # chosen in the Arms menu. They are boards like any other, except that they never leave by
+    # themselves, are never saved, and make way for a real arm. "Virtual" is a property of the
+    # attached board, not of its bus (with --sim every bus is simulated).
+    def _is_virtual(self, role: str, pid: str | None = None) -> bool:
+        b = self._attached(role, pid)
+        return b is not None and b["virtual"]
+
+    def _no_virtual(self, which: str) -> None:
+        if self._is_virtual(which):
+            raise ArmError(VIRTUAL_NO_CAL)
+
+    async def cmd_virtual_arm(self, msg):
+        """The current pair's follower / leader becomes a virtual arm (on) or the real one (off)."""
+        role, pid, on = self._arm_arg(msg), _CUR_PAIR.get(), bool(msg.get("on", True))
+        if self.sim or self._list_ports is None:
+            raise ArmError("The simulator's arms are virtual already")
+        if not self._wanted(role):
+            raise ArmError("The leader arm is turned off (--no-leader)")
+        if self._poll_lock is None:
+            self._poll_lock = asyncio.Lock()
+        async with self._poll_lock:          # a watcher pass can take seconds: check after it
+            if on != self._is_virtual(role):
+                self._check_can_change(role)
+                if on:
+                    await self._virtual_on(role, pid)
+                else:
+                    await self._drop_virtual(role, pid)
+                    self._end_aside(role, pid)
+                    await self._assign()
+                    self.pairs[pid].was_virtual.discard(role)    # nothing is plugged in
+        if role == "follower":
+            await self._refresh_calibration()
+        else:
+            await self._refresh_leader_calibration()
+        self.send_hello_all()
+        return {"boards": self.boards_frame()}
+
+    def _check_can_change(self, role: str) -> None:
+        if self.cal_step:
+            raise ArmError("Finish or cancel calibration first")
+        if self.ms is not None:
+            raise ArmError("Motor setup is running")
+        if self.restoring or self._reverting:
+            raise ArmError(RESTORING)
+        if self._ctl_state(role) in ("DISCONNECTED", "CALIBRATING", "MOTOR_SETUP"):
+            raise ArmError("That arm is busy: try again in a moment")
+
+    async def _virtual_on(self, role: str, pid: str) -> None:
+        real = self._attached(role)
+        if real is not None:
+            await asyncio.to_thread(calib.tag_untagged_backups, self._cal_dir_for(role),
+                                    self._board_serial(role))
+            real["volt"] = self._board_volt(real)
+            if role == "follower":
+                await self._call(self.arm.detach, False, True)     # ArmError while it holds
+                self.idle = None
+            await self._detach(real, relax=False)
+        if role == "leader":                 # never carry on with another leader
+            await self._call(self.arm.teleop_stop, "unplugged")
+        for b in self.boards.values():       # plugged in now: not used until the user says so
+            if b["present"] and not b["attached"] and not b["aside"] and (b is real
+                                                                         or b["claim"] == role):
+                b["aside"] = (role, pid)
+        port = f"VIRTUAL-{role.upper()}-{pid}"
+        b = self._new_board(f"PORT:{port}", port, None, how="virtual", claim=role)
+        b["virtual"] = b["announced"] = True
+        self.boards[b["key"]] = b
+        await self._attach(b, role, fallback=False, pid=pid)
+
+    async def _drop_virtual(self, role: str, pid: str) -> None:
+        """Remove the virtual arm. Whatever it was doing ends with it."""
+        b = self._attached(role, pid)
+        with self._as(pid):
+            if role == "follower":
+                self.idle = None
+                self.last_active = time.monotonic()
+            await self._detach(b, relax=True)
+            if role == "leader":             # never carry on with another leader
+                await self._call(self.arm.teleop_stop, "unplugged")
+        self.boards.pop(b["key"], None)
+        self._virtual_bus.pop(b["key"], None)
+        self.pairs[pid].was_virtual.add(role)
+
+    def _end_aside(self, role: str, pid: str) -> None:
+        for b in self.boards.values():
+            if b["aside"] == (role, pid):
+                b["aside"] = None
+
+    async def cmd_virtual_leader_pose(self, msg):
+        pose = msg.get("pose")
+        if not isinstance(pose, list) or len(pose) != 6:
+            raise ValueError("pose must be a list of 6 values")
+        pose = [None if v is None else float(v) for v in pose]
+        if not all(v is None or math.isfinite(v) for v in pose):
+            raise ValueError("pose must be numbers")
+        if not self._is_virtual("leader"):
+            raise ArmError("Only a virtual leader can be moved from here")
+        await self._call(self.leader.move_virtual, pose)
 
     # ---- board detection & hot-plug (PROTOCOL.md "Board detection & hot-plug")
     def _sim_list_ports(self) -> list:
@@ -1584,6 +1721,14 @@ class ArmLab:
 
     def _board_bus(self, b: dict):
         """A FRESH bus object for this board (real boards: a new serial handle every time)."""
+        if b["virtual"]:
+            bus = self._virtual_bus.get(b["key"])
+            if bus is None:
+                from server.sim import LEADER_SEED, SimBus
+                bus = (SimBus(port=b["port"], seed=LEADER_SEED, volt=5.0)
+                       if b["claim"] == "leader" else SimBus(port=b["port"]))
+                self._virtual_bus[b["key"]] = bus
+            return bus
         if self.sim and b["usb_serial"] in SIM_SERIALS:
             return self._sim_board_bus(b["usb_serial"])
         return self._make_real_bus(b["port"])
@@ -1592,7 +1737,9 @@ class ArmLab:
         self._board_seq += 1
         return {"key": key, "port": port, "usb_serial": serial, "claim": claim,
                 "claim_how": how, "volt": None, "present": True, "attached": None, "pair": None,
-                "seq": self._board_seq, "next_probe": 0.0, "no_probe": False, "left_at": None}
+                "seq": self._board_seq, "next_probe": 0.0, "no_probe": False, "left_at": None,
+                "virtual": False,            # a virtual arm chosen in the Arms menu
+                "aside": None}               # (role, pair) of the virtual arm used instead of it
 
     def _register_initial(self, arm, leader) -> None:
         """Controllers handed in already connected (tests / legacy): list their boards."""
@@ -1644,7 +1791,9 @@ class ArmLab:
         out = []
         for b in sorted(self.boards.values(), key=lambda x: x["seq"]):
             claim = b["claim"]
-            if b["attached"]:
+            if b["aside"]:
+                role, how = claim or b["aside"][0], "aside"
+            elif b["attached"]:
                 role, how = b["attached"], b["claim_how"] if claim == b["attached"] else "fallback"
             elif claim in portsel.ROLES:
                 # a third board of a role: both pairs already have one
@@ -1661,7 +1810,7 @@ class ArmLab:
                 pair = self.board_pairs.get(b["key"]) if claim in portsel.ROLES else None
             out.append({"port": b["port"], "usb_serial": b["usb_serial"], "role": role,
                         "how": how, "volt": self._board_volt(b), "present": b["present"],
-                        "pair": pair})
+                        "pair": pair, "virtual": b["virtual"], "aside": bool(b["aside"])})
         return out
 
     def _remember_pair(self, b: dict, pid: str) -> None:
@@ -1770,6 +1919,8 @@ class ArmLab:
         changed = False
         # 1. departures (the same board back on another COM number = leave + arrive)
         for key, b in list(self.boards.items()):
+            if b["virtual"]:
+                continue
             p = seen.get(key)
             if b["present"] and (p is None or p.device != b["port"]):
                 await self._board_left(b)
@@ -1790,7 +1941,7 @@ class ArmLab:
         # 3. identify unclaimed boards by their motor voltage (never a port someone owns)
         for b in sorted(self.boards.values(), key=lambda x: x["seq"]):
             if (not b["present"] or b["attached"] or b["claim"] is not None or b["no_probe"]
-                    or now < b["next_probe"]):
+                    or b["aside"] or now < b["next_probe"]):
                 continue
             role, volt = await self._probe(b)
             # a board that never answers (no motor power, or not an arm at all: an Arduino on
@@ -1844,7 +1995,9 @@ class ArmLab:
 
     async def _assign(self) -> bool:
         changed = False
-        present = sorted((b for b in self.boards.values() if b["present"]), key=lambda x: x["seq"])
+        present = sorted((b for b in self.boards.values()
+                          if b["present"] and not b["virtual"] and not b["aside"]),
+                         key=lambda x: x["seq"])
         for role in portsel.ROLES:
             holder = self._attached(role, "A")
             if holder is not None and holder["claim"] != role and self._wanted(role):
@@ -1860,16 +2013,16 @@ class ArmLab:
             cands = [b for b in present if b["claim"] == role and not b["attached"]]
             for b in cands:                 # 1. the pair each board was in last time
                 pref = self.board_pairs.get(b["key"])
-                if pref in PAIRS and self._attached(role, pref) is None:
-                    await self._attach(b, role, fallback=False, pid=pref)
+                if pref in PAIRS and self._open_to_real(role, pref):
+                    await self._place(b, role, pref)
                     changed = True
             for b in cands:                 # 2. the first free pair (A, then B), remembered
                 if b["attached"]:
                     continue
-                free = next((pid for pid in PAIRS if self._attached(role, pid) is None), None)
+                free = next((pid for pid in PAIRS if self._open_to_real(role, pid)), None)
                 if free is None:
                     break                   # a third board of this role: "conflict"
-                await self._attach(b, role, fallback=False, pid=free)
+                await self._place(b, role, free)
                 # remembered even when it had another pair (that one was taken): two boards
                 # never keep the same remembered pair, so A / B do not depend on plug order
                 self._remember_pair(b, free)
@@ -1883,6 +2036,18 @@ class ArmLab:
                 changed = True
         return changed
 
+    def _open_to_real(self, role: str, pid: str) -> bool:
+        """Free, or held by a virtual arm, which makes way for a real one."""
+        return self._attached(role, pid) is None or self._is_virtual(role, pid)
+
+    async def _place(self, b: dict, role: str, pid: str) -> None:
+        was = self._is_virtual(role, pid)
+        if was:
+            await self._drop_virtual(role, pid)
+        await self._attach(b, role, fallback=False, pid=pid)
+        if was:                              # only now: an older board must not get in first
+            self._end_aside(role, pid)
+
     async def _attach(self, b: dict, role: str, fallback: bool, pid: str = "A") -> None:
         with self._as(pid):
             await self._attach_here(b, role, fallback)
@@ -1892,7 +2057,12 @@ class ArmLab:
         bus = self._board_bus(b)
         b["attached"], b["pair"] = role, pid
         info = {"port": b["port"], "usb_serial": b["usb_serial"]}
+        replaces = role in self.pairs[pid].was_virtual and not b["virtual"]
+        self.pairs[pid].was_virtual.discard(role)
         if role == "follower":
+            # Before it connects. Only ARM ends a block: not a loose cable, not another pair.
+            keep = not b["virtual"] and (self.arm.motion_block or b.get("blocked"))
+            self.arm.block_motion(CLICK_ARM if replaces or keep else None)
             self.arm.wrong_role = None
             self.arm.board_volt = None
             self.arm.expect_role = "follower" if fallback else None
@@ -1922,7 +2092,9 @@ class ArmLab:
         if not b.get("announced"):          # once per plug-in, not on role changes
             b["announced"] = True
             tag = "" if pid == "A" else f" {pid}"
-            self.event("board", f"{ROLE_NAME[role]} arm{tag} plugged in",
+            more = "" if not replaces else ": it replaces the virtual one" + (
+                ". Click ARM to use it" if role == "follower" else "")
+            self.event("board", f"{ROLE_NAME[role]} arm{tag} plugged in{more}",
                        {"event": "arrived", "port": b["port"], "role": role, "pair": pid})
 
     async def _after_follower_attach(self):
@@ -2005,9 +2177,10 @@ class ArmLab:
                 self._ms_task.cancel()
                 self._ms_task = None
         if role == "follower":
+            b["blocked"] = bool(self.arm.motion_block)
             try:
                 await asyncio.to_thread(self.arm.detach, relax)
-                if self.arm.maybe_powered:
+                if self.arm.maybe_powered and not b["virtual"]:
                     self._left_powered[b["key"]] = {"pair": _CUR_PAIR.get(), "status": "unknown"}
             except (ArmError, TimeoutError, OSError) as e:
                 print(f"[armlab] releasing the follower: {e}")
@@ -2043,6 +2216,8 @@ class ArmLab:
     async def _set_role(self, b: dict, role: str, pid: str | None = None) -> None:
         """set_board_role: remember it, then apply it live. ``pid``: the pair the board
         should be in (default: where it is / was / the current pair)."""
+        if b["virtual"]:
+            raise ArmError("A virtual arm keeps its role")
         prev = b["attached"]
         prev_pid = (b.get("pair") or "A") if prev else None
         pid = pid or prev_pid or self.board_pairs.get(b["key"]) or _CUR_PAIR.get()
@@ -2067,8 +2242,12 @@ class ArmLab:
                                                 self._board_serial(which))
             for x in touched:
                 await self._call(self.pairs[x].arm.teleop_stop)
+            made_way = False
             if role in portsel.ROLES:
                 other = self._attached(role, pid)
+                if other is not None and other["virtual"]:
+                    await self._drop_virtual(role, pid)
+                    made_way, other = True, None
                 if other is not None and other is not b:
                     await self._detach(other, relax=True)
                     if prev in portsel.ROLES and (prev != role or prev_pid != pid):
@@ -2080,7 +2259,7 @@ class ArmLab:
                         free = [r for r in portsel.ROLES
                                 if r != role and self._attached(r, pid) is None]
                         spare = next((x for x in PAIRS if x != pid
-                                      and self._attached(role, x) is None), None)
+                                      and self._open_to_real(role, x)), None)
                         if free:              # it takes the other, free role of this pair
                             other["claim"], other["claim_how"] = free[0], "manual"
                             self._remember(other, free[0])
@@ -2093,10 +2272,13 @@ class ArmLab:
             if prev and (prev != role or prev_pid != pid):
                 await self._detach(b, relax=True)
             b["claim"], b["claim_how"], b["no_probe"] = role, "manual", False
+            b["aside"] = None
             self._remember(b, role)
             if role in portsel.ROLES:
                 self._remember_pair(b, pid)
             await self._assign()
+            if made_way:
+                self._end_aside(role, pid)
         for x in PAIRS:
             with self._as(x):
                 await self._refresh_calibration()
@@ -2134,6 +2316,7 @@ class ArmLab:
 
     async def cmd_cal_export(self, msg):
         which = self._arm_arg(msg)
+        self._no_virtual(which)
         cal = await self._excl_on(which, calib.read_calibration)
         path = export_path(which, self.sim, _CUR_PAIR.get())
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -2147,6 +2330,7 @@ class ArmLab:
         if self.cal_step:
             raise ArmError("Calibration is already running")
         which = self._arm_arg(msg)
+        self._no_virtual(which)
         if self.restoring:
             raise ArmError(RESTORING)
         if self._needs_revert(which):        # its open limits must not become the new backup
@@ -2162,6 +2346,7 @@ class ArmLab:
         directory = self._cal_dir_for(which)
         await self._set_cal(which, True)
         try:
+            self._no_virtual(which)          # changed meanwhile? From here on it cannot any more
             self.cal_old = await self._excl_on(which, calib.read_calibration)
             serial = self._board_serial(which)
             self.cal_backup = await self._excl_on(
@@ -2256,6 +2441,7 @@ class ArmLab:
 
     async def cmd_cal_revert(self, msg):
         which = self._wizard_arm(msg)
+        self._no_virtual(which)
         if self.restoring:
             raise ArmError(RESTORING)
         ctl = self._ctl(which)
@@ -2411,6 +2597,7 @@ class ArmLab:
 
     async def cmd_motors_scan(self, msg):
         which = self._arm_arg(msg)
+        self._no_virtual(which)
         if self.cal_step:
             raise ArmError("Finish or cancel calibration first")
         if self.ms is not None and self.ms.arm == which:
@@ -2440,6 +2627,7 @@ class ArmLab:
         method = msg.get("method")
         if method not in ("chain", "loose"):
             raise ValueError("method must be 'chain' or 'loose'")
+        self._no_virtual(which)
         if self.restoring:
             raise ArmError(RESTORING)
         if self.cal_step:
@@ -2585,6 +2773,7 @@ class ArmLab:
 
     async def cmd_motors_fix_baud(self, msg):
         which = self._arm_arg(msg)
+        self._no_virtual(which)
         if self.ms is not None:
             raise ArmError("Motor setup is running")
         if self.cal_step:
