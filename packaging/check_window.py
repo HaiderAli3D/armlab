@@ -176,6 +176,9 @@ def scenario(d):
         check("3D view" if info.get("gl") else "no 3D view: this computer has no WebGL",
               bool(info.get("canvas")) == bool(info.get("gl")), info)
         check_maths(d, info.get("gl"))
+        d.js("document.getElementById('updateCheck').click()")
+        check("Check for updates answers", wait(
+            lambda: "development copy" in (d.js("document.getElementById('toasts').innerText") or "")))
 
         a.arm()
         if MODE == "logoff":

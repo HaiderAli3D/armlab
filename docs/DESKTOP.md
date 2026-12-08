@@ -77,8 +77,10 @@ the browser. Save a Teach draft as a trick first. Close one version before start
 
 **Updates.** ArmLab looks for a new version when it starts and every 6 hours, and says *A new ArmLab is
 ready*. *Update now* downloads and checks it, closes ArmLab (with the question above if an arm is holding),
-installs and reopens it. *Later* hides it until the next start. If a Mac says you may not change the folder,
-download the new version and drag it into Applications yourself.
+installs and reopens it. *Later* hides it until the next start. **Check for updates** at the bottom of the left
+sidebar looks right away, and says *Update ready* while one is waiting (a small window shows only its icon,
+with a dot). If a Mac says you may not change the folder, download the new version and drag it into
+Applications yourself.
 
 **Your files** are in `%LOCALAPPDATA%\ArmLabData`, on a Mac in
 `~/Library/Application Support/ArmLab` (*File > Show data folder*), the log in its `logs` folder.

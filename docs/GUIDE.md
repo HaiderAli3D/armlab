@@ -71,7 +71,7 @@ one hand, press **RELAX**, close ArmLab and unplug the power.
 |---|---|
 | **Top, left** | The **Follower** and **Leader** boxes show which arms are plugged in. Click one for [details](#how-armlab-finds-the-arms). **Recheck arms** looks for them again. Next to it is the arm's [state](#arm-states) |
 | **Top, right** | **ARM** switches the motors on. **RELAX** lets the arm go limp. **FREEZE** stops every arm and holds it |
-| **Left** | The six modes. Below them: sound, the large show layout, and keyboard help |
+| **Left** | The six modes. Below them: check for updates, sound, the large show layout, and keyboard help |
 | **Middle** | The live 3D view of your arm |
 | **Right** | The **Speed** slider and one card for each joint |
 | **Bottom** | The controls of the mode you chose |
@@ -409,7 +409,7 @@ The state is shown at the top, next to **Recheck arms**.
   arm it came from. That arm goes limp while it is restored, so support it.
 - **Find your files:** **File > Show data folder** has your tricks, calibration backups and settings.
 - **Update:** when "A new ArmLab is ready" appears, click **Update now**, or **Later** to keep working. To look
-  yourself, use **Help > Check for updates**.
+  yourself, or to get it back after **Later**, click **Check for updates** at the bottom left.
 - **See your version:** **Help > About ArmLab**.
 - **Close:** ArmLab stops every arm first. If an arm is holding, it asks what to do:
   - **Relax and quit:** support the arm first, it may drop.
