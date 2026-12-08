@@ -18,9 +18,11 @@ body[data-tab="maths"] {
 }
 body[data-tab="maths"].dock-sized { --dock-size: var(--dock-h); }
 body.show[data-tab="maths"] { --dock-h: clamp(204px, 28vh, 310px); --rail-w: clamp(300px, 23vw, 440px); }
-/* The dials stand in a row over the arm; in a short window two on each side. The arm is framed clear of them. */
-@media (min-height: 700px) { body[data-tab="maths"] :is(.twin-focus, .banner, .absent-note, .offline) { top: calc(var(--f-top) + var(--dials)); } }
-@media (max-height: 699px) { body[data-tab="maths"] .twin-focus { left: calc(var(--f-left) + var(--dial) + 24px); right: calc(var(--f-right) + var(--dial) + 24px); } }
+/* The dials stand in a row over the arm; in a short wide window two on each side. The arm is framed clear
+   of them. A narrow window (the desktop app goes down to 960x640) has small dials without their notes. */
+@media (max-width: 1180px) { body[data-tab="maths"] { --dial: 58px; --dials: calc(var(--dial) * .8 + 30px); } }
+@media (min-height: 700px), (max-width: 1180px) { body[data-tab="maths"] :is(.twin-focus, .banner, .absent-note, .offline) { top: calc(var(--f-top) + var(--dials)); } }
+@media (max-height: 699px) and (min-width: 1181px) { body[data-tab="maths"] .twin-focus { left: calc(var(--f-left) + var(--dial) + 24px); right: calc(var(--f-right) + var(--dial) + 24px); } }
 body[data-tab="maths"] .viewbar { left: var(--f-left); }
 body[data-tab="maths"] :is(.dock-head, .dock-grip, .hud-legend, .insp-hint) { display: none; }
 body.multi-arm[data-tab="maths"] .stage-hud { display: none; }      /* the arm picker needs the room */
@@ -34,7 +36,7 @@ body:not([data-tab="maths"]) :is(.m-mth-left, .m-mth-hud, .m-mth-sheet, .jc-mth,
   min-height: 0; font-size: var(--fs); line-height: 16px;
 }
 .m-mth-left { top: var(--c-top); left: var(--c-left); width: var(--lab-l); bottom: calc(var(--dock-size) + var(--pad) * 2); z-index: 4; display: flex; flex-direction: column; overflow: hidden auto; scrollbar-width: thin; container: lab / size; animation: fade var(--t-slow) var(--ease); }
-.m-mth-deck { height: 100%; min-width: 830px; display: grid; grid-template-columns: minmax(166px, 160fr) minmax(0, 220fr) minmax(0, 205fr) minmax(0, 385fr); container: deck / size; }
+.m-mth-deck { height: 100%; min-width: 880px; display: grid; grid-template-columns: minmax(166px, 160fr) minmax(0, 220fr) minmax(0, 205fr) minmax(0, 385fr); container: deck / size; }
 .m-mth :is(p, h2, h3, h4, dl, dd) { margin: 0; }
 .m-mth-v { font-family: var(--f-mono); font-variant-numeric: tabular-nums; white-space: pre; user-select: text; }
 
@@ -81,7 +83,7 @@ body:not([data-tab="maths"]) :is(.m-mth-left, .m-mth-hud, .m-mth-sheet, .jc-mth,
 /* ---------------------------------------------------------------- dials over the scene */
 .m-mth-hud { position: absolute; left: calc(var(--f-left) + 16px); right: calc(var(--f-right) + 16px); top: calc(var(--f-top) + 8px); display: flex; justify-content: space-evenly; pointer-events: none; animation: fade var(--t-slow) var(--ease); }
 .m-mth-hud > div { display: contents; }
-@media (max-height: 699px) {
+@media (max-height: 699px) and (min-width: 1181px) {
   .m-mth-hud { top: var(--f-top); bottom: var(--f-bottom); justify-content: space-between; }
   .m-mth-hud > div { display: flex; flex-direction: column; justify-content: center; gap: 22px; }
 }
@@ -102,6 +104,13 @@ body:not([data-tab="maths"]) :is(.m-mth-left, .m-mth-hud, .m-mth-sheet, .jc-mth,
 .m-mth-dialv i { display: block; margin-top: 2px; color: var(--muted); font: 450 var(--fs-cap)/1 var(--f-ui); }
 .m-mth-dialn { margin-top: -6px; font-weight: 600; font-size: 12px; white-space: nowrap; }
 .m-mth-dial small { color: var(--text-2); font-size: 11px; line-height: 14px; white-space: nowrap; }
+@media (max-width: 1180px) {
+  .m-mth-hud { left: calc(var(--f-left) + 4px); right: calc(var(--f-right) + 4px); }
+  .m-mth-dialv b { font-size: 14px; }
+  .m-mth-dialv i, .m-mth-dial small { display: none; }
+  .m-mth-dialv { top: 19px; }
+  .m-mth-dialn { margin-top: -3px; font-size: 9.5px; letter-spacing: -.02em; }
+}
 
 /* ---------------------------------------------------------------- motor channels in the joint cards */
 body[data-tab="maths"] .jcard { justify-content: center; gap: 3px; min-height: 90px; }
@@ -315,8 +324,9 @@ body:has(#banner:not([hidden])) .m-mth-sheet { max-height: calc(100vh - var(--f-
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .m-mth-sheet { -webkit-backdrop-filter: none; backdrop-filter: none; }
-  .m-mth-dial { background: var(--mat-thick); border-radius: 8px; box-shadow: 0 0 0 7px var(--mat-thick), 0 0 0 8px var(--line-2); }   /* a solid tile; the spread is its margin */
+  .m-mth-dial { --tile: 7px; background: var(--mat-thick); border-radius: 8px; box-shadow: 0 0 0 var(--tile) var(--mat-thick), 0 0 0 calc(var(--tile) + 1px) var(--line-2); }   /* a solid tile; the spread is its margin */
 
+  @media (max-width: 1180px) { .m-mth-dial { --tile: 0px; border-radius: 6px; } }
 }
 @media (forced-colors: active) {
   :is(.m-mth-chip, .m-mth-q, .m-mth-textbtn, .m-mth-sw i, .m-mth-track, .m-mth-bar, .m-mth-plot, .m-mth-sheet) { border: 1px solid CanvasText; }
