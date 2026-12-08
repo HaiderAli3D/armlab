@@ -16,7 +16,8 @@ import math
 import time
 
 # ---------------------------------------------------------------------------------------------
-# Register map (STS3215). name -> (address, size in bytes). Addresses < 40 are EEPROM.
+# Register map (STS3215). name -> (address, size in bytes). Addresses < 40 are EEPROM, and so is
+# 85: written while Lock is 1 it works until the motor loses power, without touching the EEPROM.
 REG: dict[str, tuple[int, int]] = {
     "Model_Number": (3, 2),
     "ID": (5, 1),
@@ -61,6 +62,7 @@ REG: dict[str, tuple[int, int]] = {
     "Status": (65, 1),
     "Moving": (66, 1),
     "Present_Current": (69, 2),
+    "Maximum_Acceleration": (85, 1),   # not in Feetech's table: caps Acceleration (factory 50)
 }
 
 # Sign-magnitude sign bit per register (value = magnitude | (1 << bit) when negative).
