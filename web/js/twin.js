@@ -20,12 +20,22 @@
 //   onDrag(fn) -> off()                        fn({pose, final}) while a joint of the selected arm or
 //                                              the IK handle (sphere at the tip) is dragged in 3D
 //   cancelDrag(), setLimits([[lo,hi]x6]), setIkHandle(bool)
+//   Hooks for the Maths tab (maths.js, twin-maths.js):
+//   pose, limits                               what the live robot shows / may reach, user units
+//   addOverlay(ov) -> off()                    ov = {group, update(pose6, view), dispose()}, drawn on
+//                                              the selected arm in its base frame (metres, Z up);
+//                                              view = {eye, mPerPx(worldPos)}
+//   setServoGlow([[hex, 0..1] x6] | null)      light up the motor of each joint
+//   ikParams, setIkParams(p)                   settings of the IK handle (kept in safe bounds)
+//   onIk(fn) -> off()                          fn(result) after every solve while the handle is dragged
+//   ikSolve(target, seed, params) -> result    solve only (target in the base frame), moves nothing
 //   resetView(), retint(), ready (Promise), dispose()
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import URDFLoader from 'urdf-loader';
+import { IK_DEFAULTS, cleanIkParams } from './kinematics.js';
 
 const URDF_URL = './vendor/so101/so101_new_calib.urdf';
 const URDF_JOINTS = ['shoulder_pan', 'shoulder_lift', 'elbow_flex', 'wrist_flex', 'wrist_roll', 'gripper'];
@@ -45,6 +55,9 @@ const TRAIL_SECS = 3;
 const TRAIL_MAX = 240;
 const IDLE_ORBIT_MS = 20000;
 const DEFAULT_POSE = [0, 0, 0, 0, 0, 30];
+// Half-width (m) one arm needs across the view. Open areas wider than about 1.9:1 (every dock tab) keep the
+// HOME_CAM distance; narrower ones (the Maths console) pull the camera back.
+const HOME_FIT_HALF = 0.425;
 const HOME_CAM = { pos: new THREE.Vector3(0.36, 0.3, 0.56), target: new THREE.Vector3(0.1, 0.11, 0) };
 
 // Leader arm: drawn beside the follower in one neutral blue-grey, with a floating label.
@@ -250,6 +263,9 @@ export function createTwin(container, config) {
   }
 
   const servoMat = new THREE.MeshStandardMaterial({ color: SERVO_COLOR, roughness: 0.55, metalness: 0.15 });
+  // The selected arm's motors have a material each, so setServoGlow only changes colours and never
+  // swaps materials (dimApply and hlApply do that). The motor of joint i sits in the link before it.
+  const servoMats = Array.from({ length: 6 }, () => servoMat.clone());
   const ghostMat = new THREE.MeshStandardMaterial({
     color: 0xd2e3ff, emissive: 0x3d8bfd, emissiveIntensity: 0.55,
     transparent: true, opacity: 0.3, depthWrite: false, roughness: 0.4,
@@ -284,10 +300,10 @@ export function createTwin(container, config) {
   // own materials (collected in `made`); the default is the main robot's look.
   function tint(robot, look = null) {
     const joints = config.joints || [];
-    const servo = look?.servo || servoMat;
     for (const [linkName, ji] of Object.entries(LINK_JOINT)) {
       const link = robot.links[linkName];
       if (!link) continue;
+      const servo = look?.servo || servoMats[ji + 1] || servoMat;
       const color = ji < 0 ? new THREE.Color(BASE_COLOR) : filament(joints[ji]?.color || '#888888');
       const printed = new THREE.MeshStandardMaterial({
         color: look ? look.color(color) : color,
@@ -478,6 +494,7 @@ export function createTwin(container, config) {
   // view extends past it on every side, so the arm sits in the open area and the scene still
   // runs on under the glass. Without the element the whole canvas is the frame, as before.
   const focusEl = container.parentElement?.querySelector(':scope > .twin-focus') || null;
+  let viewH = 1;   // px height the camera's fov covers
   function resize() {
     const w = container.clientWidth || 1;
     const h = container.clientHeight || 1;
@@ -491,6 +508,7 @@ export function createTwin(container, config) {
         fw = fW; fh = fH;
       }
     }
+    viewH = fh;
     camera.aspect = fw / fh;
     // Keep the arm comfortably framed on narrow stages by widening the FOV a little.
     camera.fov = fw / fh < 1.2 ? 46 : 38;
@@ -499,10 +517,18 @@ export function createTwin(container, config) {
     camera.updateProjectionMatrix();
   }
   // Dragging the dock, show layout or a window resize change the open area: re-fit the home
-  // view unless the user has moved the camera (or the idle orbit is running).
+  // view unless the user has moved the camera. While the idle orbit runs only the distance changes:
+  // the view keeps its angle and goes on turning.
   const ro = new ResizeObserver(() => {
     resize();
-    if (!userMoved && !controls.autoRotate) frameHome();
+    if (userMoved) return;
+    const orbit = controls.autoRotate, was = camera.position.clone().sub(controls.target);
+    frameHome();
+    if (!orbit) return;
+    const off = camera.position.clone().sub(controls.target);
+    off.applyAxisAngle(camera.up, Math.atan2(was.x, was.z) - Math.atan2(off.x, off.z));
+    camera.position.copy(controls.target).add(off);
+    controls.autoRotate = true;
   });
   ro.observe(container);
   if (focusEl) ro.observe(focusEl);
@@ -760,6 +786,8 @@ export function createTwin(container, config) {
   const dragFns = new Set();
   let limits = null;           // [[lo, hi] x6] in user units, from the server's soft limits
   let ikOn = true;
+  let ikParams = { ...IK_DEFAULTS };
+  const ikFns = new Set();
   let drag = null;             // active drag state, see startJointDrag / startIkDrag
   const dragPose = DEFAULT_POSE.slice();
   const ikHandle = new THREE.Mesh(
@@ -821,21 +849,28 @@ export function createTwin(container, config) {
     solverGroup.updateMatrixWorld(true);
     return solverTip.getWorldPosition(_p).clone();
   }
-  /** Damped least squares on joints 0-3 (user degrees) toward a world target. */
-  function solveIK(target, seed) {
+  // Between the arm's base frame (Z up) and the scene (Y up, the arm standing at mainGroup).
+  const toBase = (v) => [v.x - mainGroup.position.x, -v.z, v.y];
+  const toWorld = ([x, y, z]) => new THREE.Vector3(x + mainGroup.position.x, z, -y);
+  /** Damped least squares on joints 0-3 (user degrees) toward a world target. `trace` (an array)
+   *  collects { err (m), p (tip, base frame), q (4 angles) } at the start and after every step. */
+  function solveIK(target, seed, params = ikParams, trace = null) {
     if (!solver || !solverTip) return null;
     solverGroup.position.copy(mainGroup.position);
     const base = seed.slice();
     const q = seed.slice(0, 4).map((v, i) => clampJ(i, v));
     const D = 0.06;          // finite-difference step, degrees
-    const LAMBDA2 = 0.05 * 0.05;
+    const LAMBDA2 = params.lambda * params.lambda;
+    const TOL = params.tolMm / 1000;
+    const MAX_STEP = params.maxStepDeg;
     let err = Infinity;
     const toRad = Math.PI / 180;
-    for (let it = 0; it < 40; it++) {
+    for (let it = 0; it < params.maxIter; it++) {
       const p = solverTipAt(q, base);
       const e = target.clone().sub(p);
       err = e.length();
-      if (err < 0.0005) break;
+      trace?.push({ err, p: toBase(p), q: q.slice() });
+      if (err < TOL) break;
       // Jacobian columns in m/rad
       const J = [];
       for (let k = 0; k < 4; k++) {
@@ -855,8 +890,12 @@ export function createTwin(container, config) {
       let maxStep = 0;
       const dq = J.map((c) => c.dot(y) / toRad);   // degrees
       for (const d of dq) maxStep = Math.max(maxStep, Math.abs(d));
-      const s = maxStep > 8 ? 8 / maxStep : 1;
+      const s = maxStep > MAX_STEP ? MAX_STEP / maxStep : 1;
       for (let k = 0; k < 4; k++) q[k] = clampJ(k, q[k] + dq[k] * s);
+      if (trace && it === params.maxIter - 1) {      // out of steps: where the last one ended
+        const end = solverTipAt(q, base);
+        trace.push({ err: target.distanceTo(end), p: toBase(end), q: q.slice() });
+      }
     }
     err = target.distanceTo(solverTipAt(q, base));
     return { q, err };
@@ -897,7 +936,10 @@ export function createTwin(container, config) {
     lastInteract = performance.now();
     canvasEl.setPointerCapture?.(e.pointerId);
     canvasEl.style.cursor = 'grabbing';
-    if (ghost) ghost.visible = true;
+    if (ghost) {
+      if (preview) applyPose(ghost, dragPose);   // a drag takes the ghost over from a preview
+      ghost.visible = true;
+    }
   }
 
   function startJointDrag(e, g) {
@@ -961,14 +1003,18 @@ export function createTwin(container, config) {
     if (d.vertical) { target.x = d.start.x; target.z = d.start.z; }
     target.y = Math.max(0.005, target.y);   // never under the floor
     ikHandle.position.copy(target);
-    const sol = solveIK(target, d.seed);
+    const trace = ikFns.size ? [] : null;
+    const sol = solveIK(target, d.seed, ikParams, trace);
     if (!sol) return;
     for (let i = 0; i < 4; i++) { dragPose[i] = sol.q[i]; d.seed[i] = sol.q[i]; }
     applyPose(ghost, dragPose);
-    ikHandle.material.color.copy(sol.err > 0.005 ? IK_BAD : IK_OK);
+    ikHandle.material.color.copy(sol.err > Math.max(0.005, ikParams.tolMm / 1000) ? IK_BAD : IK_OK);
     const pose = [...sol.q.map((v) => Math.round(v * 10) / 10), null, null];
     d.pose = pose;
     emitDrag(pose, false);
+    for (const fn of [...ikFns]) {
+      try { fn({ ...sol, trace, target: toBase(target) }); } catch (err) { console.error('[twin] onIk handler failed', err); }
+    }
   }
 
   function endDrag(final) {
@@ -1020,6 +1066,31 @@ export function createTwin(container, config) {
     }
   }
 
+  // ---------- overlays (Maths tab) ----------
+  // Children of mainGroup, never of the robot: picking, dimming and tinting do not see them.
+  const overlays = new Set();
+  function addOverlay(ov) {
+    ov.group.rotation.x = -Math.PI / 2;   // like the robot: URDF is Z-up
+    mainGroup.add(ov.group);
+    overlays.add(ov);
+    return () => { overlays.delete(ov); ov.group.removeFromParent(); ov.dispose?.(); };
+  }
+  const view = {
+    eye: camera.position,
+    /** Size of one screen pixel (m) at a scene position. The fov spans the open area's height. */
+    mPerPx: (v) => 2 * v.distanceTo(camera.position) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / viewH,
+  };
+  function updateOverlays() {
+    for (const ov of overlays) {
+      if (!ov.group.visible) continue;
+      try { ov.update(livePose, view); } catch (err) {
+        overlays.delete(ov);              // one broken overlay must not stop the 3D view
+        ov.group.visible = false;
+        console.error('[twin] overlay failed', err);
+      }
+    }
+  }
+
   // ---------- render loop ----------
   let raf = 0;
   let disposed = false;
@@ -1029,7 +1100,7 @@ export function createTwin(container, config) {
     if (document.hidden) return;
     const now = performance.now();
     if (autoOrbitEnabled && !controls.autoRotate && now - lastInteract > IDLE_ORBIT_MS) controls.autoRotate = true;
-    if (preview) preview.tick(now);
+    if (preview && !drag) preview.tick(now);
     if (hlIndex != null) hlMat.emissiveIntensity = 0.15 + 0.75 * (0.5 + 0.5 * Math.sin(now / 160));
     if (leaderDirty && leader && leaderGroup.visible) { applyPose(leader, leaderPose); leaderDirty = false; }
     for (const ex of extras.values()) {
@@ -1050,14 +1121,17 @@ export function createTwin(container, config) {
     updateTrail(now);
     updateIkHandle();
     controls.update();
+    updateOverlays();
     renderer.render(scene, camera);
   }
   frame();
 
   function frameHome() {
     if (!row.multi && !leaderWanted) {
-      camera.position.copy(HOME_CAM.pos);
+      const off = HOME_CAM.pos.clone().sub(HOME_CAM.target);
+      const fitW = HOME_FIT_HALF / (Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect);
       controls.target.copy(HOME_CAM.target);
+      camera.position.copy(controls.target).add(off.setLength(Math.min(1.9, Math.max(off.length(), fitW))));
     } else if (!row.multi) {
       // Follower + leader: the pair view, pulled back when the open area is too narrow for it.
       const off = PAIR_CAM.pos.clone().sub(PAIR_CAM.target);
@@ -1129,6 +1203,7 @@ export function createTwin(container, config) {
       stop() {
         if (preview !== p) return;
         preview = null;
+        if (drag) return;   // the drag has the ghost
         // Hand the ghost back to whoever was using it before (target display).
         applyPose(ghost, ghostPose);
         if (ghost) ghost.visible = ghostWanted;
@@ -1217,6 +1292,29 @@ export function createTwin(container, config) {
     setLimits(l) { limits = Array.isArray(l) ? l : null; },
     setIkHandle(on) { ikOn = !!on; },
     get ikHandle() { return ikOn; },
+    get pose() { return livePose.slice(); },
+    get limits() { return livePose.map((_, i) => limitOf(i)); },
+    addOverlay,
+    setServoGlow(list) {
+      servoMats.forEach((m, i) => {
+        const [color, k] = list?.[i] || ['#000000', 0];
+        m.emissive.set(color);
+        m.emissiveIntensity = k;
+      });
+    },
+    get ikParams() { return { ...ikParams }; },
+    setIkParams(p) { ikParams = cleanIkParams({ ...ikParams, ...p }); },
+    onIk(fn) {
+      if (typeof fn !== 'function') return () => {};
+      ikFns.add(fn);
+      return () => ikFns.delete(fn);
+    },
+    /** Solve for a tip position (base frame, m) from a pose, without moving or showing anything. */
+    ikSolve(target, seed, params = {}) {
+      const trace = [];
+      const sol = solveIK(toWorld(target), seed, cleanIkParams({ ...ikParams, ...params }), trace);
+      return sol && { ...sol, trace, target };
+    },
     setArms,
     /** fn(pairId) when the user clicks/taps a non-selected arm. Returns an unsubscribe fn. */
     onPick(fn) {
@@ -1239,6 +1337,10 @@ export function createTwin(container, config) {
       container.removeEventListener('pointercancel', onGrabUp, { capture: true });
       dragFns.clear();
       pickFns.clear();
+      ikFns.clear();
+      for (const ov of overlays) ov.dispose?.();
+      overlays.clear();
+      for (const m of servoMats) m.dispose();
       for (const ex of extras.values()) { for (const m of ex.mats) m.dispose(); ex.group.removeFromParent(); }
       extras.clear();
       for (const lb of armLabels.values()) { lb.removeFromParent(); disposeLabel(lb); }
@@ -1255,9 +1357,15 @@ export function createTwin(container, config) {
 /** No-op twin used when WebGL is unavailable, so the rest of the UI keeps working. */
 export function createNullTwin() {
   const noop = () => {};
+  const pose = DEFAULT_POSE.slice();
   return {
     ready: Promise.resolve(false),
-    setPose: noop, showGhost: noop, previewKeyframes: () => noop, addTrailPoint: noop, clearTrail: noop,
+    setPose(p, which = 'live') { if (p && which === 'live') p.forEach((v, i) => { if (v != null) pose[i] = Number(v); }); },
+    get pose() { return pose.slice(); },
+    limits: null, addOverlay: () => null, setServoGlow: noop,
+    get ikParams() { return { ...IK_DEFAULTS }; },
+    setIkParams: noop, onIk: () => noop, ikSolve: () => null,
+    showGhost: noop, previewKeyframes: () => noop, addTrailPoint: noop, clearTrail: noop,
     setAutoOrbit: noop, resetView: noop, setLeaderPose: noop, showLeader: noop, setFollowerDim: noop, setTrailColor: noop, retint: noop, dispose: noop,
     highlightJoint: noop,
     setArms: noop, onPick: () => noop,

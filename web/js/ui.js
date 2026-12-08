@@ -3,7 +3,7 @@
 // createUI(ctx) returns the `ctx.ui` object:
 //   toast(msg, kind = 'info'|'ok'|'warn'|'error')
 //   confirm(title, html) -> Promise<bool>
-//   mount: { drive, tricks, teach, calibrate, motors }   DOM containers for the mode modules
+//   mount: { drive, tricks, teach, calibrate, motors, maths }   DOM containers for the mode modules
 //   selectTab(name), onTab(fn) -> unsub, tab (current name), cycleTab(+1|-1)
 //   plus internals used by main.js / keys.js: render(state), setConnection(bool, hello),
 //   flashFreeze(), nudgeSpeed(d), toggleShow(), toggleHelp(), syncMute(), modalOpen,
@@ -14,7 +14,7 @@
 import { leaderOf, hasLeader, isTeleop, teleopLabel, toggleTeleop } from './leader.js';
 import { followerAbsent, boardsOf, boardNeedsAttention } from './arms.js';
 
-const TABS = ['drive', 'tricks', 'teach', 'calibrate', 'motors'];
+const TABS = ['drive', 'tricks', 'teach', 'calibrate', 'motors', 'maths'];
 const TAB_KEY = 'armlab.tab';
 const SHOW_KEY = 'armlab.show';
 const LEADER_TWIN_KEY = 'armlab.leaderTwin';

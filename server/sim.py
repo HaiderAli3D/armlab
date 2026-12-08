@@ -7,7 +7,9 @@ Model (good enough for UI work and tests, not a physics engine):
   * Torque_Enable=1: position tracks Goal_Position (clamped to Min/Max_Position_Limit like the
     firmware) at Goal_Speed steps/s (0 = "max", ~3000 steps/s). Torque 0 or 2: stays put,
     and `push(id, raw)` simulates moving the joint by hand.
-  * Temperature ~30 C, voltage 12.2 V (volt=5.0 for the simulated leader), load proportional to speed (overridable for tests).
+  * Temperature ~30 C, voltage 12.2 V (volt=5.0 for the simulated leader). Load = speed part +
+    what it takes to hold the arm up against gravity (joints 2-4, torque on; see GRAVITY), and the
+    current that goes with it. Both can be overridden for tests.
   * EEPROM (addr < 40) writes are ignored while Lock != 0 and recorded in eeprom_violations.
   * drift=True (the simulated LEADER arm): every servo whose torque is not 1 wanders along a
     slow sinusoid around its range middle (25 % of the span, 6-11 s periods), as if someone
@@ -52,6 +54,13 @@ DRIFT_AMP_FRAC = 0.25            # of the calibrated span, each side of the midd
 DRIFT_MAX_STEPS_PER_S = 1500.0   # drift never moves faster than this (smooth resume after push)
 DRIFT_PAUSE_S = 3.0              # push() pauses the drift on that servo this long
 WIGGLE_PERIOD_S = 0.8            # sim_wiggle(): one back-and-forth
+# Torque (N.m) that holds each link up = kc*cos(a) + ks*sin(a), a = its angle (the sum of the joint
+# angles from joint 2 on). From the URDF masses, wrist roll 0 and gripper 30 % open; a joint also
+# carries the links after it. test_telemetry.py checks this against the model in kinematics.js.
+GRAVITY = {2: (-0.0859, -0.4022), 3: (-0.3356, -0.0124), 4: (-0.1168, -0.0039)}
+STALL_NM = 2.942                 # STS3215 at 12 V: load 100 %
+CURRENT_PER_LOAD = 4.2           # Present_Current units (6.5 mA) per % load: torque / 1.079 N.m/A
+LOAD_MAX = 45.0                  # %, below load_warn_pct: the sim never warns by itself
 
 
 def _a(name):
@@ -80,6 +89,7 @@ class SimBus:
         self._vel: dict[int, float] = {}      # steps/s of the last step
         # test / demo knobs
         self.load_override: dict[int, float] = {}   # id -> load % (signed)
+        self._hold: dict[int, float] = {}           # id -> load % against gravity, set by step()
         self.temp_override: dict[int, int] = {}     # id -> deg C
         self.offline: set[int] = set()              # ids that do not answer
         self.fail = False                           # True -> every call raises OSError
@@ -153,12 +163,32 @@ class SimBus:
         if sid in self.load_override:
             load = self.load_override[sid]
         else:
-            load = max(-100.0, min(100.0, self._vel[sid] / FAST_STEPS_PER_S * 40.0))
+            load = self._vel[sid] / FAST_STEPS_PER_S * 40.0 + self._hold.get(sid, 0.0)
+            load = max(-LOAD_MAX, min(LOAD_MAX, load))
         self._set(sid, "Present_Load", encode_sm(int(round(max(-100, min(100, load)) * 10)), 10))
         self._set(sid, "Present_Temperature", self.temp_override.get(sid, 30))
         self._set(sid, "Present_Voltage", self.volt_raw)
         self._set(sid, "Moving", 1 if abs(self._vel[sid]) > 1 else 0)
-        self._set(sid, "Present_Current", int(abs(load) * 3))   # ~6.5 mA/unit
+        self._set(sid, "Present_Current", int(round(abs(load) * CURRENT_PER_LOAD)))
+
+    def _update_hold(self):
+        """Load of the joints that hold the arm up. Nothing while limp (and never on a leader)."""
+        self._hold.clear()
+        on = [s for s in GRAVITY if s in self.mem and self._get(s, "Torque_Enable") == 1]
+        if not on:
+            return
+        angle, part = 0.0, {}
+        for s, (kc, ks) in GRAVITY.items():
+            mn, mx = self._limits(s)
+            if mx <= mn:
+                mn, mx = 0, 4095
+            angle += (self._present(s) - (mn + mx) / 2.0) * 2 * math.pi / 4096
+            part[s] = kc * math.cos(angle) + ks * math.sin(angle)
+        tau = 0.0
+        for s in (4, 3, 2):
+            tau += part[s]
+            if s in on:
+                self._hold[s] = tau / STALL_NM * 100.0
 
     # -- physics ------------------------------------------------------------------------------
     def _drift_step(self, sid: int, dt: float) -> float:
@@ -209,6 +239,8 @@ class SimBus:
                     self._enc[sid] = (base + amp * math.sin(2 * math.pi * el / WIGGLE_PERIOD_S)) % 4096
                     v = (self._enc[sid] - old) / dt
             self._vel[sid] = v
+        self._update_hold()
+        for sid in self.mem:
             self._refresh(sid)
 
     def _advance(self):

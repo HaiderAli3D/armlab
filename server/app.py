@@ -800,6 +800,7 @@ class ArmLab:
                            "enabled": bool(self.leader_wanted)},
                 "leader_calibration": self.leader_calibration if ld else [],
                 "leader_uncalibrated": bool(ld) and leader_uncalibrated(self.leader_calibration),
+                "servo": self.arm.servo_info(),
                 "boards": self.boards_frame(),
                 "pair": _CUR_PAIR.get(), "pairs": self.pairs_frame(), "arms": self.arms_frame()}
 

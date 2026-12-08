@@ -51,6 +51,9 @@ console or browser, is available as an optional download: see [ArmLab Desktop](d
 - **Teach mode:** pose the arm by hand, add keyframes with K, save to `tricks/user/`.
 - **Calibration wizard:** re-calibrate with automatic backups and revert, export to LeRobot JSON.
 - **Motors tab:** step-by-step wizard to number new motors (all shipped as ID 1).
+- **Maths console:** a control panel around the 3D arm with everything live at once: motor torque,
+  strain and power, the Jacobian, pose matrix and IK solver, dials, a what-if payload, tunable IK
+  settings, the equations behind them, and the maths drawn on the arm.
 - **Simulator:** `--sim` simulates both arms, including fresh motors and plug/unplug.
 
 ## Run from source

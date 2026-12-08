@@ -77,7 +77,7 @@ if (grip && dock && stage) {
 
   // A smaller window must not squeeze the viewport below its minimum.
   window.addEventListener('resize', () => {
-    if (!document.body.classList.contains('dock-sized')) return;
+    if (!document.body.classList.contains('dock-sized') || !grip.offsetParent) return;   // no grip: a tab with a fixed layout (Maths)
     const cur = parseFloat(root.style.getPropertyValue('--dock-user-h')) || 0;
     if (cur > maxH()) apply(cur);
   });
