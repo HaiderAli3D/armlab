@@ -107,6 +107,7 @@ also has plug / unplug switches for the two virtual arms.
 
 With only the leader plugged in, the app still works: the leader's twin is live, and the Motors
 and Calibrate tabs work on the leader. Drive, Tricks and Teach say "Plug in the follower arm".
+The Maths tab works out its sums for the folded rest pose and marks them "Model only".
 If the follower is unplugged while the leader drives, teleop ends cleanly. If the leader is
 unplugged, the follower holds still and follows again when the leader is back.
 
@@ -118,7 +119,7 @@ the same time. Two followers with no leaders work too.
 
 **All the arms are drawn together in the 3D view, each in its own place.** Click an arm (or
 its "ARM A / ARM B" pill at the top of the view) to control it: the keys, joint cards and
-every tab (drive, tricks, teach, calibrate, motors) then belong to that arm. The other arm
+every tab (drive, tricks, teach, calibrate, motors, maths) then belong to that arm. The other arm
 keeps doing what it was doing and keeps moving live on screen. **FREEZE (and Space) stops
 every arm**, whichever one is selected; RELAX and ARM act on the selected arm.
 
@@ -182,6 +183,24 @@ picking a pose or playing a trick arms a relaxed arm by itself.
 - **Calibrate:** a read-only table of each joint's offset and range, plus **Export LeRobot JSON**,
   which writes `calibration/lerobot_so101_follower.json`. The **Re-calibrate** button opens
   the re-calibration wizard (see section 8).
+- **Motors:** check and number the servos (see section 8b).
+- **Maths:** a control panel around the arm. Everything is on screen at once and live (in a small
+  window the left panel scrolls and a few secondary numbers move to tooltips):
+  - **Motor channels** (the joint cards on the right): drag a bar to move the joint, and see the torque
+    it needs, what it measures, its strain, power, current and temperature.
+  - **Dials** over the 3D view: power, hardest-working motor, freedom to move and reach.
+  - **Jacobian, freedom, tip position and tip matrix** on the left. Click a column, or press 1 to 5, to
+    pick a motor: its card, its axis and its arrow on the arm light up together.
+  - **Master switches:** Home / Ready / Rest, and what is drawn on the arm (axes, ellipsoid, strain glow,
+    weights). **Specs** lists the control loop, motor and arm data.
+  - **Power** of the last minute, and a **pretend load** that shows what the gripper could hold here.
+  - **IK solver:** the settings of the search behind the blue handle. They change the real handle until you
+    press Reset or reload the page. Test targets only move the see-through arm.
+
+  **?** on an instrument explains it, with the equation. Torque and power are estimates from each motor's
+  current and voltage: the motors have no torque sensor.
+
+  ![The Maths console](screenshots/11-maths-console-1600.png)
 
 ## 6. Keyboard map
 

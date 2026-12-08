@@ -189,7 +189,7 @@ body.dock-sized { --dock-size: min(max(var(--dock-user-h, var(--dock-h)), var(--
 }
 
 /* The frosted-glass material shared by every floating panel. */
-.topbar, .sidebar, .viewbar, .inspector, .dock {
+.topbar, .sidebar, .viewbar, .inspector, .dock, .lab {
   position: absolute;
   /* a faint top-lit sheen over the tinted glass */
   background: linear-gradient(180deg, rgba(255,255,255,.045), rgba(255,255,255,0) 140px), var(--mat-thick);
@@ -990,7 +990,7 @@ body.show .arm-tab b { font-size: 15px; }
 .brand { width: var(--side-w); flex: none; justify-content: center; padding: 0; }
 .brand-name { display: none; }
 
-/* ---- sidebar: the five modes, icon over label (compact) or icon beside label (wide) ---- */
+/* ---- sidebar: the modes, icon over label (compact) or icon beside label (wide) ---- */
 .sidebar {
   top: var(--c-top); left: var(--pad); bottom: var(--pad);
   width: var(--side-w);
@@ -1167,8 +1167,8 @@ body.show .dock-title::after { display: none; }
     --mat-thick: #17181c; --mat-pop: #1e1f24; --chrome: #17181c; --glass: #1b1c20;
     --bg-2: #101114; --panel: #1f2024; --panel-2: #26272c; --panel-3: #2e3035;
   }
-  .topbar, .sidebar, .viewbar, .inspector, .dock { background: var(--mat-thick); }
-  .topbar, .sidebar, .viewbar, .inspector, .dock, .stage-loading, .offline, .banner, .playbar, .toast, .toast.in, .absent-note, .arms-pop, .modal, .modal-backdrop {
+  .topbar, .sidebar, .viewbar, .inspector, .dock, .lab { background: var(--mat-thick); }
+  .topbar, .sidebar, .viewbar, .inspector, .dock, .lab, .stage-loading, .offline, .banner, .playbar, .toast, .toast.in, .absent-note, .arms-pop, .modal, .modal-backdrop {
     -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
   }
   .panel { -webkit-mask-image: none; mask-image: none; }
@@ -1176,7 +1176,7 @@ body.show .dock-title::after { display: none; }
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root { --mat-thick: #17181c; --mat-pop: #1e1f24; --chrome: #17181c; --glass: #1b1c20; }
-  .topbar, .sidebar, .viewbar, .inspector, .dock { background: var(--mat-thick); }
+  .topbar, .sidebar, .viewbar, .inspector, .dock, .lab { background: var(--mat-thick); }
 }
 /* More contrast: solid panels with a defined, contrasting edge; brighter secondary text. */
 @media (prefers-contrast: more) {
@@ -1187,8 +1187,8 @@ body.show .dock-title::after { display: none; }
     --bg-2: #0b0c0e; --panel: #1b1c20; --panel-2: #232429; --panel-3: #2d2f34;
     --mat-edge: inset 0 0 0 1px rgba(255,255,255,.42);
   }
-  .topbar, .sidebar, .viewbar, .inspector, .dock { background: var(--mat-thick); }
-  .topbar, .sidebar, .viewbar, .inspector, .dock, .stage-loading, .offline, .banner, .playbar, .toast, .toast.in, .absent-note, .arms-pop, .modal, .modal-backdrop {
+  .topbar, .sidebar, .viewbar, .inspector, .dock, .lab { background: var(--mat-thick); }
+  .topbar, .sidebar, .viewbar, .inspector, .dock, .lab, .stage-loading, .offline, .banner, .playbar, .toast, .toast.in, .absent-note, .arms-pop, .modal, .modal-backdrop {
     -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
   }
   .jcard, .sidebar .tab[aria-selected="true"], .inspector .speed { border: 1px solid var(--line-2); }
@@ -1202,7 +1202,7 @@ body.show .dock-title::after { display: none; }
 }
 @media (forced-colors: active) {
   .btn, .icon-btn, .tab, .arm-tab, .conn { border: 1px solid ButtonText; }
-  .topbar, .sidebar, .viewbar, .inspector, .dock, .modal, .arms-pop, .toast { border: 1px solid CanvasText; }
+  .topbar, .sidebar, .viewbar, .inspector, .dock, .lab, .modal, .arms-pop, .toast { border: 1px solid CanvasText; }
   .jcard::before, .state-led, .conn-dot { forced-color-adjust: none; }
   .sidebar .tab[aria-selected="true"] { border: 2px solid Highlight; }
   .dock-grip::after { forced-color-adjust: none; background: CanvasText; }

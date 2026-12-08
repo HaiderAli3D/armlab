@@ -31,7 +31,7 @@ const DEFAULT_CONFIG = {
 };
 
 const HELLO_WAIT_MS = 1500;
-const MODES = ['drive', 'tricks', 'teach', 'calibrate', 'motors', 'gamepad'];
+const MODES = ['drive', 'tricks', 'teach', 'calibrate', 'motors', 'maths', 'gamepad'];
 
 function createEmitter() {
   const map = new Map();
@@ -334,6 +334,8 @@ function wireTwinDrag(ctx) {
   });
   ctx.store.on('state', (s) => {
     st = s;
+    // Without a follower the frame has no real ranges (0..4095): use the model's own.
+    if (s.state === 'ABSENT') { ctx.twin.setLimits?.(null); return; }
     const js = s.joints;
     if (!Array.isArray(js) || js.length !== 6) return;
     ctx.twin.setLimits?.(js.map((j, i) => {

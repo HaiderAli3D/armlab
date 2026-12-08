@@ -71,6 +71,7 @@ SIGN_BITS: dict[str, int] = {
     "Goal_Speed": 15,
     "Present_Velocity": 15,
     "Present_Load": 10,
+    "Present_Current": 15,
 }
 
 TORQUE_ENABLE_ADDR = REG["Torque_Enable"][0]
