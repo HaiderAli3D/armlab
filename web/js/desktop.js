@@ -101,6 +101,7 @@ function start() {
     get dialogOpen() { return !!box; },
     toast(text, kind) { if (!ctx()?.ui) return false; ctx().ui.toast(text, kind); return true; },
     help() { ctx()?.ui?.toggleHelp?.(true); return true; },
+    twinError: () => ctx()?.twinError || null,
     selectedTrick: () => ctx()?.tricksApi?.selected || null,
     checkUpdate() { window.dispatchEvent(new Event('armlab-check-update')); return true; },
 

@@ -113,8 +113,10 @@ data = (SITE / name).read_bytes()
 web = http.server.ThreadingHTTPServer(
     ("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(SITE)))
 threading.Thread(target=web.serve_forever, daemon=True).start()
-subprocess.Popen([str(APP / "Contents" / "MacOS" / "ArmLabApp")], start_new_session=True, env={
+app = subprocess.Popen([str(APP / "Contents" / "MacOS" / "ArmLabApp")], start_new_session=True, env={
     **os.environ, "ARMLAB_SIM": "1", "ARMLAB_UPDATE_BASE": f"http://127.0.0.1:{web.server_port}/"})
+# collect it when it ends: a finished but uncollected process still counts as running
+threading.Thread(target=app.wait, daemon=True).start()
 check("starts", wait(lambda: (call("/api/update") or {}).get("version") == old), old)
 time.sleep(5)
 check("finds the new version", (call("/api/update/check", True) or {}).get("available"))

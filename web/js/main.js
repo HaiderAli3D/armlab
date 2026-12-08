@@ -173,6 +173,7 @@ async function boot() {
       });
   } catch (err) {
     console.error('[twin] WebGL unavailable', err);
+    ctx.twinError = String(err?.message || err);      // the desktop app writes it to its log
     ctx.twin = createNullTwin();
     ctx.ui.setLoading(false);
     ctx.ui.toast('3D view unavailable on this computer', 'warn');

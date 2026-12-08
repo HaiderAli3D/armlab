@@ -27,6 +27,17 @@ GUIDE_URL = "https://github.com/HaiderAli3D/armlab/blob/main/docs/GUIDE.md"
 JSON_TYPES = ("ArmLab files (*.json)",)
 PAGE_S = 3.0                # a page that does not answer within this is treated as hung
 
+GPU_JS = """(() => { const r = {};
+  for (const [k, o] of Object.entries({plain: {}, alpha: {alpha: true}, aa: {antialias: true},
+      high: {powerPreference: 'high-performance'},
+      three: {alpha: true, depth: true, stencil: false, antialias: true, premultipliedAlpha: true,
+              preserveDrawingBuffer: false, powerPreference: 'high-performance',
+              failIfMajorPerformanceCaveat: false}})) {
+    const g = document.createElement('canvas').getContext('webgl2', o);
+    r[k] = g ? [g.getParameter(g.RENDERER), !!g.getShaderPrecisionFormat(g.VERTEX_SHADER, g.HIGH_FLOAT),
+                g.isContextLost()].join() : null; }
+  return JSON.stringify(r); })()"""
+
 
 class Api:
     """What the page may call (window.pywebview.api). Never takes a file path."""
@@ -426,12 +437,19 @@ class Desktop:
     # ------------------------------------------------------------------ background
     def _after_start(self) -> None:
         threading.Thread(target=self._show_loop, daemon=True).start()
+        threading.Thread(target=self._log_3d, daemon=True).start()
         if self.smoke:
             self._smoke_test()
         elif self.update_failed:
             self._page.wait(30)
             self.native_box("ArmLab could not be updated. This is still the version you had.\n\n"
                             "Try again later, or download the new version yourself.")
+
+    def _log_3d(self) -> None:
+        self._page.wait()
+        err = self.page("twinError")
+        if err:
+            print(f"[desktop] no 3D view: {err}")
 
     def _show_loop(self) -> None:
         while True:
@@ -456,7 +474,8 @@ class Desktop:
                        arms=[p.arm.state for p in self.lab.pairs.values()],
                        tricks=len(self.lab.tricks),
                        canvas=self.js("document.querySelectorAll('canvas').length"),
-                       webgl=self.js("!!document.createElement('canvas').getContext('webgl2')"))
+                       webgl=self.js("!!document.createElement('canvas').getContext('webgl2')"),
+                       gpu=self.js(GPU_JS), no_3d=self.page("twinError"))
             # a computer without WebGL (some build machines) runs ArmLab without the 3D view
             if not (res["ping"] is True and res["clients"] and res["tricks"]
                     and (res["canvas"] or res["webgl"] is False)):
