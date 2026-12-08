@@ -561,15 +561,18 @@ def test_the_file_is_written_again_when_it_was_in_use(live, monkeypatch):
     until(lambda: live.info()["ports"] == ["ARMLAB"])
 
 
-def lateness():
-    """How late another thread wakes up from a 5 ms sleep: (usually, 1 in 20)."""
-    late, end = [], time.monotonic() + 1.5
+def cycle_time():
+    """How long the work of a real arm's control cycle takes: several reads and writes, each of which
+    lets go of the interpreter and has to get it back. (usually, 1 in 20), in seconds."""
+    took, end = [], time.monotonic() + 1.5
     while time.monotonic() < end:
-        t0 = time.perf_counter()
         time.sleep(0.005)
-        late.append(time.perf_counter() - t0 - 0.005)
-    late.sort()
-    return late[len(late) // 2], late[int(len(late) * 0.95)]
+        t0 = time.perf_counter()
+        for _ in range(10):
+            time.sleep(0.0005)
+        took.append(time.perf_counter() - t0)
+    took.sort()
+    return took[len(took) // 2], took[int(len(took) * 0.95)]
 
 
 @pytest.mark.parametrize("baud", [1_000_000, 4_000_000_000])
@@ -579,13 +582,21 @@ def test_one_huge_frame_does_not_keep_the_others_waiting(live, baud):
     s.sendall(b"B\x00\x04" + baud.to_bytes(4, "big"))
     pkt = make_packet(BROADCAST_ID, INST_SYNC_WRITE, bytes([GOAL, 2, 1]) + to_le(2000, 2))
     one = b"D" + (len(pkt) * 5000).to_bytes(2, "big") + pkt * 5000
-    quiet = lateness()                               # GitHub's Macs wake up late even then
-    t = threading.Thread(target=lambda: s.sendall(one * 3))
+    quiet = cycle_time()
+
+    def flood():
+        try:
+            while True:
+                s.sendall(one)
+        except OSError:
+            pass
+    t = threading.Thread(target=flood)
     t.start()
-    busy = lateness()
+    busy = cycle_time()
     live.lab.vport.cut(vbus(live))
     t.join(5)
-    assert busy[0] - quiet[0] < 0.02 and busy[1] - quiet[1] < 0.06, (quiet, busy)
+    print(f"control cycle: quiet {quiet}, flooded {busy}")
+    assert busy[0] - quiet[0] < 0.02 and busy[1] - quiet[1] < 0.05, (quiet, busy)
 
 
 def test_a_disconnected_program_that_does_nothing_takes_no_place(live):
