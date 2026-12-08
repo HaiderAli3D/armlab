@@ -34,16 +34,17 @@ let desktop = false;
 let waiting = null;     // timer: an update is ready but this is a bad moment
 let focusBefore = null;
 
-function badMoment() {
-  const ctx = window.armlab;
-  if (ctx?.ui?.modalOpen) return true;
-  if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return true;
-  const st = ctx?.store?.state;
+const inField = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
+
+function armsBusy() {
+  const st = window.armlab?.store?.state;
   if (!st && performance.now() < STATE_WAIT_MS) return true;      // page just loaded: an arm may be moving
   // idle: between two idle animations the arm holds for a moment
   return [st, ...(st?.arms || [])].some((a) => a && (a.teleop || a.playing || a.idle
     || BUSY_STATES.includes(a.state) || BUSY_STATES.includes(a.leader?.state)));
 }
+
+const badMoment = () => window.armlab?.ui?.modalOpen || inField() || armsBusy();
 
 function open() {
   clearTimeout(waiting);
@@ -72,7 +73,7 @@ async function getStatus() {
 
 function paintButton() {
   if (!checkBtn) return;
-  checkBtn.disabled = checking;
+  checkBtn.setAttribute('aria-disabled', String(checking));     // not disabled: it would lose the focus
   checkBtn.classList.toggle('on', available);
   checkBtn.title = available ? 'A new ArmLab is ready' : 'Check for updates';
   checkBtn.querySelector('span').textContent = checking ? 'Checking…' : available ? 'Update ready' : 'Check for updates';
@@ -164,14 +165,16 @@ async function checkNow() {
     checking = false;
     paintButton();
   }
+  const busy = armsBusy();
   if (st?.available) {        // also when this check failed: an earlier one found it
     sessionStorage.removeItem(SNOOZE_KEY);
-    // The Speed slider keeps the focus after a drag, and the dialog would wait for it.
-    if (document.activeElement?.type === 'range') document.activeElement.blur();
+    // The Help menu leaves the focus in a field, and the dialog would wait for it. A text field
+    // only loses it when the dialog opens right now: otherwise the next letters would jog the arm.
+    if (document.activeElement?.type === 'range' || (inField() && !busy && !window.armlab?.ui?.modalOpen)) document.activeElement.blur();
   }
   show(st);
   if (st?.available) {
-    if (dialog.hidden) say('A new ArmLab is ready. You can install it as soon as the arms are free.', 'info');
+    if (dialog.hidden) say(`A new ArmLab is ready. ${busy ? 'You can install it as soon as the arms are free.' : 'Close the open window to install it.'}`, 'info');
   } else if (!st || st.check_failed) say('Could not check for updates. Check the internet connection or try again later.', 'warn');
   else if (!st.enabled) say('This development copy does not update itself', 'info');
   else say('ArmLab is up to date', 'ok');

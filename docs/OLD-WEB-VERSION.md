@@ -27,9 +27,9 @@ The installed version is in the `VERSION` file of the install folder.
 - **To stop:** support the arm, press RELAX, then close the black window. Closing it without RELAX
   leaves the arm holding, and there is no question first as in the desktop app.
 - **Updates:** at start and every 6 hours it looks for a newer web version, and offers it in a large
-  dialog as soon as no arm is moving. **Update now** runs the installer in its own window and
-  restarts ArmLab. **Check for updates** at the bottom of the left sidebar looks right away. It
-  never turns into the desktop app by itself.
+  dialog as soon as no arm is moving. **Check for updates** at the bottom of the left sidebar looks
+  right away. **Update now** runs the installer in its own window and restarts ArmLab. The web
+  version never turns into the desktop app by itself.
 
 ## Change to the desktop app
 
