@@ -64,7 +64,6 @@
     }
   ],
   "teleop_catchup_tol_deg": 3,
-  "record_hz": 10,
   "rest_pose": {
     "pose": [
       4,

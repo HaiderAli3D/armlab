@@ -403,7 +403,7 @@ class Desktop:
             t = next((t for t in tricks if t["id"] == tid), None)
             path = self._dialog(f"{t['id']}.json") if t else None
             if path:
-                path.write_text(json.dumps({**t, "builtin": False}, indent=2), encoding="utf-8")
+                tr.write_trick(path, {**self.lab.full_trick(t), "builtin": False})
                 self.toast(f"Saved {path.name}", "ok")
 
     def _pick_arm(self, title: str, text: str, ok: str) -> tuple[str, str] | None:

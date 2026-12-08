@@ -25,7 +25,7 @@ def read_file(path) -> dict:
 
 def read_trick(path) -> dict:
     data = read_file(path)
-    if "keyframes" not in data:
+    if "keyframes" not in data and not tr.is_recording(data):
         raise ValueError("That file does not contain a trick")
     try:
         t = tr.validate_trick(data)

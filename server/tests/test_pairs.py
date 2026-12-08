@@ -611,11 +611,10 @@ def test_two_followers_and_no_leader_at_all(rig):
         assert reply(cb, 3)["ok"] and b.idle is not None and a.idle is None
         await rig.lab._handle(cb, {"cmd": "jog", "vel": [0.5, 0, 0, 0, 0, 0], "req": 4})
         assert reply(cb, 4)["ok"]
-        # no leader: teleop / recording say so, nothing breaks
-        for cmd in ("teleop_start", "record_start"):
-            await rig.lab._handle(cb, {"cmd": cmd, "req": cmd})
-            r = reply(cb, cmd)
-            assert r["ok"] is False and "No leader" in r["error"]
+        # no leader: teleop says so, nothing breaks
+        await rig.lab._handle(cb, {"cmd": "teleop_start", "req": "tele"})
+        r = reply(cb, "tele")
+        assert r["ok"] is False and "No leader" in r["error"]
         await rig.lab._handle(cb, {"cmd": "cal_read", "arm": "follower", "req": 5})
         assert len(reply(cb, 5)["data"]["calibration"]) == 6
         await rig.lab._handle(cb, {"cmd": "recheck_arms", "req": 6})

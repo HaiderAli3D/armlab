@@ -82,10 +82,13 @@ ROLE_NAME = {"follower": "Follower", "leader": "Leader"}
 PAIRS = ("A", "B")
 _CUR_PAIR: contextvars.ContextVar = contextvars.ContextVar("armlab_pair", default="A")
 # commands that are not about one pair (their "pair" field, if any, is an argument)
-SHARED_CMDS = {"set_board_role", "sim_usb", "save_trick", "delete_trick", "recheck_arms",
-               "idle_auto"}
+SHARED_CMDS = {"set_board_role", "sim_usb", "save_trick", "delete_trick", "rename_trick",
+               "recheck_arms", "idle_auto"}
+# Handled beside the others of their socket: they can take long (a watcher pass, a leader without
+# power, a slow disk), and FREEZE comes on that same socket and must never wait.
+SLOW_CMDS = {"virtual_arm", "save_trick", "delete_trick", "rename_trick"}
 # still accepted while ArmLab is closing (a jog only when it stops one)
-CLOSING_CMDS = {"freeze", "stop", "teleop_stop"}
+CLOSING_CMDS = {"freeze", "stop", "teleop_stop", "rec_stop"}
 CLOSING = "ArmLab is closing"
 # An open update dialog holds auto-idle off this long at a time. It reports every 10 s, but a
 # browser runs the timers of a hidden page only once a minute.
@@ -93,7 +96,7 @@ UPDATE_HOLD_S = 75.0
 RESTORING = "A calibration is being restored"
 # commands that end an idle animation (the user took over)
 TAKEOVER_CMDS = {"set_target", "freeze", "relax", "arm", "pose", "play", "stop", "teleop_start",
-                 "record_start", "teach_start", "cal_begin", "motors_setup_begin",
+                 "rec_start", "teach_start", "cal_begin", "motors_setup_begin",
                  "motors_fix_baud", "reconnect"}
 
 
@@ -273,6 +276,11 @@ class PairState:
         self.idle: dict | None = None        # {"name", "mode": "loop"|"shuffle"} while idling
         self.last_active = time.monotonic()  # last user command (auto-idle)
         self.was_virtual: set[str] = set()   # roles whose virtual arm is making way for a board
+        # recording (PROTOCOL.md "Recorded movements")
+        self.rec_serial: str | None = None   # the follower board when Record was pressed
+        self.saving: asyncio.Task | None = None
+        self.save_retry_at = 0.0
+        self.save_failed = False             # the oldest take could not be written (said once)
 
 
 PAIR_ATTRS = ("arm", "port", "leader", "follower_info", "leader_info", "leader_calibration",
@@ -331,7 +339,10 @@ class ArmLab:
             {"port": leader.port, "usb_serial": None} if leader else None)
         self.leader_calibration: list[dict] = []
         self.clients: set[Client] = set()
-        self.tricks = tr.load_tricks(TRICKS_DIR, USER_TRICKS_DIR)
+        # The library as every page gets it; the (many) rows of recorded movements are kept apart.
+        self.rec_frames: dict[str, list] = {}
+        self.tricks = tr.load_tricks(TRICKS_DIR, USER_TRICKS_DIR, self.rec_frames)
+        self._lib_lock = asyncio.Lock()        # one change of the library at a time
         self.calibration: list[dict] = []
         self.open_browser_url = open_browser_url
         # Simulator backups go to their own folder: "Revert to previous calibration" on the real
@@ -430,6 +441,9 @@ class ArmLab:
                     await asyncio.to_thread(self.leader.stop)
                 # Freeze (keep holding), never relax on exit: relaxing would let the arm drop.
                 await asyncio.to_thread(self.arm.stop, False)
+            await self._save_takes(self.pairs[pid])
+            if self.pairs[pid].arm.takes():
+                self.exit_problems.append("A recorded movement could not be saved.")
         print("\n[armlab] Server stopped.")
         if holding:
             print("[armlab] NOTE: the arm is STILL HOLDING its position (torque on).")
@@ -465,7 +479,8 @@ class ArmLab:
                 yield p.leader
 
     def _working(self) -> bool:
-        return self._inflight > 0 or any(c.busy for c in self._controllers())
+        return (self._inflight > 0 or any(c.busy for c in self._controllers())
+                or any(p.arm.takes() and not p.save_failed for p in self.pairs.values()))
 
     def quiet(self) -> bool:
         """Nothing holds, moves, connects or is being written: closing needs no question.
@@ -802,6 +817,7 @@ class ArmLab:
                            "joints": [j.get("pos") for j in lsnap.get("joints", [])]} if lsnap else None,
                 "teleop": state == "TELEOP",
                 "playing": (snap.get("playing") or {}).get("name"),
+                "rec": (snap.get("rec") or {}).get("phase"),
                 "idle": p.idle is not None})
         return out
 
@@ -869,6 +885,9 @@ class ArmLab:
                 cal["max"] = self.cal_acc["max"]
             snap["cal"] = cal
         self._add_motor_frames(snap)
+        if snap.get("playing"):
+            t = tr.find_trick(self.tricks, snap["playing"]["name"])
+            snap["playing"]["title"] = t.get("name") if t else None
         st = self.idle
         snap["idle"] = {"name": st.get("name"), "mode": st.get("mode")} if st else None
         snap["idle_after_s"] = self._idle_after_s()
@@ -896,6 +915,9 @@ class ArmLab:
         self._pump_events()
         frames = {}
         for pid in PAIRS:
+            p = self.pairs[pid]
+            if p.arm.takes() and p.saving is None and now >= p.save_retry_at:
+                p.saving = asyncio.create_task(self._save_takes(p))
             with self._as(pid):
                 self._idle_tick(snaps[pid])
                 if any(getattr(c, "pair", "A") == pid for c in self.clients):
@@ -1031,9 +1053,7 @@ class ArmLab:
                 except ValueError as e:
                     client.send({"type": "reply", "req": None, "ok": False, "error": f"bad message: {e}"})
                     continue
-                if msg.get("cmd") == "virtual_arm":
-                    # It can take seconds (a watcher pass, a leader without power), and FREEZE
-                    # comes on this same socket: never make it wait.
+                if msg.get("cmd") in SLOW_CMDS:
                     t = asyncio.create_task(self._handle(client, {"pair": client.pair, **msg}))
                     self._slow_cmds.add(t)
                     t.add_done_callback(self._slow_cmds.discard)
@@ -1282,6 +1302,11 @@ class ArmLab:
         t = tr.find_trick(self.tricks, name)
         if t is None:
             raise ArmError(f"no trick called {name!r}")
+        if tr.is_recording(t):
+            note = self._rec_note(t)
+            await self._call(self.arm.play_recording, self.rec_frames[t["id"]], t["id"],
+                             bool(msg.get("loop")))
+            return {"name": t["id"], "note": note}
         interp = t.get("interp") or "cosine"
         if interp not in tr.INTERPS:
             raise ValueError(f"trick {name!r} has an unknown interp {interp!r}")
@@ -1307,8 +1332,8 @@ class ArmLab:
         "shuffle": one idle trick after another (the next is picked when one ends)."""
         if name:
             t = tr.find_trick(self.tricks, name)
-            if t is None:
-                raise ArmError(f"no trick called {name!r}")
+            if t is None or tr.is_recording(t):
+                raise ArmError(f"no idle animation called {name!r}")
         else:
             idles = self._idle_tricks()
             if not idles:
@@ -1331,6 +1356,8 @@ class ArmLab:
             if pair.idle is not st:
                 return False
             if auto and not (arm.torque_on and arm.state == "HOLDING"):
+                return False
+            if arm.rec is not None:
                 return False
             with arm._lock:
                 return not any(v != 0.0 for v in arm.jog_vel)
@@ -1417,7 +1444,8 @@ class ArmLab:
                 self.idle = None
                 self.last_active = time.monotonic()
             return
-        if state != "HOLDING" or not snap.get("torque") or self.cal_step or self.ms is not None:
+        if (state != "HOLDING" or not snap.get("torque") or self.cal_step or self.ms is not None
+                or snap.get("rec")):
             # the timer counts quiet HOLDING time only: an arm coming back from a fault, a
             # re-plug, a trick or teleop waits the whole delay again
             self.last_active = time.monotonic()
@@ -1436,6 +1464,8 @@ class ArmLab:
             raise ArmError("Finish or cancel calibration first")
         if self.ms is not None:
             raise ArmError("Finish or cancel motor setup first")
+        if self.arm.rec is not None:
+            raise ArmError("Stop recording first")
         name = msg.get("name")
         if name in (None, "", "shuffle"):
             st = await self._idle_play("shuffle")
@@ -1539,7 +1569,7 @@ class ArmLab:
         from server.feetech import FeetechBus
         return FeetechBus(port, baud=int(self.cfg.get("baud", 1_000_000)))
 
-    # ---- teleop / recording / swap
+    # ---- teleop / swap
     async def cmd_teleop_start(self, msg):
         if self.cal_step:
             raise ArmError("Finish or cancel calibration first")
@@ -1552,16 +1582,60 @@ class ArmLab:
     async def cmd_teleop_stop(self, msg):
         return await self._call(self.arm.teleop_stop)
 
-    async def cmd_record_start(self, msg):
-        started = False
-        if self.arm.snapshot().get("state") != "TELEOP":
-            await self.cmd_teleop_start(msg)
-            started = True
-        await self._call(self.arm.record_start)
-        return {"teleop_started": started}
+    # ---- recorded movements (PROTOCOL.md "Recorded movements")
+    async def cmd_rec_start(self, msg):
+        self.pairs[_CUR_PAIR.get()].rec_serial = portsel.norm_serial(self._board_serial("follower"))
+        return await self._call(self.arm.rec_start)
 
-    async def cmd_record_stop(self, msg):
-        return await self._call(self.arm.record_stop)
+    async def cmd_rec_stop(self, msg):
+        """The take is saved by the next broadcast (the "saved" event says so), like one that was
+        ended by FREEZE, a fault or its length."""
+        return await self._call(self.arm.rec_stop, bool(msg.get("only_waiting")))
+
+    async def _save_takes(self, p: PairState) -> None:
+        """Write finished takes to the library. One that cannot be written is kept and tried again."""
+        try:
+            for take in p.arm.takes():
+                async with self._lib_lock:
+                    if take not in p.arm.takes():         # (shutdown while a save was running)
+                        continue
+                    tid = base = time.strftime("movement_%Y%m%d_%H%M%S")
+                    n = 2
+                    while tr.find_trick(self.tricks, tid):
+                        tid, n = f"{base}_{n}", n + 1
+                    rec = {"kind": "recording", "id": tid, "name": tr.next_movement_name(self.tricks),
+                           "created": time.strftime("%Y-%m-%dT%H:%M:%S"), "cal": take.cal,
+                           "serial": p.rec_serial}
+
+                    def write():
+                        return tr.save_trick(TRICKS_DIR, {**rec, "frames": take.rows()},
+                                             USER_TRICKS_DIR)
+                    try:
+                        t = await asyncio.to_thread(write)
+                    except Exception as e:             # (never lose the take, whatever it was)
+                        p.save_retry_at = time.monotonic() + 5.0
+                        if not p.save_failed:
+                            p.save_failed = True
+                            with self._as(p.id):
+                                self.event("record", f"Could not save the recording: {e}. Trying again.",
+                                           {"error": str(e)})
+                        return
+                    p.save_failed = False
+                    p.arm.take_done(take)
+                    entry = self._library_add(t)
+                self.event("saved", f"Saved '{t['name']}'",
+                           {"trick": entry, "tricks": self.tricks, "recorded": True, "pair": p.id,
+                            "reason": take.reason})
+        finally:
+            p.saving = None
+
+    def _rec_note(self, t: dict) -> str | None:
+        """Angles count from the calibrated middle: with other limits they mean other positions."""
+        now = [[*self.arm.lim[k], self.arm.offset[k]] for k in range(6)]
+        serial = portsel.norm_serial(self._board_serial("follower"))
+        if (t.get("cal") and t["cal"] != now) or (t.get("serial") and serial and t["serial"] != serial):
+            return "Recorded with a different calibration or arm: positions may differ"
+        return None
 
     async def cmd_swap_arms(self, msg):
         """Convenience: the follower board becomes the leader and the other way round
@@ -2292,18 +2366,52 @@ class ArmLab:
     async def cmd_teach_snapshot(self, msg):
         return {"pose": self.arm.pose()}
 
+    def _library_add(self, t: dict) -> dict:
+        """A user trick was written: put it in the list (and a recording's rows beside it)."""
+        self.rec_frames.pop(t["id"], None)
+        if tr.is_recording(t):
+            self.rec_frames[t["id"]] = t["frames"]
+        entry = tr.library_entry(t)
+        self.tricks = tr.with_trick(self.tricks, entry)
+        return entry
+
+    def full_trick(self, t: dict) -> dict:
+        """A library entry as its file has it (a recording: with its rows)."""
+        if not tr.is_recording(t):
+            return t
+        return {**{k: v for k, v in t.items() if k != "preview"}, "frames": self.rec_frames[t["id"]]}
+
     async def cmd_save_trick(self, msg):
-        t = tr.save_trick(TRICKS_DIR, msg.get("trick") or {}, USER_TRICKS_DIR)
-        self.tricks = tr.load_tricks(TRICKS_DIR, USER_TRICKS_DIR)
+        async with self._lib_lock:
+            t = await self._call(tr.save_trick, TRICKS_DIR, msg.get("trick") or {}, USER_TRICKS_DIR)
+            t = self._library_add(t)
         self.event("saved", f"Saved trick '{t['name']}'", {"trick": t, "tricks": self.tricks})
+        return {"trick": t, "tricks": self.tricks}
+
+    async def cmd_rename_trick(self, msg):
+        """Only the name changes: the id (and file) stays."""
+        name = str(msg.get("name") or "").strip()
+        if not name:
+            raise ValueError("a name is needed")
+        async with self._lib_lock:
+            t = tr.find_trick(self.tricks, str(msg.get("id") or ""))
+            if t is None or t.get("builtin"):
+                raise ValueError("only your own saved tricks can be renamed")
+            t = await self._call(tr.save_trick, TRICKS_DIR, {**self.full_trick(t), "name": name},
+                                 USER_TRICKS_DIR)
+            t = self._library_add(t)
+        self.event("saved", "", {"trick": t, "tricks": self.tricks, "renamed": True})
         return {"trick": t, "tricks": self.tricks}
 
     async def cmd_delete_trick(self, msg):
         tid = str(msg.get("id", ""))
-        if not tr.delete_trick(TRICKS_DIR, tid, USER_TRICKS_DIR):
-            raise ValueError("only your own saved tricks can be deleted")
-        self.tricks = tr.load_tricks(TRICKS_DIR, USER_TRICKS_DIR)
-        self.event("saved", f"Deleted trick '{tid}'", {"deleted": tid, "tricks": self.tricks})
+        async with self._lib_lock:
+            if not await self._call(tr.delete_trick, TRICKS_DIR, tid, USER_TRICKS_DIR):
+                raise ValueError("only your own saved tricks can be deleted")
+            t = tr.find_trick(self.tricks, tid)
+            self.tricks = tr.without_trick(self.tricks, tid)
+            self.rec_frames.pop(tid, None)
+        self.event("saved", f"Deleted '{t['name'] if t else tid}'", {"deleted": tid, "tricks": self.tricks})
         return {"tricks": self.tricks}
 
     # ---- calibration

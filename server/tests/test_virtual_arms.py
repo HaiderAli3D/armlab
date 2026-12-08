@@ -259,7 +259,7 @@ def test_takeover_stops_everything_and_waits_for_the_arm_button(rig, busy):
     # whatever the page still sends for the virtual arm, the real one stays limp
     for msg in ({"cmd": "jog", "vel": [1, 0, 0, 0, 0, 0]}, {"cmd": "set_target", "pose": HOME},
                 {"cmd": "pose", "name": "home"}, {"cmd": "arm"}, {"cmd": "teleop_start"},
-                {"cmd": "idle_start"}, {"cmd": "record_start"}, {"cmd": "teach_start"}):
+                {"cmd": "idle_start"}, {"cmd": "rec_start"}, {"cmd": "teach_start"}):
         with pytest.raises(ArmError, match="Click ARM"):
             do(rig, **msg)
     spin(rig.arm, 0.2)
