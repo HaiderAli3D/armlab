@@ -6,6 +6,7 @@ import json
 import socket
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,7 +17,7 @@ from server.program_bus import ProgramBus
 from server.sim import SEED
 from server.tests.test_boards import Rig
 from server.tests.test_virtual_arms import FakeClient, frame
-from server.virtual_port import MAGIC, VirtualPort
+from server.virtual_port import MAGIC, MAKE_UP_S, Pace, VirtualPort
 
 GOAL, TORQUE = REG["Goal_Position"][0], REG["Torque_Enable"][0]
 IDS = [1, 2, 3, 4, 5, 6]
@@ -643,22 +644,15 @@ def test_two_armlabs_without_a_virtual_arm_leave_the_file_alone(live):
     other.stop()
 
 
-def test_the_line_keeps_its_speed_when_sleeps_take_too_long(live, monkeypatch):
-    """Macs let a program in the background sleep much longer than it asked for."""
-    real = time.sleep
-
-    def sleep(secs):
-        real(secs + 0.025 if threading.current_thread().name == "port-client" else secs)
-    monkeypatch.setattr("server.virtual_port.time", type("T", (), {
-        "sleep": staticmethod(sleep), "perf_counter": staticmethod(time.perf_counter),
-        "monotonic": staticmethod(time.monotonic)}))
-    live.virtual()
-    s = live.open()
-    pkt = make_packet(BROADCAST_ID, INST_SYNC_WRITE, bytes([GOAL, 2]) + b"".join(
-        bytes([i]) + to_le(2000, 2) for i in IDS))
-    n = 100_000 // len(pkt)                                   # one second on the line
-    t0 = time.monotonic()
-    s.sendall(data(pkt) * n)
-    assert talk(s, make_packet(1, INST_PING), 6)
-    took = time.monotonic() - t0
-    assert 0.65 < took < 1.5, took
+@pytest.mark.parametrize("too_long", [0, 0.012, 0.03])
+def test_the_line_keeps_its_speed_when_sleeps_take_too_long(monkeypatch, too_long):
+    """Macs let a program sleep much longer than it asked for. A made-up clock: how fast this computer
+    is does not matter."""
+    now = [100.0]
+    monkeypatch.setattr("server.virtual_port.time", SimpleNamespace(
+        perf_counter=lambda: now[0], sleep=lambda secs: now.__setitem__(0, now[0] + secs + too_long)))
+    pace = Pace(SimpleNamespace(baud=1_000_000))
+    pace.start()
+    for _ in range(10_000):                                   # 260 kB: 2.6 s on the line
+        pace.spend(26)
+    assert 2.6 - MAKE_UP_S - 0.05 < now[0] - 100 < 2.65
