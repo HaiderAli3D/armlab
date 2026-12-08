@@ -11,6 +11,9 @@
 //
 // The dialog covers the whole page, FREEZE button included (Space / Esc still freeze), so it
 // waits until no arm is moving and no other dialog is open before it appears.
+//
+// "Check for updates" in the sidebar (and in the desktop app's Help menu) asks GitHub right away.
+// While an update is waiting, for example after "Later", that button says "Update ready".
 
 const $ = (id) => document.getElementById(id);
 const dialog = $('updateDialog');
@@ -19,10 +22,14 @@ const msg = $('updateMsg');
 const title = $('updateTitle');
 const btn = $('updateBtn');
 const later = $('updateLater');
+const checkBtn = $('updateCheck');
 const SNOOZE_KEY = 'armlab.updateSnoozed';
 const RECHECK_MS = 30 * 60 * 1000;
 const BUSY_STATES = ['MOVING', 'PLAYING', 'TELEOP', 'TEACH', 'CALIBRATING', 'MOTOR_SETUP'];
+const STATE_WAIT_MS = 15000;    // a page that never hears from the arms can still be updated
 let latest = null;      // the version on offer
+let available = false;
+let checking = false;
 let desktop = false;
 let waiting = null;     // timer: an update is ready but this is a bad moment
 let focusBefore = null;
@@ -32,7 +39,10 @@ function badMoment() {
   if (ctx?.ui?.modalOpen) return true;
   if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return true;
   const st = ctx?.store?.state;
-  return [st, ...(st?.arms || [])].some((a) => a && (a.teleop || a.playing || BUSY_STATES.includes(a.state)));
+  if (!st && performance.now() < STATE_WAIT_MS) return true;      // page just loaded: an arm may be moving
+  // idle: between two idle animations the arm holds for a moment
+  return [st, ...(st?.arms || [])].some((a) => a && (a.teleop || a.playing || a.idle
+    || BUSY_STATES.includes(a.state) || BUSY_STATES.includes(a.leader?.state)));
 }
 
 function open() {
@@ -60,8 +70,18 @@ async function getStatus() {
   } catch { return null; }
 }
 
+function paintButton() {
+  if (!checkBtn) return;
+  checkBtn.disabled = checking;
+  checkBtn.classList.toggle('on', available);
+  checkBtn.title = available ? 'A new ArmLab is ready' : 'Check for updates';
+  checkBtn.querySelector('span').textContent = checking ? 'Checking…' : available ? 'Update ready' : 'Check for updates';
+}
+
 function show(st) {
   if (!dialog || !st) return;
+  available = !!st.available;
+  paintButton();
   const logo = document.querySelector('.topbar');
   if (logo && st.version) logo.title = `ArmLab ${st.version}`;
   desktop = !!st.desktop;
@@ -130,17 +150,34 @@ window.addEventListener('keydown', (e) => {     // keys.js also sends FREEZE on 
   if (e.key === 'Escape' && !dialog.hidden && !dialog.dataset.busy) snooze();
 });
 
-// Help > Check for updates (desktop app)
-window.addEventListener('armlab-check-update', async () => {
-  const say = (text, kind) => window.armlab?.ui?.toast(text, kind);
-  say('Checking for updates...', 'info');
+async function checkNow() {
+  if (checking || !dialog?.hidden) return;
+  const say = (text, kind) => window.armlab?.ui?.toast(text, kind, { key: 'update' });
+  checking = true;
+  paintButton();
+  say('Checking for updates…', 'info');
   let st = null;
-  try { st = await (await fetch('/api/update/check', { method: 'POST' })).json(); } catch { /* said below */ }
-  if (!st || st.check_failed) say('Could not check for updates. Is this computer online?', 'warn');
+  try {
+    const r = await fetch('/api/update/check', { method: 'POST' });
+    if (r.ok) st = await r.json();
+  } catch { /* said below */ } finally {
+    checking = false;
+    paintButton();
+  }
+  if (st?.available) {        // also when this check failed: an earlier one found it
+    sessionStorage.removeItem(SNOOZE_KEY);
+    // The Speed slider keeps the focus after a drag, and the dialog would wait for it.
+    if (document.activeElement?.type === 'range') document.activeElement.blur();
+  }
+  show(st);
+  if (st?.available) {
+    if (dialog.hidden) say('A new ArmLab is ready. You can install it as soon as the arms are free.', 'info');
+  } else if (!st || st.check_failed) say('Could not check for updates. Check the internet connection or try again later.', 'warn');
   else if (!st.enabled) say('This development copy does not update itself', 'info');
-  else if (!st.available) say('ArmLab is up to date', 'ok');
-  else { sessionStorage.removeItem(SNOOZE_KEY); show(st); }
-});
+  else say('ArmLab is up to date', 'ok');
+}
+checkBtn?.addEventListener('click', checkNow);
+window.addEventListener('armlab-check-update', checkNow);     // Help > Check for updates (desktop app)
 
 async function tick() { show(await getStatus()); }
 tick();
