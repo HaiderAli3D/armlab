@@ -27,10 +27,21 @@ def _port_file():
         os.path.expanduser("~"), ".armlab", "port.json")
 
 
+def _read_port_file():
+    """What ArmLab wrote there. While it replaces the file, Windows refuses to open it for a moment."""
+    for last in (False,) * 20 + (True,):
+        try:
+            with open(_port_file(), encoding="utf-8") as f:
+                return json.load(f)
+        except PermissionError:
+            if last:
+                raise
+            time.sleep(0.01)
+
+
 def _ask(what, connect_s, answer_s):
     """Send one request to ArmLab -> (socket, its answer). OSError / ValueError / KeyError: no ArmLab."""
-    with open(_port_file(), encoding="utf-8") as f:
-        info = json.load(f)
+    info = _read_port_file()
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         sock.settimeout(connect_s)
@@ -53,9 +64,8 @@ def _ask(what, connect_s, answer_s):
 def available():
     """The virtual arms a program can open now. Quick, and never an error."""
     try:
-        with open(_port_file(), encoding="utf-8") as f:
-            if not json.load(f)["ports"]:
-                return []
+        if not _read_port_file()["ports"]:
+            return []
         sock, answer = _ask("LIST", 0.3, 0.5)     # ArmLab may have crashed and left its file
         sock.close()
         return [n for n in answer.split()[1:] if n in NAMES]
@@ -66,8 +76,7 @@ def available():
 def status():
     """(the ports that can be opened now, what to do if there are none)"""
     try:
-        with open(_port_file(), encoding="utf-8") as f:
-            paused = json.load(f).get("paused", [])
+        paused = _read_port_file().get("paused", [])
         sock, answer = _ask("LIST", 1.0, 1.0)
         sock.close()
     except Exception:

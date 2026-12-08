@@ -360,3 +360,21 @@ def test_reopening_while_another_thread_still_closes(live, monkeypatch):
     p.write(PING)
     assert len(p.read(6)) == 6
     p.close()
+
+
+def test_the_file_is_being_replaced_while_we_read_it(live, monkeypatch):
+    """Windows then says "permission denied" for a moment. The arm must not seem to be gone: a program
+    that looks for one would take a real arm instead."""
+    live.virtual()
+    real, fails = open, []
+
+    def busy(path, *a, **k):
+        if str(path) == str(live.file) and len(fails) < 3:
+            fails.append(1)
+            raise PermissionError(13, "Permission denied")
+        return real(path, *a, **k)
+    monkeypatch.setattr(_serial, "open", busy, raising=False)
+    for use in (_serial.available, lambda: _serial.status()[0],
+                lambda: [Serial("ARMLAB", 1_000_000).close() or "ARMLAB"]):
+        fails.clear()
+        assert use() == ["ARMLAB"] and len(fails) == 3

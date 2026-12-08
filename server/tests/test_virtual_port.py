@@ -60,7 +60,12 @@ class Live(Rig):
         return self.do(cmd="virtual_arm", arm="follower", on=on, **kw)
 
     def info(self):
-        return json.loads(self.file.read_text())
+        for _ in range(50):
+            try:
+                return json.loads(self.file.read_text())
+            except PermissionError:                  # Windows, while it is being replaced
+                time.sleep(0.01)
+        raise AssertionError("the port file cannot be read")
 
     def connect(self):
         s = socket.create_connection(("127.0.0.1", self.info()["tcp"]), timeout=5)
