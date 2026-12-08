@@ -1,21 +1,23 @@
 """Updates of the desktop app (the browser version has its own, server/updater.py).
 
-The GitHub release tagged "desktop" holds desktop.json and a setup program without WebView2:
+The GitHub release tagged "desktop" holds desktop.json and the programs it names:
 
     {"build": 12, "sha": "<commit>", "name": "2026-12-08 10:00",
-     "update": {"file": "ArmLab-Update-12.exe", "size": 31000000, "sha256": "..."}}
+     "update": {"file": "ArmLab-Update-12.exe", "size": 31000000, "sha256": "..."},   Windows
+     "mac_arm64": {"file": "ArmLab-Mac-arm64-12.zip", ...}, "mac_x86_64": {...}}
 
 Only a higher build number is offered. Nothing is downloaded until the user clicks Update now;
-the file is checked, then ArmLab closes the usual way (asking about a holding arm) and the
-setup program replaces it and starts it again.
+the file is checked, then ArmLab closes the usual way (asking about a holding arm), is replaced
+(native_win.py: by the setup program, native_mac.py: by a small script) and starts again.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import os
+import platform
 import re
-import subprocess
+import sys
 import tempfile
 import threading
 import urllib.request
@@ -25,6 +27,7 @@ from server.updater import UA, Updater, tls_context
 
 BASE_URL = "https://github.com/HaiderAli3D/armlab/releases/download/desktop/"
 MAX_SIZE = 500_000_000
+KIND = f"mac_{platform.machine()}" if sys.platform == "darwin" else "update"
 
 
 def build_number(version: str | None) -> int | None:
@@ -33,12 +36,14 @@ def build_number(version: str | None) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def parse_manifest(data) -> dict:
-    """The checked manifest. Raises ValueError / KeyError / TypeError."""
-    up = data["update"]
+def parse_manifest(data, kind: str = KIND) -> dict:
+    """The checked manifest for one kind of computer. Raises ValueError / KeyError / TypeError."""
+    up = data[kind]
+    name = (r"ArmLab-Update-\d+\.exe" if kind == "update"
+            else rf"ArmLab-Mac-{re.escape(kind[4:])}-\d+\.zip")
     if not isinstance(data["build"], int) or isinstance(data["build"], bool):
         raise ValueError("build")
-    if not re.fullmatch(r"ArmLab-Update-\d+\.exe", up["file"]):
+    if not re.fullmatch(name, up["file"]):
         raise ValueError("file")
     if not re.fullmatch(r"[0-9a-f]{64}", up["sha256"]) or not 0 < up["size"] < MAX_SIZE:
         raise ValueError("sha256 / size")
@@ -54,7 +59,7 @@ def _open(url: str, timeout: float):
 
 class DesktopUpdater(Updater):
     """Same interface as Updater (used by /api/update). ``install(path)``: set by the window;
-    closes ArmLab and starts the setup program, False when the user stayed."""
+    closes ArmLab and has it replaced, False when the user stayed."""
 
     def __init__(self, root: Path, base_url: str | None = None):
         self.base = base_url or os.environ.get("ARMLAB_UPDATE_BASE") or BASE_URL
@@ -146,9 +151,3 @@ class DesktopUpdater(Updater):
             raise RuntimeError("the download is incomplete or damaged")
         return path
 
-
-def start_setup(path: Path, mutex: str) -> None:
-    """The setup program waits until this ArmLab is gone (its mutex), installs and starts it."""
-    subprocess.Popen([str(path), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/UPDATE=1",
-                      f"/MUTEX={mutex}"], cwd=str(path.parent), close_fds=True,
-                     creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)

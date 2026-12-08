@@ -151,12 +151,13 @@ function start() {
   };
 
   // Shortcuts shown in the menus (the native menu bar does not handle them itself).
+  const MAC = /^Mac/.test(navigator.platform);
   const CTRL = { o: 'import_trick', e: 'export_trick', q: 'quit', r: 'reload' };
   window.addEventListener('keydown', (e) => {
     let name = null;
-    if (e.key === 'F11') name = 'fullscreen';
+    if (e.key === 'F11' && !MAC) name = 'fullscreen';
     else if (e.key === 'F5') name = 'reload';
-    else if (e.ctrlKey && !e.altKey && !e.shiftKey) name = CTRL[e.key.toLowerCase()];
+    else if ((MAC ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey) name = CTRL[e.key.toLowerCase()];
     if (!name) return;
     e.preventDefault();
     if (!e.repeat && !box) api()?.action(name);

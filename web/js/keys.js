@@ -123,6 +123,8 @@ export function createKeys(ctx) {
   function onKeyDown(ev) {
     // Esc is the always-available stop, even while typing or with a dialog open.
     if (ev.key === 'Escape') { freeze(); dispatch('escape', ev); return; }
+    // Mac: while Cmd is down the key-up of other keys never arrives, so a held jog would go on.
+    if (ev.key === 'Meta') stopAllJog();
     if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
     if (isTyping(ev)) return;
     let key = ev.key.toLowerCase();

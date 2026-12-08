@@ -1,10 +1,11 @@
-"""The ArmLab window. The only module that touches pywebview / WinForms."""
+"""The ArmLab window (pywebview), the same on Windows and Mac. What differs is in native_win.py
+and native_mac.py."""
 from __future__ import annotations
 
-import ctypes
 import itertools
 import json
 import os
+import sys
 import threading
 import time
 import webbrowser
@@ -14,65 +15,17 @@ import webview
 from webview.menu import Menu, MenuAction, MenuSeparator
 
 from desktop.closing import CloseFlow
-from desktop.updater import start_setup
 from server import filesio
 from server import tricks as tr
+
+if sys.platform == "darwin":
+    from desktop import native_mac as native
+else:
+    from desktop import native_win as native
 
 GUIDE_URL = "https://github.com/HaiderAli3D/armlab/blob/main/docs/GUIDE.md"
 JSON_TYPES = ("ArmLab files (*.json)",)
 PAGE_S = 3.0                # a page that does not answer within this is treated as hung
-
-
-def dark_menu(strip) -> None:
-    """Paint the native menu bar in the page's colours (web/styles.css). WinForms only has a light
-    one. Windows' high contrast themes keep their own colours."""
-    from System.Drawing import ColorTranslator, Pen, Rectangle, SolidBrush
-    from System.Windows.Forms import SystemInformation, ToolStripProfessionalRenderer
-    if SystemInformation.HighContrast:
-        return
-    colour = ColorTranslator.FromHtml
-    bar, drop = SolidBrush(colour("#0b0c0e")), SolidBrush(colour("#1e1f24"))
-    hover, line = SolidBrush(colour("#34363d")), Pen(colour("#3a3c43"))
-    text = colour("#e2e4e8")
-
-    def fill(_s, e):
-        e.Graphics.FillRectangle(drop if e.ToolStrip.IsDropDown else bar, e.AffectedBounds)
-
-    def border(_s, e):
-        if e.ToolStrip.IsDropDown:
-            e.Graphics.FillRectangle(drop, e.ConnectedArea)     # a light strip under the title
-            e.Graphics.DrawRectangle(line, Rectangle(0, 0, e.ToolStrip.Width - 1,
-                                                     e.ToolStrip.Height - 1))
-        else:
-            e.Graphics.FillRectangle(bar, Rectangle(0, e.ToolStrip.Height - 2,
-                                                    e.ToolStrip.Width, 2))
-
-    def item(_s, e):
-        on = e.Item.Selected or e.Item.Pressed
-        base = drop if e.Item.IsOnDropDown else bar
-        inset = 2 if e.Item.IsOnDropDown else 0
-        e.Graphics.FillRectangle(base, Rectangle(0, 0, e.Item.Width, e.Item.Height))
-        if on:
-            e.Graphics.FillRectangle(hover, Rectangle(inset, 0, e.Item.Width - 2 * inset,
-                                                      e.Item.Height))
-
-    def separator(_s, e):
-        y = e.Item.Height // 2
-        e.Graphics.FillRectangle(drop, Rectangle(0, 0, e.Item.Width, e.Item.Height))
-        e.Graphics.DrawLine(line, 8, y, e.Item.Width - 8, y)
-
-    r = ToolStripProfessionalRenderer()
-    r.RenderToolStripBackground += fill
-    r.RenderImageMargin += fill
-    r.RenderToolStripBorder += border
-    r.RenderMenuItemBackground += item
-    r.RenderSeparator += separator
-    strip.Renderer = r
-    for top in strip.Items:
-        top.ForeColor = text
-        top.DropDown.Renderer = r
-        for it in top.DropDownItems:
-            it.ForeColor = text
 
 
 class Api:
@@ -102,7 +55,8 @@ class Desktop:
         self.approved = False           # the close flow said yes: let the window go
         self.exit_code = 0
         self.win = None
-        self._strip = None
+        self.native = native.Native(self)
+        self.gui = self.native.gui
         self._qids = itertools.count(1)
         self._answers: dict[int, list] = {}      # question id -> [event, value]
         self._page = threading.Event()
@@ -111,169 +65,57 @@ class Desktop:
         self._leave = threading.Lock()  # held by the one close() in progress, kept once leaving
         self._holds = 0                 # menus and dialogs that have the keyboard
         self._holds_lock = threading.Lock()
-        self._ending = False
-        self._log_off = False           # Windows is asking right now whether it may log off
 
     # ------------------------------------------------------------------ window
     def run(self) -> int:
         webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
+        self.native.before_window()
         self.win = webview.create_window(
             "ArmLab", f"http://localhost:{self.server.port}/?desktop=1", js_api=Api(self),
             width=1440, height=900, min_size=(960, 640), background_color="#0b0c0e",
             menu=self._menu())
-        self.win.events.before_show += self._hook
+        self.win.events.before_show += self.native.hook
         ico = next((p for p in (self.resource / "armlab.ico",
                                 self.resource / "installer" / "setup" / "armlab.ico")
                     if p.exists()), None)
-        webview.start(self._after_start, gui="edgechromium", private_mode=False,
+        if self.native.mac:
+            ico = None               # the app bundle has its own
+        webview.start(self._after_start, gui=native.GUI, private_mode=False,
                       storage_path=str(self.data / "webview"), icon=str(ico) if ico else None)
         return self.exit_code
 
     def _menu(self):
-        # "Title\tShortcut": the shortcut is shown by _hook and handled by web/js/desktop.js
+        # "Title\tShortcut": shown by the native part, handled by web/js/desktop.js
+        mac = self.native.mac
+        ctrl = "Cmd+" if mac else "Ctrl+"
+
         def item(title, name):
             return MenuAction(title, lambda: self.action(name))
-        return [
-            Menu("File", [item("Import trick...\tCtrl+O", "import_trick"),
-                          item("Export trick...\tCtrl+E", "export_trick"), MenuSeparator(),
-                          item("Back up calibration...", "backup_cal"),
-                          item("Restore calibration...", "restore_cal"), MenuSeparator(),
-                          item("Show data folder", "data_folder"), MenuSeparator(),
-                          item("Quit\tCtrl+Q", "quit")]),
-            Menu("Arm", [item("Freeze all\tEsc", "freeze")]),
-            Menu("View", [item("Full screen\tF11", "fullscreen"),
-                          item("Reload page\tF5", "reload")]),
-            Menu("Help", [item("Guide (web)", "guide"), item("Keyboard help\tF1", "keys"),
-                          MenuSeparator(), item("Check for updates", "update"),
-                          item("Show log file", "log"), item("About ArmLab", "about")]),
-        ]
-
-    def _hook(self) -> None:
-        """On the GUI thread, before the window shows."""
-        form = self.win.native
-        form.FormClosing += self._on_form_closing
-        form.browser.webview.CoreWebView2InitializationCompleted += self._on_engine
-        for c in form.Controls:
-            if c.GetType().Name == "MenuStrip":
-                self._strip = c
-                c.MenuActivate += lambda *_: self._menu_open(True)
-                c.MenuDeactivate += lambda *_: self._menu_open(False)
-                for top in c.Items:
-                    for it in top.DropDownItems:
-                        if "\t" in (it.Text or ""):
-                            it.Text, it.ShortcutKeyDisplayString = it.Text.split("\t")
-                dark_menu(c)
-        form.is_dark_theme = lambda: True        # the title bar too, also when Windows is light
-        form.update_title_bar_theme()
-        self._watch_log_off(form)
-        self._restore_bounds(form)
-
-    def _watch_log_off(self, form) -> None:
-        """CloseReason stays "WindowsShutDown" after a log-off that was cancelled, which would
-        make a later close skip the question. So look at the window message itself."""
-        c = ctypes
-        proc_t = c.WINFUNCTYPE(c.c_ssize_t, c.c_void_p, c.c_uint, c.c_size_t, c.c_ssize_t,
-                               c.c_size_t, c.c_size_t)
-        default = c.windll.comctl32.DefSubclassProc
-        default.argtypes = [c.c_void_p, c.c_uint, c.c_size_t, c.c_ssize_t]
-        default.restype = c.c_ssize_t
-
-        def proc(hwnd, msg, wp, lp, _id, _ref):
-            if msg != 0x0011:            # WM_QUERYENDSESSION
-                return default(hwnd, msg, wp, lp)
-            self._log_off = True
-            try:
-                return default(hwnd, msg, wp, lp)
-            finally:
-                self._log_off = False
-        self._proc = proc_t(proc)        # must stay alive as long as the window
-        c.windll.comctl32.SetWindowSubclass(c.c_void_p(form.Handle.ToInt64()), self._proc,
-                                            c.c_size_t(1), c.c_size_t(0))
-
-    def _on_engine(self, sender, args) -> None:
-        if not args.IsSuccess:
-            print(f"[desktop] WebView2 failed: {args.InitializationException}")
-            threading.Thread(target=self._engine_dead, daemon=True).start()
-            return
-        sender.CoreWebView2.ProcessFailed += self._on_page_failed
-
-    def gui(self, fn):
-        """Run fn on the GUI thread and return its result."""
-        from System import Action
-        form, box = self.win.native, {}
-        if not form.InvokeRequired:
-            return fn()
-
-        def go():
-            try:
-                box["value"] = fn()
-            except Exception as e:
-                box["error"] = e
-        form.Invoke(Action(go))
-        if "error" in box:
-            raise box["error"]
-        return box.get("value")
+        reload_page = item(f"Reload page\t{ctrl}R" if mac else "Reload page\tF5", "reload")
+        file = [item(f"Import trick...\t{ctrl}O", "import_trick"),
+                item(f"Export trick...\t{ctrl}E", "export_trick"), MenuSeparator(),
+                item("Back up calibration...", "backup_cal"),
+                item("Restore calibration...", "restore_cal"), MenuSeparator(),
+                item("Show data folder", "data_folder")]
+        arm = [item("Freeze all" if mac else "Freeze all\tEsc", "freeze")]
+        help_ = [item("Guide (web)", "guide"),
+                 item("Keyboard help" if mac else "Keyboard help\tF1", "keys"), MenuSeparator(),
+                 item("Check for updates", "update"), item("Show log file", "log"),
+                 item("About ArmLab", "about")]
+        if mac:          # macOS brings Quit and a View menu with full screen itself
+            return [Menu("File", file), Menu("Arm", [*arm, MenuSeparator(), reload_page]),
+                    Menu("Help", help_)]
+        return [Menu("File", [*file, MenuSeparator(), item("Quit\tCtrl+Q", "quit")]),
+                Menu("Arm", arm),
+                Menu("View", [item("Full screen\tF11", "fullscreen"), reload_page]),
+                Menu("Help", help_)]
 
     def native_box(self, text: str, ok_cancel: bool = False) -> bool:
-        """A message box that belongs to our window (never hidden behind it)."""
-        from System.Windows.Forms import (DialogResult, MessageBox, MessageBoxButtons,
-                                          MessageBoxDefaultButton, MessageBoxIcon)
-
-        def go():
-            self._front()
-            if ok_cancel:
-                return MessageBox.Show(self.win.native, text, "ArmLab", MessageBoxButtons.OKCancel,
-                                       MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2
-                                       ) == DialogResult.OK
-            MessageBox.Show(self.win.native, text, "ArmLab", MessageBoxButtons.OK,
-                            MessageBoxIcon.Information)
-            return True
         self._hold_input()
         try:
-            return bool(self.gui(go))
+            return bool(self.gui(lambda: self.native.box(text, ok_cancel)))
         finally:
             self._release_input()
-
-    def _front(self) -> None:
-        from System.Windows.Forms import FormWindowState
-        form = self.win.native
-        if form.WindowState == FormWindowState.Minimized:
-            ctypes.windll.user32.ShowWindow(ctypes.c_void_p(form.Handle.ToInt64()), 9)  # restore
-        form.Activate()
-        ctypes.windll.user32.SetForegroundWindow(ctypes.c_void_p(form.Handle.ToInt64()))
-
-    # ---- size and place
-    def _restore_bounds(self, form) -> None:
-        from System.Drawing import Rectangle
-        from System.Windows.Forms import FormStartPosition, FormWindowState, Screen
-        try:
-            s = json.loads((self.data / "window.json").read_text(encoding="utf-8"))
-            r = Rectangle(*(int(s[k]) for k in ("x", "y", "w", "h")))
-            if r.Width < 400 or r.Height < 300:
-                return
-            for scr in Screen.AllScreens:       # enough of the title bar must be reachable
-                seen = Rectangle.Intersect(scr.WorkingArea, Rectangle(r.X, r.Y, r.Width, 40))
-                if seen.Width >= 200 and seen.Height >= 20:
-                    form.StartPosition = FormStartPosition.Manual
-                    form.Bounds = r
-                    break
-            if s.get("maximized"):
-                form.WindowState = FormWindowState.Maximized
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            pass
-
-    def _save_bounds(self) -> None:
-        from System.Windows.Forms import FormWindowState
-        form = self.win.native
-        if form.is_fullscreen:
-            return
-        r = form.Bounds if form.WindowState == FormWindowState.Normal else form.RestoreBounds
-        try:
-            (self.data / "window.json").write_text(json.dumps(
-                {"x": r.X, "y": r.Y, "w": r.Width, "h": r.Height,
-                 "maximized": form.WindowState == FormWindowState.Maximized}), encoding="utf-8")
-        except OSError as e:
-            print(f"[desktop] could not save the window size: {e}")
 
     # ------------------------------------------------------------------ talking to the page
     def js(self, code: str, timeout: float = PAGE_S):
@@ -321,7 +163,7 @@ class Desktop:
         self._page.set()
 
     # ------------------------------------------------------------------ safety hooks
-    def _menu_open(self, is_open: bool) -> None:
+    def menu_open(self, is_open: bool) -> None:
         """A menu takes the keyboard, so the key-up of a held jog key never reaches the page."""
         if is_open:
             self._hold_input()
@@ -353,56 +195,35 @@ class Desktop:
         except Exception as e:
             print(f"[desktop] freeze: {e!r}")
 
-    def _on_page_failed(self, _sender, args) -> None:
-        kind = str(args.ProcessFailedKind)
-        print(f"[desktop] page process failed: {kind}")
-        if kind.startswith(("Render", "Browser")):
-            threading.Thread(target=self._page_failed, args=(kind,), daemon=True).start()
-
-    def _page_failed(self, kind: str) -> None:
+    def page_failed(self, dead: bool) -> None:
+        """On a worker thread: the page's process ended (``dead``: the whole web engine)."""
         self.freeze()                # nobody can see or stop the arm now
         now = time.monotonic()
         self._reloads = [t for t in self._reloads if now - t < 60] + [now]
-        if kind.startswith("Browser") or len(self._reloads) > 3:
-            self._engine_dead()
+        if dead or len(self._reloads) > 3:
+            self.engine_dead()
         else:
             self._reload()
 
-    def _engine_dead(self) -> None:
+    def engine_dead(self) -> None:
         self.freeze()
         self.native_box("The ArmLab page stopped working. Moving arms were stopped; an arm that "
                         "was up is still holding.\n\nClose ArmLab and start it again.")
 
     def _reload(self) -> None:
         self._page.clear()
-        self.gui(lambda: self.win.native.browser.webview.CoreWebView2.Reload())
+        self.gui(self.native.reload)
 
     # ------------------------------------------------------------------ closing
-    def _on_form_closing(self, _sender, args) -> None:
-        """GUI thread."""
-        if self.approved:
-            args.Cancel = False
-        elif self._log_off:
-            self._session_ends()         # never hold up a log-off with a question
-            args.Cancel = False
-        else:
-            args.Cancel = True
-            threading.Thread(target=self.close, name="close", daemon=True).start()
-        if not args.Cancel:
-            self._save_bounds()
+    def user_closes(self) -> None:
+        """GUI thread: the window was told to close; it stays until close() has approved."""
+        threading.Thread(target=self.close, name="close", daemon=True).start()
 
-    def _session_ends(self) -> None:
-        """Windows logs off or shuts down: stop, keep holding, finish motor writes, go. (The
-        log-off can still be cancelled by another program, so the server stops in FormClosed.)"""
+    def session_ends(self) -> None:
+        """GUI thread: log-off or shut down. Stop, keep holding, ask nothing."""
         self.lab.updater.cancel()
         if not self.lab.quiet():
-            ctypes.windll.user32.ShutdownBlockReasonCreate(
-                ctypes.c_void_p(self.win.native.Handle.ToInt64()),
-                ctypes.c_wchar_p("Finishing with the robot arm's motors"))
             self.freeze()
-        if not self._ending:
-            self._ending = True
-            self.win.native.FormClosed += lambda *_: self.server.stop(20)
 
     def close(self, purpose: str = "quit", then=None) -> bool:
         """The whole way out, on a worker thread. ``then()`` runs once the server has stopped.
@@ -439,11 +260,12 @@ class Desktop:
         return True
 
     def _install_update(self, path: Path) -> bool:
-        return self.close("update", then=lambda: start_setup(path, self.one.name))
+        ready = native.prepare_update(path)
+        return self.close("update", then=lambda: native.start_update(ready, self.one))
 
     # ---- CloseFlow's ui
     def ask(self, arms: list[dict], purpose: str) -> str:
-        self.gui(self._front)
+        self.gui(self.native.front)
         self._hold_input()
         try:
             choice = self.question("askClose", arms, purpose)
@@ -498,11 +320,9 @@ class Desktop:
         self._reload()
 
     def do_fullscreen(self):
-        self.win.toggle_fullscreen()
-        full = bool(self.win.native.is_fullscreen)
-        if self._strip is not None:
-            self.gui(lambda: setattr(self._strip, "Visible", not full))
-        if full:
+        full = not self.native.full
+        self.native.toggle_full()
+        if full and not self.native.mac:
             self.page("toast", "Press F11 to leave full screen", "info")
 
     def do_guide(self):
@@ -512,10 +332,10 @@ class Desktop:
         self.page("help")
 
     def do_log(self):
-        os.startfile(self.log)
+        self.native.open_path(self.log)
 
     def do_data_folder(self):
-        os.startfile(self.data)
+        self.native.open_path(self.data)
 
     def do_about(self):
         self.native_box(f"ArmLab desktop\nVersion {self.lab.updater.version or 'development copy'}"
@@ -607,13 +427,13 @@ class Desktop:
         elif self.update_failed:
             self._page.wait(30)
             self.native_box("ArmLab could not be updated. This is still the version you had.\n\n"
-                            "Try again later, or download ArmLab-Setup and run it.")
+                            "Try again later, or download the new version yourself.")
 
     def _show_loop(self) -> None:
         while True:
             self.one.wait_show()             # ArmLab was started a second time
             try:
-                self.gui(self._front)
+                self.gui(self.native.front)
             except Exception as e:
                 print(f"[desktop] show: {e!r}")
 

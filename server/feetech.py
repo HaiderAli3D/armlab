@@ -11,6 +11,7 @@ Thread-UNSAFE by design: only the Arm controller thread talks to the bus.
 """
 from __future__ import annotations
 
+import os
 import math
 import time
 
@@ -198,8 +199,11 @@ class FeetechBus:
 
             # Short read timeout: we always ask for exactly the bytes we still need, so reads
             # return as soon as data arrives; the timeout only bounds a missing reply.
+            # A second ArmLab must not open the same arm. Windows sees to that itself; a Mac does
+            # only when asked.
+            only = {"exclusive": True} if os.name == "posix" else {}
             self.ser = serial.Serial(self.port, self.baud, timeout=self.timeout,
-                                     write_timeout=0.1)
+                                     write_timeout=0.1, **only)
             try:  # Windows only; bigger driver buffer avoids overruns on sync_read bursts
                 self.ser.set_buffer_size(rx_size=4096, tx_size=4096)
             except Exception:
