@@ -617,6 +617,11 @@ class Arm:
             a = NORMAL_ACCEL
         return min(254, max(1, a))
 
+    def servo_info(self) -> dict:
+        """The servo settings ArmLab writes on connect (shown in the Maths tab, sent in hello)."""
+        return {"eeprom": dict(EEPROM_CONFIG), "gripper": dict(GRIPPER_EEPROM_CONFIG),
+                "accel": self._accel(), "rearm_accel": REARM_ACCEL}
+
     def max_rate(self, k: int) -> float:
         """Max speed at 100 % in raw ticks/s."""
         if k == GRIPPER:
@@ -743,7 +748,7 @@ class Arm:
                 self.volt[k] = b[6] / 10.0
                 self.temp[k] = b[7]
                 self.moving[k] = bool(b[10])
-                self.current_ma[k] = le(13) * 6.5
+                self.current_ma[k] = decode_sm(le(13), 15) * 6.5
         silent = [sid for k, sid in enumerate(self.ids) if self._miss[k] >= NO_REPLY_FAULT_CYCLES]
         if len(silent) == N:
             raise OSError("no servo is answering (power off or cable unplugged?)")
@@ -1312,6 +1317,7 @@ class Arm:
                     "load" if abs(self.load[k]) >= lwarn else
                     "range" if oor else None)
             tgt = self.cmd[k] if self.torque_on else r
+            vel = self.vel[k] / (mx - mn) * 100 if k == GRIPPER else self.vel[k] / STEPS_PER_DEG
             joints.append({
                 "id": sid,
                 "raw": r,
@@ -1324,6 +1330,7 @@ class Arm:
                 "load": None if absent else self.load[k],
                 "volt": None if absent else self.volt[k],
                 "current_ma": None if absent else round(self.current_ma[k]),
+                "vel": None if absent or r is None else round(vel, 1),
                 "moving": False if absent else self.moving[k],
                 "out_of_range": oor,
                 "warn": warn,

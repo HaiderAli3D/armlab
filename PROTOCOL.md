@@ -15,9 +15,9 @@ This is the single source of truth all ArmLab modules code against. If you need 
 - `feetech.py`
   - `class FeetechBus(port: str, baud=1_000_000, timeout=0.02)`: `open()`, `close()`, `ping(id)->bool`, `read(id, addr, size)->int|None` (raw unsigned, little-endian), `write(id, addr, value, size)`, `sync_read(ids, addr, size)->dict[id,int]` (missing ids omitted), `sync_write(addr, size, {id: value})`. Thread-UNSAFE: only the controller thread uses it.
   - `encode_sm(v, bit)->int`, `decode_sm(raw, bit)->int` (sign-magnitude).
-  - Constants `REG = {name: (addr, size)}` per the plan's register table, plus `SIGN_BITS = {"Homing_Offset": 11, "Goal_Position": 15, "Present_Position": 15, "Goal_Speed": 15, "Present_Velocity": 15, "Present_Load": 10}`.
+  - Constants `REG = {name: (addr, size)}` per the plan's register table, plus `SIGN_BITS = {"Homing_Offset": 11, "Goal_Position": 15, "Present_Position": 15, "Goal_Speed": 15, "Present_Velocity": 15, "Present_Load": 10, "Present_Current": 15}`.
   - Must raise `ValueError` on any attempt to write Torque_Enable with a value other than 0, 1, 2.
-- `sim.py`: `class SimBus` with **the same interface as FeetechBus** (open/close/ping/read/write/sync_read/sync_write), simulating 6 STS3215 servos: EEPROM limits/offsets seeded with the real arm's values (below), torque, goal tracking at Goal_Speed (steps/s, 0 = fast ~3000 steps/s), clamping goal to Min/Max limits like firmware, temperature ~30C, voltage 122, load proportional to motion. When torque is 0 the sim position stays put (tests can call `sim.push(id, raw)` to simulate hand movement).
+- `sim.py`: `class SimBus` with **the same interface as FeetechBus** (open/close/ping/read/write/sync_read/sync_write), simulating 6 STS3215 servos: EEPROM limits/offsets seeded with the real arm's values (below), torque, goal tracking at Goal_Speed (steps/s, 0 = fast ~3000 steps/s), clamping goal to Min/Max limits like firmware, temperature ~30C, voltage 122, load from motion plus, on joints 2-4 with torque on, what it takes to hold the arm up (`GRAVITY`, fitted to the URDF masses), and the matching current; the sum stays at or below 45 %, under `load_warn_pct`. When torque is 0 the sim position stays put (tests can call `sim.push(id, raw)` to simulate hand movement).
   - Seed (id: pos, min, max, homing_offset_raw): 1:(1963,569,3253,3853) 2:(843,1374,3118,2763) 3:(3066,874,3051,1302) 4:(2894,1745,3211,1528) 5:(1119,0,4095,194) 6:(1578,1532,3022,4094)
 - `arm.py`: `class Arm(bus, config: dict)`
   - `start()` (spawns the loop thread at loop_hz), `stop()`.
@@ -32,19 +32,19 @@ This is the single source of truth all ArmLab modules code against. If you need 
 
 ## WebSocket protocol (`/ws`, JSON text frames)
 ### Server -> client
-- `{"type":"hello","config":{...config.json...},"tricks":[trick...],"calibration":[cal...],"sim":bool,"port":"COM15"}` on connect (plus the leader fields in "Leader arm"; `calibration` and `port` stay the FOLLOWER's). The server also re-sends `hello` to every client after `swap_arms` and after a leader appears/disappears.
+- `{"type":"hello","config":{...config.json...},"tricks":[trick...],"calibration":[cal...],"sim":bool,"port":"COM15"}` on connect (plus the leader fields in "Leader arm"; `calibration` and `port` stay the FOLLOWER's). `servo` = the settings ArmLab writes to the follower's servos: `{"eeprom": {...}, "gripper": {...}, "accel": 120, "rearm_accel": 10}` (register names as keys, raw register values). The server also re-sends `hello` to every client after `swap_arms` and after a leader appears/disappears.
 - `{"type":"state", ...}` at broadcast_hz:
 ```json
 {"type":"state","t":12.34,"state":"HOLDING","torque":true,"speed_pct":100,
  "port":"COM15","sim":false,
  "joints":[{"id":1,"raw":1963,"pos":4.6,"target":4.6,"goal_raw":1963,
             "min":569,"max":3253,"soft_min":649,"soft_max":3172,"offset":-1805,
-            "temp":28,"load":0.0,"volt":12.2,"current_ma":0,"moving":false,
+            "temp":28,"load":0.0,"volt":12.2,"current_ma":0,"vel":0.0,"moving":false,
             "out_of_range":false,"warn":null}],
  "playing":null, "alerts":[], "rearm_preview":null,
  "teleop":null, "leader":{...see "Leader arm"...}}
 ```
-  - `pos`/`target` in user units; `load` in % (signed); `warn` one of null|"load"|"range"|"comm" ("comm": the servo stopped answering; its `raw`/`pos` are null; a servo silent ~0.3 s faults the arm); `playing` = `{"name":..., "progress":0..1}` or null; `alerts` = list of short strings for the most recent safety stops (load, only when `load_autofreeze` is on). `temp` is informational only: there is no over-temperature handling (the servo firmware has its own ~70 C cutoff). `rearm_preview` is always null now (kept for compatibility). Extra fields: `damping`, `rearming`, `fault`.
+  - `pos`/`target` in user units; `load` in % (signed; the servo's PWM duty, not a torque); `current_ma` signed motor current; `vel` in deg/s (gripper: %/s), same sign as `pos`, null while the servo is silent; `warn` one of null|"load"|"range"|"comm" ("comm": the servo stopped answering; its `raw`/`pos` are null; a servo silent ~0.3 s faults the arm); `playing` = `{"name":..., "progress":0..1}` or null; `alerts` = list of short strings for the most recent safety stops (load, only when `load_autofreeze` is on). `temp` is informational only: there is no over-temperature handling (the servo firmware has its own ~70 C cutoff). `rearm_preview` is always null now (kept for compatibility). Extra fields: `damping`, `rearming`, `fault`.
 - `{"type":"event","kind":"freeze|relax|armed|fault|trick_done|limit|alarm|cal_step|saved|teleop|leader","msg":"...", "data":{...}}` (`teleop`/`leader`: see "Leader arm"; `cal_step` and `saved` from the wizard carry `data.arm`).
 - `{"type":"reply","req":<id>,"ok":bool,"data":{...},"error":"..."}` for commands that carry `"req"`.
 
