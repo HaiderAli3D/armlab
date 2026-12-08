@@ -1,0 +1,304 @@
+// maths.js - the Maths tab: live torque, power, pose, Jacobian, IK and specs of the selected follower.
+//
+// This file turns state frames into one object of numbers (derive), keeps the power history, and runs
+// the topic row and the layers drawn on the 3D arm (twin-maths.js). The cards are in maths-topics.js.
+// The maths itself is in kinematics.js and servo-model.js.
+//
+// Nothing here moves the arm. The IK settings change how the blue handle solves (until the page is
+// reloaded); a test target only moves the see-through arm.
+
+import { h } from './icons.js';
+import { fk, gravityTorque, jacobian, manipulability, parseUrdf, pointing, poseToRad, IK_DEFAULTS } from './kinematics.js';
+import { isLive, readArm, readJoint, stallNm } from './servo-model.js';
+import { TOPICS } from './maths-topics.js';
+
+const URDF_URL = './vendor/so101/so101_new_calib.urdf';
+const TOPIC_KEY = 'armlab.mathsTopic';
+const PAINT_MS = 95;          // numbers change about 10 times a second: faster cannot be read
+const SMOOTH_S = 0.25;        // measured values are averaged over about this long
+const HISTORY_MS = 61000;
+const GONE_MS = 1000;         // no frame for this long: the server is not answering
+const PAUSED_MS = 500;        // frames come, but the arm's clock stands still (motor check, saving)
+const DEG = Math.PI / 180;
+
+const LAYERS = [
+  ['axes', 'Axes', 'The line each motor turns around'],
+  ['ellipsoid', 'Ellipsoid', 'How easily the tip can move each way'],
+  ['mass', 'Mass', 'Where the weight sits'],
+  ['strain', 'Strain', 'Motors glow as they work harder'],
+];
+
+const STATUS = {
+  live: ['Live', 'Measured values come from the arm, about 30 times a second.'],
+  sim: ['Simulated', 'The simulator makes these readings up. They act like a real arm but are not measured.'],
+  paused: ['Paused', 'The arm is busy with its motors. Readings carry on in a moment.'],
+  model: ['Model only', 'No follower arm plugged in. The sums use the folded rest pose; measured values show as --.'],
+  none: ['No readings', 'The arm is not answering, so measured values are hidden. The sums use its last known pose.'],
+  offline: ['Offline', 'Not connected to the ArmLab server.'],
+};
+
+export default async function init(ctx) {
+  const mount = ctx.ui.mount.maths;
+  const res = await fetch(URDF_URL);
+  if (!res.ok) throw new Error(`arm model: HTTP ${res.status}`);
+  const urdf = await res.text();
+
+  // ---------------- shared with the topic views ----------------
+  const m = {
+    ctx,
+    model: null,
+    load: 0,                  // kg in the gripper, pretend
+    ik: null,                 // last solve: { target, seed, result, base (with default settings) | null }
+    history: [],              // { at: performance.now(), w: watts | null }
+    energyJ: 0,
+    best: 0,                  // best freedom to move since the page opened, %
+    name: (i) => ctx.config.joints?.[i]?.nick || `Joint ${i + 1}`,
+    color: (i) => ctx.config.joints?.[i]?.color || '#888888',
+    derive, paint, syncOverlay,
+  };
+
+  // ---------------- readings ----------------
+  let smooth = Array(6).fill(null);
+  let vel = Array(6).fill(null);
+  let lastFrame = -1e9, lastTick = -1e9, lastT = null, prevW = null;
+
+  function sample(st, dt) {
+    const live = isLive(st);
+    const k = dt > 0 && dt < 1 ? 1 - Math.exp(-dt / SMOOTH_S) : 1;
+    const raw = Array.from({ length: 6 }, (_, i) => (live ? readJoint(st.joints?.[i]) : null));
+    smooth = raw.map((r, i) => {
+      const s = smooth[i];
+      if (!r || !s) return r;
+      const mix = (a) => s[a] + (r[a] - s[a]) * k;
+      return { ...r, torque: mix('torque'), amps: mix('amps'), watts: mix('watts') };
+    });
+    vel = raw.map((r, i) => (r ? st.joints[i].vel ?? null : null));
+    const w = readArm(raw)?.watts ?? null;
+    if (w != null && prevW != null && dt > 0 && dt <= PAUSED_MS / 1000) m.energyJ += (w + prevW) / 2 * dt;
+    prevW = w;
+    const now = performance.now(), last = m.history[m.history.length - 1];
+    if (!last || now - last.at >= PAINT_MS || (last.w == null) !== (w == null)) {
+      m.history.push({ at: now, w: readArm(smooth)?.watts ?? null });
+      while (m.history.length && now - m.history[0].at > HISTORY_MS) m.history.shift();
+    }
+  }
+  function gap() {
+    smooth = Array(6).fill(null); vel = Array(6).fill(null);
+    prevW = null; lastT = null;
+    if (m.history.length) m.history.push({ at: performance.now(), w: null });
+  }
+  function reset() {          // another arm: its history starts from nothing
+    gap();
+    m.history.length = 0;
+    m.energyJ = 0;
+    m.best = 0;
+    m.ik = null;
+    stopPreview();
+  }
+
+  function status(st) {
+    if (!ctx.ws.connected) return 'offline';
+    const now = performance.now();
+    if (!st || now - lastFrame > GONE_MS) return 'none';
+    if (st.state === 'ABSENT') return 'model';
+    if (!isLive(st)) return 'none';
+    if (now - lastTick > PAUSED_MS) return 'paused';
+    return st.sim ? 'sim' : 'live';
+  }
+
+  /** Everything the cards show, from the pose the 3D arm is in and the latest readings. */
+  function derive() {
+    const st = ctx.store.state;
+    const kind = status(st);
+    const on = kind === 'live' || kind === 'sim' || kind === 'paused';
+    const kg = topic === 'torque' ? m.load : 0;      // the pretend load belongs to the Torque topic
+    const q = poseToRad(m.model, ctx.twin.pose);
+    const f = fk(m.model, q);
+    const J = jacobian(f);
+    const man = manipulability(J);
+    if (on) m.best = Math.max(m.best, man.pct);
+    const readings = on ? smooth : Array(6).fill(null);
+    const own = gravityTorque(f);
+    const tau = gravityTorque(f, kg);
+    const stall = tau.map((_, i) => stallNm(i, readings[i]?.volt));
+    const share = tau.map((t, i) => Math.max(Math.abs(t), readings[i]?.torque || 0) / stall[i]);
+    const speeds = on ? vel : Array(6).fill(null);
+    const qd = speeds.slice(0, 5).map((v) => (v == null ? null : v * DEG));
+    const tipSpeed = qd.includes(null) ? null
+      : Math.hypot(...[0, 1, 2].map((r) => qd.reduce((s, v, i) => s + J[r][i] * v, 0)));
+    return {
+      st, kind, on, q, f, J, man, point: pointing(f.tip.R), own, tau, stall, share, readings, speeds, tipSpeed,
+      arm: readArm(readings), limp: on && !st.torque, kg,
+    };
+  }
+
+  // ---------------- page ----------------
+  let topic = 'torque';
+  try { const t = localStorage.getItem(TOPIC_KEY); if (TOPICS.some((x) => x.id === t)) topic = t; } catch { /* ignore */ }
+  const layers = Object.fromEntries(TOPICS.map((t) => [t.id, new Set(t.layers)]));   // per topic, for this visit
+  let views = {};
+  const open = () => ctx.ui.tab === 'maths';
+
+  const topicBtns = new Map(TOPICS.map((t) => [t.id, h('button.m-seg-btn', { type: 'button', onclick: () => selectTopic(t.id) }, t.name)]));
+  const chipBtns = new Map(LAYERS.map(([id, name, tip]) => [id, h('button.m-mth-chip', {
+    type: 'button', title: tip,
+    onclick: () => { const s = layers[topic]; if (!s.delete(id)) s.add(id); syncOverlay(); },
+  }, name)]));
+  const pillText = h('span');
+  const pill = h('div.m-mth-pill', {}, h('i'), pillText);
+  const chips = h('div.m-mth-chips', { role: 'group', 'aria-label': 'Show on arm' }, h('span.m-mth-chips-lab', { 'aria-hidden': 'true' }, 'Show on arm'), ...chipBtns.values());
+  const view = h('div.m-mth-view');
+  mount.append(h('div.m-mth', {},
+    h('div.m-mth-top', {}, h('div.m-seg', { role: 'group', 'aria-label': 'Topic' }, ...topicBtns.values()), pill, chips),
+    view));
+
+  function build() {          // on every hello: names, colours and settings can have changed
+    const dirs = (ctx.config.joints || []).map((j) => j.dir);
+    m.model = parseUrdf(urdf, dirs);
+    views = Object.fromEntries(TOPICS.map((t) => [t.id, t.view(m)]));
+    selectTopic(topic, false);
+  }
+
+  function selectTopic(id, save = true) {
+    if (topic !== id) views[topic]?.hide?.();
+    topic = id;
+    if (save) { try { localStorage.setItem(TOPIC_KEY, id); } catch { /* ignore */ } }
+    for (const [k, b] of topicBtns) b.setAttribute('aria-pressed', String(k === id));
+    view.replaceChildren(views[id].el);
+    view.scrollTop = 0;
+    stopPreview();
+    if (id !== 'ik') m.ik = null;
+    listenIk();
+    syncOverlay();
+    paint();
+  }
+  function stepTopic(d) {
+    if (!open()) return false;
+    const i = TOPICS.findIndex((t) => t.id === topic);
+    selectTopic(TOPICS[(i + d + TOPICS.length) % TOPICS.length].id);
+    return true;
+  }
+  ctx.keys.onKey('[', () => stepTopic(-1));
+  ctx.keys.onKey(']', () => stepTopic(1));
+
+  let lastPaint = 0, raf = 0;
+  function paint() {
+    lastPaint = performance.now();
+    if (!open() || !m.model) return;
+    const d = derive();
+    const [word, tip] = STATUS[d.kind];
+    if (pill.dataset.kind !== d.kind) { pill.dataset.kind = d.kind; pillText.textContent = word; pill.title = tip; }
+    views[topic].render(d);
+    paintStrain(d);
+  }
+  function schedule() {
+    if (!open() || raf || performance.now() - lastPaint < PAINT_MS) return;
+    raf = requestAnimationFrame(() => { raf = 0; paint(); });
+  }
+
+  // ---------------- on the 3D arm ----------------
+  // Loaded on its own: if it fails, the numbers still work.
+  let overlay = null, heat = null;
+  try {
+    const mod = await import('./twin-maths.js');
+    const ov = mod.createMathsOverlay();
+    if (ctx.twin.addOverlay(ov)) { overlay = ov; heat = mod.heat; } else ov.dispose();
+  } catch (err) { console.error('[maths] 3D layers failed', err); }
+  if (!overlay) chips.replaceChildren(h('span.m-mth-chips-lab', {}, '3D view unavailable'));
+
+  function syncOverlay() {
+    const on = layers[topic];
+    for (const [id, b] of chipBtns) b.setAttribute('aria-pressed', String(on.has(id)));
+    if (!overlay) return;
+    overlay.group.visible = open() && !!m.model;
+    if (!overlay.group.visible) { ctx.twin.setServoGlow(null); return; }
+    const d = derive();
+    overlay.set({
+      model: m.model, colors: [0, 1, 2, 3, 4, 5].map(m.color), layers: on, selected: ctx.keys.selected,
+      tip: topic === 'jacobian', load: d.kg, strain: d.share,
+      ik: topic === 'ik' && m.ik ? { trace: m.ik.result.trace, target: m.ik.target } : null,
+    });
+    paintStrain(d);
+  }
+  function paintStrain(d) {
+    if (!overlay) return;
+    const on = layers[topic].has('strain');
+    if (on) overlay.set({ strain: d.share });
+    ctx.twin.setServoGlow(on ? d.share.map(heat) : null);
+  }
+
+  // ---------------- IK: the handle and test targets ----------------
+  let stopGhost = null, offIk = null;
+  function stopPreview() { const s = stopGhost; stopGhost = null; s?.(); }
+  /** Show a solve on the see-through arm: its steps one by one (replay) or just where it ends. */
+  m.previewSolve = (result, seed, replay) => {
+    stopPreview();
+    const kf = (q, t) => ({ pose: [...q, seed[4]], grip: seed[5], t });
+    const end = result.q;
+    const full = [...end, seed[4], seed[5]];
+    if (replay && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const steps = result.trace.slice(1), every = Math.ceil(steps.length / 12);
+      const frames = steps.filter((_, i) => i % every === 0).map((s) => kf(s.q, 0.1));
+      stopGhost = ctx.twin.previewKeyframes([...frames, kf(end, 0.1), kf(end, 3)], seed);
+    } else stopGhost = ctx.twin.previewKeyframes([kf(end, 1)], full);
+  };
+  m.ikTuned = () => Object.entries(ctx.twin.ikParams).some(([k, v]) => v !== IK_DEFAULTS[k]);
+  /** Solve for a target and show the result. mode: 'replay' | 'hold' | 'drag' (the drag has the ghost). */
+  m.solve = (target, seed, mode, done = null) => {
+    const result = done || ctx.twin.ikSolve(target, seed);
+    if (!result) return;
+    m.ik = { target, seed, result, base: m.ikTuned() ? ctx.twin.ikSolve(target, seed, IK_DEFAULTS) : null };
+    if (mode !== 'drag') m.previewSolve(result, seed, mode === 'replay');
+    syncOverlay();
+    paint();
+  };
+  m.clearIk = () => { stopPreview(); m.ik = null; syncOverlay(); paint(); };
+  function listenIk() {       // the solver only records its steps while somebody listens
+    const want = open() && topic === 'ik';
+    if (want && !offIk) {
+      offIk = ctx.twin.onIk((r) => {
+        stopPreview();
+        const pose = ctx.twin.pose;
+        m.solve(r.target, [...r.trace[0].q, pose[4], pose[5]], 'drag', r);
+      });
+    } else if (!want && offIk) { offIk(); offIk = null; }
+  }
+
+  // ---------------- events ----------------
+  ctx.store.on('state', (st) => {
+    lastFrame = performance.now();
+    if (st.t !== lastT) {
+      const dt = lastT == null ? 0 : st.t - lastT;
+      lastT = st.t;
+      lastTick = lastFrame;
+      sample(st, dt);
+    }
+    if (st.cal && stopGhost) m.clearIk();     // Calibrate shows its own pose on the see-through arm
+    schedule();
+  });
+  ctx.store.on('pair', () => { reset(); syncOverlay(); paint(); });
+  ctx.store.on('connection', (up) => { if (!up) { gap(); stopPreview(); paint(); } });
+  let serial = ctx.store.hello?.follower?.usb_serial;
+  ctx.store.on('hello', (msg) => {
+    const s = msg.follower?.usb_serial;
+    if (s !== serial) { serial = s; reset(); }
+    build();
+  });
+  ctx.keys.onSelect(() => { syncOverlay(); paint(); });
+
+  let timer = 0, wasOpen = false;
+  function onTab() {
+    const now = open();
+    listenIk();
+    if (!now) { stopPreview(); m.ik = null; }
+    syncOverlay();
+    clearInterval(timer);
+    if (now) timer = setInterval(() => { if (performance.now() - lastPaint > 400) paint(); }, 500);   // notices missing frames
+    if (wasOpen && !now && m.ikTuned()) ctx.ui.toast('The blue handle still uses your IK settings', 'info');
+    wasOpen = now;
+    paint();
+  }
+  ctx.ui.onTab(onTab);
+  build();
+  onTab();
+}

@@ -6,7 +6,7 @@
    translucent fills (never a second blurred layer), hairlines, accent blue for focus/selection,
    status colours only for status, critically damped motion (no bounce). */
 
-.m-drive, .m-tricks, .m-teach, .m-cal, .m-mot {
+.m-drive, .m-tricks, .m-teach, .m-cal, .m-mot, .m-mth {
   --m-bg: var(--bg-2, #121316);
   --m-panel: var(--panel, #17181b);
   --m-raise: var(--panel-2, #1d1e22);
@@ -37,7 +37,7 @@
    already contain absolutely placed children. Overriding that with position:relative made the
    panel grow to its content, so at 1366x768 the lower rows were cut off and could not scroll. */
 .m-drive:not(.panel), .m-tricks:not(.panel), .m-teach:not(.panel), .m-cal:not(.panel), .m-mot:not(.panel) { position: relative; }
-.m-drive *, .m-tricks *, .m-teach *, .m-cal *, .m-mot * { box-sizing: border-box; }
+.m-drive *, .m-tricks *, .m-teach *, .m-cal *, .m-mot *, .m-mth * { box-sizing: border-box; }
 
 /* ---------- shared atoms ---------- */
 .m-sec {
