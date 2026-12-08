@@ -177,7 +177,7 @@ The safest is to switch its 12 V power off. Otherwise:
 | Errors | It never overloads, overheats or loses a message |
 | Motors off | Shoulder, elbow and wrist sink slowly to the rest pose. A real arm drops |
 | Motors on | A joint goes to the last goal it was sent while it was off. This was not checked on a real motor, so send the present position first, as the examples do |
-| Timing | Speed and acceleration are close, not exact |
+| Timing | Speed and acceleration are close, not exact. Pause between commands (`time.sleep(0.02)`): on a slow computer the arm can fall behind a program that writes non-stop |
 | Calibrating by hand | Not possible, because nobody can move a limp virtual arm. It keeps a calibration your program writes |
 | Motor modes | Only position mode moves. Speed, PWM and step mode keep still |
 | Leader arm | Programs can only use the follower |

@@ -249,8 +249,7 @@ def make_serial(Base):
             for i in range(0, len(data), 0xFFFF):
                 self._armlab_frame(b"D", data[i:i + 0xFFFF], self._write_timeout)
             # A real port's write() takes as long as the line does. Without that a program that only
-            # writes would be seconds ahead of the arm. (Small socket buffers are no way to do this: on a
-            # Mac they hold messages back for 0.2-0.3 s now and then.)
+            # writes would be seconds ahead of the arm.
             now = time.perf_counter()
             self._armlab_free = max(self._armlab_free, now) + len(data) * 10.0 / self._baudrate
             if self._armlab_free - now > 0.001:
