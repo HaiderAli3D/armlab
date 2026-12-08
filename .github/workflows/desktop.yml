@@ -1,6 +1,6 @@
-name: Desktop app (Windows)
+name: Desktop app
 
-# Every push: tests and a test build (download it from the run's artifacts).
+# Every push: tests and test builds for Windows and Mac (download it from the run's artifacts).
 # Publishing to users happens only when this workflow is started by hand on main with
 # "publish" ticked:  gh workflow run desktop.yml --ref main -f publish=true
 # It fills the release "desktop". The browser version's release "latest" is never touched.
@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  windows:
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
@@ -36,9 +36,14 @@ jobs:
           python -m venv ..\build-env
           ..\build-env\Scripts\python -m pip install -r packaging/requirements.txt
           ..\build-env\Scripts\python packaging/build_desktop.py --build ${{ github.run_number }}
+      - name: Check the window (closing, crash, log-off)
+        run: |
+          ..\build-env\Scripts\python packaging/check_window.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ..\build-env\Scripts\python packaging/check_window.py logoff
       - uses: actions/upload-artifact@v4
         with:
-          name: ArmLab-Desktop
+          name: ArmLab-Windows
           path: |
             dist/ArmLab-Setup.exe
             dist/ArmLab-Setup-Offline.exe
@@ -47,9 +52,46 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-15, arch: arm64}
+          - {os: macos-15-intel, arch: x86_64}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tests
+        run: |
+          pip install -r requirements.txt
+          python -m pytest server/tests -q
+      - name: Build (includes a start of the packaged app)
+        run: |
+          python -m venv ../build-env
+          ../build-env/bin/python -m pip install -r packaging/requirements-mac.txt
+          ../build-env/bin/python packaging/build_desktop.py --build ${{ github.run_number }}
+      - name: Check the window (closing, crash, log-out)
+        run: |
+          ../build-env/bin/python packaging/check_window.py
+          ../build-env/bin/python packaging/check_window.py logoff
+      - name: Check that the app updates itself
+        run: ../build-env/bin/python packaging/check_mac_update.py dist/ArmLab-Mac-${{ matrix.arch }}-${{ github.run_number }}.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ArmLab-Mac-${{ matrix.arch }}
+          path: |
+            dist/ArmLab-Mac-*
+            dist/desktop-mac_*.json
+          if-no-files-found: error
+          retention-days: 14
+
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
-    needs: build
+    needs: [windows, mac]
     runs-on: ubuntu-latest
     concurrency: desktop-release
     permissions:
@@ -60,10 +102,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: ArmLab-Desktop
+          pattern: ArmLab-*
+          merge-multiple: true
       - name: Publish as the "desktop" release
         run: |
           set -euo pipefail
+          jq -s add desktop.json desktop-mac_*.json > all.json && mv all.json desktop.json
           new="$(jq -r .build desktop.json)"
           if gh release view desktop >/dev/null 2>&1; then
             names="$(gh release view desktop --json assets --jq '.assets[].name')"
@@ -77,14 +121,20 @@ jobs:
             if [ "$new" -le "$old" ]; then echo "Build $new is not newer than $old"; exit 1; fi
           else
             gh release create desktop --prerelease --target "$GITHUB_SHA" \
-              --title "ArmLab Desktop for Windows (trial)" --notes "Preparing."
+              --title "ArmLab Desktop (trial)" --notes "Preparing."
           fi
           # desktop.json last: it is what installed copies look at
-          gh release upload desktop "ArmLab-Update-$new.exe" ArmLab-Setup.exe ArmLab-Setup-Offline.exe --clobber
+          gh release upload desktop "ArmLab-Update-$new.exe" ArmLab-Setup.exe ArmLab-Setup-Offline.exe \
+            ArmLab-Mac-*-"$new".zip ArmLab-Mac-*.dmg --clobber
           gh release upload desktop desktop.json --clobber
           gh release edit desktop --prerelease --notes "Build $new ($(jq -r .name desktop.json)), from commit ${GITHUB_SHA}.
 
-          Download **ArmLab-Setup.exe**. It installs next to the browser version. Use ArmLab-Setup-Offline.exe only for a laptop that has neither WebView2 (Windows 11 has it) nor internet. The ArmLab-Update files are for the app's own updates."
+          **Windows:** download ArmLab-Setup.exe. **Mac:** ArmLab-Mac-arm64.dmg (Apple chip, M1 or newer) or ArmLab-Mac-x86_64.dmg (Intel), macOS 13.3 or newer.
+
+          It installs next to the browser version. Use ArmLab-Setup-Offline.exe only for a laptop that has neither WebView2 (Windows 11 has it) nor internet. The ArmLab-Update and .zip files are for the app's own updates."
           # keep the previous update file for copies that are downloading it right now
-          gh release view desktop --json assets --jq '.assets[].name' | { grep '^ArmLab-Update-' || true; } \
-            | sort -t- -k3 -n | head -n -2 | while read -r f; do gh release delete-asset desktop "$f" --yes; done
+          names="$(gh release view desktop --json assets --jq '.assets[].name')"
+          for kind in 'ArmLab-Update' 'ArmLab-Mac-arm64' 'ArmLab-Mac-x86_64'; do
+            { grep -E "^$kind-[0-9]+\.(exe|zip)$" <<<"$names" || true; } | sort -V | head -n -2 \
+              | while read -r f; do gh release delete-asset desktop "$f" --yes; done
+          done

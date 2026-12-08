@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from desktop.updater import DesktopUpdater, build_number, parse_manifest
+from desktop.updater import KIND, DesktopUpdater, build_number, parse_manifest
 from server.updater import version_sha
 
 EXE = b"MZ" + b"x" * 200_000
@@ -27,12 +27,17 @@ def site(tmp_path):
                                           functools.partial(Quiet, directory=str(d)))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
+    def file(build):
+        return d / (f"ArmLab-Update-{build}.exe" if KIND == "update"
+                    else f"ArmLab-Mac-{KIND[4:]}-{build}.zip")
+
     def publish(build, **over):
-        (d / f"ArmLab-Update-{build}.exe").write_bytes(EXE)
-        up = {"file": f"ArmLab-Update-{build}.exe", "size": len(EXE),
+        file(build).write_bytes(EXE)
+        up = {"file": file(build).name, "size": len(EXE),
               "sha256": hashlib.sha256(EXE).hexdigest(), **over}
         (d / "desktop.json").write_text(json.dumps(
-            {"build": build, "sha": "a" * 40, "name": "2026-12-08 10:00", "update": up}))
+            {"build": build, "sha": "a" * 40, "name": "2026-12-08 10:00", KIND: up}))
+    publish.file = file
     publish.url = f"http://127.0.0.1:{srv.server_address[1]}/"
     publish.dir = d
     yield publish
@@ -89,10 +94,10 @@ def test_a_damaged_download_is_never_started(updater, site, over):
 def test_lost_connection_then_again(updater, site):
     site(6)
     updater.check()
-    (site.dir / "ArmLab-Update-6.exe").rename(site.dir / "gone")
+    site.file(6).rename(site.dir / "gone")
     updater.apply(0)
     assert wait_for(lambda: updater.status()["error"])
-    (site.dir / "gone").rename(site.dir / "ArmLab-Update-6.exe")
+    (site.dir / "gone").rename(site.file(6))
     assert updater.apply(0)["ok"] and wait_for(lambda: updater.started)
 
 
@@ -108,7 +113,7 @@ def test_staying_in_armlab_cancels_the_update(updater, site):
 def test_a_replaced_build_is_looked_up_again(updater, site):
     site(6)
     updater.check()
-    (site.dir / "ArmLab-Update-6.exe").unlink()
+    site.file(6).unlink()
     site(8)
     updater.apply(0)
     assert wait_for(lambda: updater.started == [EXE])
@@ -141,6 +146,18 @@ def test_offline_and_development_copies(updater, tmp_path, site):
 def test_a_bad_manifest_is_refused(change):
     good = {"build": 6, "sha": "a", "name": "n",
             "update": {"file": "ArmLab-Update-6.exe", "size": 1, "sha256": "0" * 64}}
-    assert parse_manifest(good)["build"] == 6
+    assert parse_manifest(good, "update")["build"] == 6
     with pytest.raises((ValueError, KeyError, TypeError)):
-        parse_manifest({**good, **change})
+        parse_manifest({**good, **change}, "update")
+
+
+def test_every_computer_gets_its_own_file():
+    def part(f):
+        return {"file": f, "size": 1, "sha256": "0" * 64}
+    m = {"build": 6, "sha": "a", "name": "n", "update": part("ArmLab-Update-6.exe"),
+         "mac_arm64": part("ArmLab-Mac-arm64-6.zip"), "mac_x86_64": part("ArmLab-Mac-arm64-6.zip")}
+    assert parse_manifest(m, "mac_arm64")["file"] == "ArmLab-Mac-arm64-6.zip"
+    with pytest.raises(ValueError):
+        parse_manifest(m, "mac_x86_64")          # the other Mac's file
+    with pytest.raises(KeyError):
+        parse_manifest(m, "mac_other")
