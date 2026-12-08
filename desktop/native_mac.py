@@ -234,7 +234,6 @@ class Native:
     def _on_closing(self):
         """GUI thread: the red button, Cmd+Q, the Dock menu, or the end of the session."""
         if self.d.approved:
-            self.save_bounds()
             return True
         if self._log_off():              # never hold up a log-off with a question
             self.save_bounds()

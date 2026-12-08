@@ -28,7 +28,7 @@ MAC = sys.platform == "darwin"
 from desktop import main as M  # noqa: E402
 from desktop import window as W  # noqa: E402
 
-OUT, RESULTS = sys.stdout, []
+OUT, RESULTS, DONE = sys.stdout, [], threading.Event()
 
 
 def check(name, ok, extra=""):
@@ -127,7 +127,9 @@ def scenario(d):
             "JSON.stringify({gl: !!document.createElement('canvas').getContext('webgl2'),"
             " pad: 'getGamepads' in navigator, audio: 'AudioContext' in window,"
             " canvas: document.querySelectorAll('canvas').length})") or "{}")
-        check("3D, gamepad and sound available", info and all(info.values()), info)
+        check("gamepad and sound available", info.get("pad") and info.get("audio"), info)
+        check("3D view" if info.get("gl") else "no 3D view: this computer has no WebGL",
+              bool(info.get("canvas")) == bool(info.get("gl")), info)
 
         a.arm()
         if MODE == "logoff":
@@ -229,6 +231,7 @@ def scenario(d):
         check("scenario", False, traceback.format_exc()[-300:])
         traceback.print_exc(file=OUT)
     finally:
+        DONE.set()
         threading.Thread(target=end, args=(d,), daemon=True).start()
 
 
@@ -266,5 +269,6 @@ def end(d):
 W.Desktop._after_start = scenario
 threading.Timer(300, lambda: (check("finished in time", False), finish(1))).start()
 M.main()
+check("scenario finished", DONE.wait(20))
 check("window size remembered", (DATA / "window.json").exists() or (MODE == "logoff" and MAC))
 finish(0 if RESULTS and all(RESULTS) else 1)

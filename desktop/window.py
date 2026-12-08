@@ -249,6 +249,10 @@ class Desktop:
             self.native_box("\n\n".join(problems))
         self.approved = True
         try:
+            self.gui(self.native.save_bounds)
+        except Exception as e:
+            print(f"[desktop] window size: {e!r}")
+        try:
             if then:
                 then()
         except Exception as e:
@@ -451,8 +455,11 @@ class Desktop:
             res.update(clients=len(self.lab.clients), ping=self.page("ping"),
                        arms=[p.arm.state for p in self.lab.pairs.values()],
                        tricks=len(self.lab.tricks),
-                       canvas=self.js("document.querySelectorAll('canvas').length"))
-            if not (res["ping"] is True and res["clients"] and res["tricks"] and res["canvas"]):
+                       canvas=self.js("document.querySelectorAll('canvas').length"),
+                       webgl=self.js("!!document.createElement('canvas').getContext('webgl2')"))
+            # a computer without WebGL (some build machines) runs ArmLab without the 3D view
+            if not (res["ping"] is True and res["clients"] and res["tricks"]
+                    and (res["canvas"] or res["webgl"] is False)):
                 raise RuntimeError("the page did not connect")
             if res["arms"] != ["RELAXED", "RELAXED"]:
                 raise RuntimeError("the simulated arms did not connect")

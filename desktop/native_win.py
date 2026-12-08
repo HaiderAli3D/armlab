@@ -229,8 +229,6 @@ class Native:
         else:
             args.Cancel = True
             self.d.user_closes()
-        if not args.Cancel:
-            self.save_bounds()
 
     def _session_ends(self) -> None:
         """Another program can still cancel the log-off, so the server stops in FormClosed."""
@@ -239,6 +237,7 @@ class Native:
                 ctypes.c_void_p(self.form.Handle.ToInt64()),
                 ctypes.c_wchar_p("Finishing with the robot arm's motors"))
         self.d.session_ends()
+        self.save_bounds()
         if not self._ending:
             self._ending = True
             self.form.FormClosed += lambda *_: self.d.server.stop(20)
