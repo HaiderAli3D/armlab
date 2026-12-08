@@ -1,177 +1,150 @@
 # ArmLab
 
+**Control SO-101 robot arms from your Windows or Mac computer.** Free, works offline, nothing else to install.
+
 <p align="center">
-  <a href="https://github.com/HaiderAli3D/armlab/releases/latest"><img src="https://img.shields.io/badge/Download_ArmLab-Windows_and_Mac-2ea44f?style=for-the-badge" alt="Download ArmLab for Windows and Mac" height="48"></a>
+  <a href="https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Setup.exe"><img src="https://img.shields.io/badge/Download-Windows-2ea44f?style=for-the-badge" alt="Download for Windows" height="44"></a>
+  <a href="https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-arm64.dmg"><img src="https://img.shields.io/badge/Download-Mac_(Apple_chip)-2ea44f?style=for-the-badge" alt="Download for Mac with Apple chip" height="44"></a>
+  <a href="https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-x86_64.dmg"><img src="https://img.shields.io/badge/Download-Mac_(Intel)-2ea44f?style=for-the-badge" alt="Download for Mac with Intel chip" height="44"></a>
 </p>
 <p align="center">
-  <b><a href="https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Setup.exe">Windows</a></b> &nbsp;·&nbsp;
-  <b><a href="https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-arm64.dmg">Mac with Apple chip (M1 or newer)</a></b> &nbsp;·&nbsp;
-  <b><a href="https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-x86_64.dmg">Mac with Intel chip</a></b>
-  <br>
-  Then follow the steps: <a href="#install-on-windows">install on Windows</a> or <a href="#install-on-a-mac">install on a Mac</a>
+  <b><a href="https://github.com/HaiderAli3D/armlab/releases/latest">All downloads (Releases page)</a></b> &nbsp;·&nbsp;
+  <a href="docs/GUIDE.md">How to use ArmLab</a>
 </p>
 
-ArmLab is a desktop app for Windows and Mac that drives SO-101 robot arms (6 Feetech STS3215 servos
-each) from one laptop, made for workshops and projector demos. It works offline, shows a live 3D twin
-of every arm, supports up to two follower/leader pairs, works out which USB board is which, and includes
-a simulator.
+<a name="download"></a>
 
-![ArmLab driving a real arm](docs/screenshots/05-live-real-arm.png)
+## Install
 
-> [!WARNING]
-> **The arm's 12 V power plug is the real emergency stop.** FREEZE (on screen, or Esc / Space) is
-> software. If anything looks wrong, pull the 12 V plug (not the USB cable) and keep it within
-> reach. An arm can keep holding after ArmLab is closed. Read the
-> [safety rules](docs/GUIDE.md#1-safety-rules-read-these-to-the-group) before every session.
-
-## Download
-
-**[Go to the download page](https://github.com/HaiderAli3D/armlab/releases/latest)**, or pick your computer here:
-
-| Your computer | Download |
-|---|---|
-| **Windows** 10 or 11 (64-bit) | **[ArmLab-Setup.exe](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Setup.exe)** |
-| **Mac with an Apple chip** (M1 or newer), macOS 13.3 or newer | **[ArmLab-Mac-arm64.dmg](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-arm64.dmg)** |
-| **Mac with an Intel chip**, macOS 13.3 or newer | **[ArmLab-Mac-x86_64.dmg](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-x86_64.dmg)** |
-
-You don't need Python or anything else. Windows and Macs show a security warning the first time, because
-ArmLab is not registered with Microsoft or Apple yet. The steps below get you past it.
+ArmLab is not registered with Microsoft or Apple yet, so your computer shows a security warning the first
+time. The steps below get you past it.
 
 ### Install on Windows
 
-1. Open the downloaded **ArmLab-Setup.exe**.
-2. If a blue box says **"Windows protected your PC"**: click **More info**, then **Run anyway**.
-3. Click through the setup. ArmLab starts at the end.
+Windows 10 or 11, 64-bit. You don't need administrator rights.
+
+1. Download **[ArmLab-Setup.exe](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Setup.exe)** and open it.
+2. If a blue box says **"Windows protected your PC"**, click **More info**, then **Run anyway**.
+3. Click through the setup and leave **Start ArmLab** ticked. ArmLab opens at the end.
 
 Next time, open **ArmLab Desktop** from the Start menu or your desktop.
 
 ### Install on a Mac
 
-**Which Mac do I have?** Apple menu > **About This Mac**. "Chip: Apple M..." means Apple chip;
-"Processor: Intel" means Intel.
+macOS 13.3 or newer.
 
-1. Open the downloaded **.dmg** file and drag **ArmLab** onto the **Applications** folder next to it.
-2. Open your **Applications** folder and double-click **ArmLab**. The first time, your Mac blocks it and says
-   it could not verify the app. **This is expected.** Click **Done** (*not* "Move to Trash").
-3. Open **System Settings** (Apple menu > System Settings).
-4. Click **Privacy & Security** in the list on the left.
-5. Scroll down to **Security**. Next to the message that **ArmLab was blocked**, click **Open Anyway**.
+1. Find out which Mac you have: Apple menu > **About This Mac**. Then download the matching file:
+   - "Chip: Apple M..." → **[ArmLab-Mac-arm64.dmg](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-arm64.dmg)**
+   - "Processor: ... Intel ..." → **[ArmLab-Mac-x86_64.dmg](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-x86_64.dmg)**
+2. Open the downloaded file and drag **ArmLab** onto the **Applications** folder next to it.
+3. Open your **Applications** folder and double-click **ArmLab**. Your Mac blocks it the first time.
+   **This is expected.** Click **Done** (on older Macs: **Cancel**), *not* "Move to Trash".
+4. Open **System Settings** > **Privacy & Security** and scroll down to **Security**.
+5. Next to the message that **ArmLab was blocked**, click **Open Anyway**.
 6. Click **Open Anyway** again and enter your Mac password (or use Touch ID). ArmLab opens.
 
 You only do this once. Next time, just open ArmLab from Applications.
 
-**No "Open Anyway" button?** It only shows for about an hour after your Mac blocked ArmLab: do step 2 again, then
-look again. If it is still missing, your school or workplace may have turned it off.
-
 ### If it doesn't work
 
-- **The app is blocked completely** (some school and work computers): use the
-  [old web version](docs/OLD-WEB-VERSION.md).
-- **Windows says WebView2 is missing and there is no internet:** use
-  [ArmLab-Setup-Offline.exe](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Setup-Offline.exe) (large).
-- **Mac without an administrator password, and more help:** [docs/DESKTOP.md](docs/DESKTOP.md).
+| Problem | What to do |
+|---|---|
+| Windows: the browser says the file "isn't commonly downloaded" | Open the browser's download list and choose to **keep** ArmLab-Setup.exe (in Edge it is behind the **...** button) |
+| Mac: no **Open Anyway** button | It only shows for about an hour after ArmLab was blocked. Do step 3 again, then look again |
+| Mac: no administrator password | See [install help](docs/DESKTOP.md#install-on-a-mac) |
+| Windows: WebView2 is missing and there is no internet | Use [ArmLab-Setup-Offline.exe](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Setup-Offline.exe) (317 MB) |
+| A school or work computer blocks the app completely | Use the [old web version](docs/OLD-WEB-VERSION.md) |
 
-**Updates:** ArmLab tells you when there is a new version. Nothing changes until you click **Update now**, and
-your calibration, tricks and arm roles are kept.
+**Updates:** ArmLab tells you when there is a new version. Click **Update now** to get it. Your calibration,
+tricks and arm settings are kept.
 
-<details>
-<summary>The old web version (console window and browser tab)</summary>
+**On the Releases page,** use the release with the green **Latest** label, *ArmLab for Windows and Mac*.
+Use the links in its table. You don't need the other files in the list, such as "Update", ".zip" and "Source code".
+The other release is the old web version.
 
-Only for computers that cannot run the app, for example a school laptop that blocks it or an older Mac.
-It has the same screens. See [the old web version](docs/OLD-WEB-VERSION.md) for how to install it, or how
-to change from it to the app.
+## What is ArmLab?
 
-</details>
+![The Drive screen: a live 3D arm in the middle, the modes on the left, the six joints on the right](docs/screenshots/drive.png)
+
+The [SO-101](https://github.com/TheRobotStudio/SO-ARM100) is a small 3D-printed robot arm with six motors.
+ArmLab finds the arm when you plug it in, shows it live in 3D, and lets you move it with the keyboard, the
+mouse, a gamepad or a second arm. It also numbers and calibrates the motors of a newly built arm.
+
+It is made for workshops, classrooms and demos, and for anyone who has built an SO-101. It has a built-in
+[simulator](docs/GUIDE.md#try-it-without-an-arm), so you can try it without an arm.
+
+> [!WARNING]
+> **The arm's power plug is the real emergency stop.** The FREEZE button is only software. If anything looks
+> wrong, pull the **12 V power plug**, not the USB cable, and keep it within reach. Read the
+> [safety rules](docs/GUIDE.md#safety-rules) before you start.
+
+## Your first five minutes
+
+New arm, never set up? [Number its motors](docs/GUIDE.md#motors) and [calibrate it](docs/GUIDE.md#calibrate) first.
+
+1. **Clear the space around the arm.** Plug in its 12 V power, then its USB cable, and open ArmLab.
+2. **Wait for the arm to appear.** The **Follower** box at the top stops saying "not plugged in".
+3. **Turn the speed down.** Set the **Speed** slider on the right to about 20 %. It starts at 100 %.
+4. **Know how to stop.** Press **Space** or **Esc**, or click the red **FREEZE** button. The arm stops and holds
+   still. If that does not work, pull the 12 V plug.
+5. **Move it.** On the **Drive** screen hold **Q** or **A** to turn the base, and let go to stop. The motors
+   switch on by themselves, and a folded arm may first move a little to get into its safe range.
+6. **Play a trick.** Open **Tricks**, point at a tile to preview it, and click it to play.
+7. **Finish.** On **Drive** click **Rest** and wait until the arm stops. Then hold it with one hand, press
+   **RELAX**, close ArmLab and unplug the power.
+
+The [guide](docs/GUIDE.md) explains every screen.
 
 ## Features
 
-- **Auto-detection:** arms are found by USB vendor ID and given the follower or leader role from a
-  remembered USB serial or by reading motor voltage (about 12 V follower, about 5 V leader).
-  Plug and unplug at any time, no restart.
-- **All arms in one 3D view:** click an arm (or its ARM A / ARM B pill) to control it; the others
-  keep moving live. FREEZE stops every arm.
-- **Direct manipulation:** jog with keyboard or gamepad, drag range bars, grab a joint in the 3D
-  view, or drag the IK handle at the gripper tip (Shift = vertical only).
-- **Tricks:** 29 built-in moves plus 27 looping idle animations and Shuffle, with live preview on
-  a ghost arm, a speed dial and gripper sync so slow grippers still finish every move.
-- **Teleop:** a leader arm drives its follower (LEADER DRIVES, or O); record takes from the
-  leader and save them as tricks.
-- **Teach mode:** pose the arm by hand, add keyframes with K, save to `tricks/user/`.
-- **Calibration wizard:** re-calibrate with automatic backups and revert, export to LeRobot JSON.
-- **Motors tab:** step-by-step wizard to number new motors (all shipped as ID 1).
-- **Maths console:** a control panel around the 3D arm with everything live at once: motor torque,
-  strain and power, the Jacobian, pose matrix and IK solver, dials, a what-if payload, tunable IK
-  settings, the equations behind them, and the maths drawn on the arm.
-- **Simulator:** `--sim` simulates both arms, including fresh motors and plug/unplug.
+### Move the arm
 
-## Run from source
+- **Keyboard, mouse or gamepad:** hold a key, drag a joint's bar, or drag the arm itself in the 3D view.
+- **Point and reach:** drag the blue ball at the gripper, and ArmLab works out how to bend the joints to get there.
+- **Leader arm:** move a second arm by hand and the first one copies it.
+- **Two pairs at once:** up to two followers and two leaders on one computer.
 
-Requires Python 3.10 or newer.
+![A leader arm driving a follower arm](docs/screenshots/leader.png)
 
-```
-pip install -r requirements.txt
-python -m server.app            # in the browser, real arms; opens http://localhost:8000
-python -m server.app --sim      # in the browser, simulator, no hardware needed
-```
+### Play and teach
 
-To run it in its own window, use Python 3.12 and install `packaging/requirements.txt` (Mac:
-`packaging/requirements-mac.txt`), then `python -m desktop.main --sim`.
+- **29 ready-made tricks,** such as Wave hello, Dance and Pick & place, each with a 3D preview.
+- **27 idle animations** that loop on their own, and **Shuffle** to mix them.
+- **Teach your own:** pose the arm by hand or record a leader arm, then save the move as a trick.
+- **Share tricks** as files with **File > Import trick** and **Export trick**.
 
-On Windows you can double-click `start.bat` instead (extra arguments are passed through, e.g.
-`start.bat --sim`). All options (`--port`, `--leader`, `--no-leader`, `--http-port`, `--host`,
-`--no-browser`, `--sim-arms`, `--sim-fresh-leader`, ...) are listed in
-[the guide](docs/GUIDE.md#3-start) and in `python -m server.app --help`.
+![The Tricks screen previewing a bow on a see-through arm](docs/screenshots/tricks.png)
 
-## Tests
+### Set up a new arm
 
-```
-python -m pytest server/tests -q
-```
+- **Finds arms by itself:** plug arms in or out at any time. ArmLab works out which is the follower and which is the leader.
+- **Motor numbering:** a step-by-step helper for new motors, which all come with the same number.
+- **Calibration:** two steps, with an automatic backup you can go back to. Exports to LeRobot.
 
-The tests only use the simulator.
+![The Motors screen showing which cable to plug in next](docs/screenshots/motors-numbering.png)
 
-## Developer notes
+### See the maths
 
-- **Desktop app:** every push to `main` runs `.github/workflows/desktop.yml`: tests and test builds for
-  Windows and Mac. It is published to users only by hand, see
-  [docs/DESKTOP.md](docs/DESKTOP.md#develop).
-- **Old web version:** every push to `main` also runs `.github/workflows/installer.yml`, which publishes
-  it straight away (release tag `latest`, a name its installed copies depend on). See
-  [docs/OLD-WEB-VERSION.md](docs/OLD-WEB-VERSION.md#how-it-is-built) for the git hook that rebuilds its
-  zip after each commit.
-- `config.json` entries `known_boards` and `board_pairs` map USB serial numbers to roles and
-  pairs, so they are specific to one computer's boards. Both versions ship a clean
-  `config.json` (taken from the commit) and keep an existing install's arm roles.
-- The frontend/backend contract is in [PROTOCOL.md](PROTOCOL.md).
+- **Live control panel:** torque, power, reach, the Jacobian and the tip matrix, also drawn on the 3D arm.
+- **Experiments:** give the gripper a pretend load, or change how the IK solver searches.
+- **Explanations:** click the small **?** on an instrument to see what it means, usually with the equation.
 
-## Repo layout
+![The Maths screen with dials, the Jacobian and the IK solver around the arm](docs/screenshots/maths.png)
 
-| Path | What it is |
+## Guides and links
+
+| I want to... | Go to |
 |---|---|
-| `server/` | Python backend: FastAPI app, arm controller, Feetech driver, port detection, simulator, tricks, calibration, motor setup, leader |
-| `desktop/`, `packaging/` | The desktop app (Windows, Mac) and how it is built ([docs/DESKTOP.md](docs/DESKTOP.md)) |
-| `server/tests/` | pytest suite (simulator only) |
-| `web/` | The screens, shown by the app's window (or a browser): 3D twin and vendor libraries are local, no internet needed |
-| `tricks/builtin.json` | Built-in tricks and idle animations; `tricks/user/` holds taught tricks |
-| `calibration/` | Calibration backups and LeRobot exports |
-| `config.json` | Boards, ports, speeds, thresholds, joint names/colours/keys, poses |
-| `installer/`, `tools/build_installer.py` | Installer of the old web version |
-| `launcher.py` | Source of an older `ArmLab.exe` launcher for the web version |
-| `start.bat` | Windows launcher for a source checkout |
-| `.githooks/post-commit` | Rebuilds the web version's zip after each commit |
-| `.github/workflows/desktop.yml` | CI: tests, builds and publishes the desktop app |
-| `.github/workflows/installer.yml` | CI: tests, builds and publishes the old web version |
-| `docs/` | Facilitator guide, desktop app, old web version, screenshots |
+| Download ArmLab | [Releases page](https://github.com/HaiderAli3D/armlab/releases/latest) |
+| Learn how to use it | [Guide](docs/GUIDE.md) |
+| Get help with installing, updating or removing it | [Install help](docs/DESKTOP.md) |
+| Run a workshop | [Workshop guide](docs/WORKSHOP.md) |
+| Use it on a computer that blocks the app | [Old web version](docs/OLD-WEB-VERSION.md) |
+| Change the code or run it from source | [Developer notes](docs/DEVELOPING.md) |
+| Report a problem | [Issues](https://github.com/HaiderAli3D/armlab/issues) |
 
-## Docs
-
-- [Desktop app](docs/DESKTOP.md): install, use, build and release.
-- [Facilitator guide](docs/GUIDE.md): safety rules, setup, arm detection, modes, keyboard map,
-  bring-up checklist, calibration and motor numbering.
-- [The old web version](docs/OLD-WEB-VERSION.md): for computers that cannot run the app.
-- [PROTOCOL.md](PROTOCOL.md): the WebSocket contract between backend and frontend.
+The screenshots use simulated arms.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Bundled three.js is MIT, see [web/vendor/three/LICENSE](web/vendor/three/LICENSE).
-
+MIT, see [LICENSE](LICENSE). The bundled three.js is also MIT, see [its license](web/vendor/three/LICENSE).
