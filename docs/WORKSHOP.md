@@ -15,13 +15,13 @@ For the person in charge of the room. How each screen works is in the [guide](GU
 3. **Plan for blocked laptops.** Some school and work laptops refuse the app. Use the
    [old web version](OLD-WEB-VERSION.md) there. It needs wifi to install.
 4. **Update your own laptop** before the workshop, not during it.
-5. **Rehearse** with the [simulator](GUIDE.md#try-it-without-an-arm). You can also
-   [rehearse numbering new motors](GUIDE.md#try-it-without-an-arm).
+5. **Rehearse** with [virtual arms](GUIDE.md#try-it-without-an-arm). You can also
+   [rehearse numbering new motors](GUIDE.md#simulator).
 
 ## Start of the day: check each arm
 
 1. Plug in the power, then USB, and open ArmLab. Check that **Follower** is not grey and does not say
-   "(sim)". Click it: the board should be listed as Follower with about 12 V. All six joint cards should show
+   "(virtual)" or "(sim)". Click it: the board should be listed as Follower with about 12 V. All six joint cards should show
    values.
 2. **Motors off:** move each joint by hand. The 3D arm must turn the same way. The gripper should read about 0 %
    closed and 100 % open. If not, [calibrate](GUIDE.md#calibrate). If a joint is mirrored in the 3D view, see

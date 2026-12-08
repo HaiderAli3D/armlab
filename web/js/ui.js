@@ -12,7 +12,7 @@
 // 3D view) selects the arm this page controls (ctx.selectPair).
 
 import { leaderOf, hasLeader, isTeleop, teleopLabel, toggleTeleop } from './leader.js';
-import { followerAbsent, boardsOf, boardNeedsAttention } from './arms.js';
+import { followerAbsent, boardsOf, boardNeedsAttention, isVirtual } from './arms.js';
 
 const TABS = ['drive', 'tricks', 'teach', 'calibrate', 'motors', 'maths'];
 const TAB_KEY = 'armlab.tab';
@@ -163,7 +163,7 @@ export function createUI(ctx) {
     const el = document.createElement('div');
     el.className = 'absent-empty';
     el.innerHTML = `<svg class="ic"><use href="#i-plug"/></svg><div><b>Plug in the follower arm</b>`
-      + `<span>${EMPTY_COPY[t]} Plug in its USB cable and 12 V power; it appears by itself.</span></div>`
+      + `<span>${EMPTY_COPY[t]} Plug in its USB cable and 12 V power; it appears by itself. No arm? Click Follower at the top and choose Virtual.</span></div>`
       + `<div class="absent-empty-actions"><button class="btn btn-small btn-ghost" data-go="motors">Motors tab</button>`
       + `<button class="btn btn-small btn-ghost" data-go="calibrate">Calibrate</button></div>`;
     el.addEventListener('click', (e) => {
@@ -245,7 +245,8 @@ export function createUI(ctx) {
     arming = true;
     armBtn.classList.add('busy');
     try {
-      await ctx.ws.request({ cmd: 'arm', confirm: true });
+      // A real arm that took over from a virtual one moves only after this click (motion_block).
+      await ctx.ws.request({ cmd: 'arm', confirm: true, unlock: !!lastState?.motion_block });
     } catch (err) {
       toast(`Arm failed: ${err.message}`, 'error');
     } finally {
@@ -398,6 +399,8 @@ export function createUI(ctx) {
     // motor power, not a fault (grey, not red).
     const lGuess = l.state === 'FAULT' && guessedBoard(st, 'leader');
     if (lGuess) [conn, label, sub] = ['absent', 'Leader?', 'no motor power'];
+    const virt = isVirtual(st, 'leader');
+    leaderChip.classList.toggle('is-virtual', virt);   // CSS adds "(virtual)" to the label
     label = label.replace(/^Leader/, `Leader${pairTag()}`);   // "Leader B" when there are two arms
     leaderChip.dataset.conn = l.state === 'LIVE' && l.sim ? 'sim' : conn;
     const uncal = !!l.uncalibrated && l.state === 'LIVE';
@@ -409,6 +412,7 @@ export function createUI(ctx) {
       : lGuess ? 'A board is plugged in but no motor answers: switch on the arm’s motor power. Click for the Arms list.'
       : l.state === 'FAULT' ? `Leader: ${l.fault || 'fault'}. Click to reconnect.`
         : l.state === 'NEEDS_SETUP' ? 'The leader motors need numbering. Click to open the Motors tab.'
+        : virt ? 'Virtual leader. Click to move it or to use the real one.'
         : `Leader arm ${l.port || ''}${l.usb_serial ? ` (USB ${l.usb_serial})` : ''}${l.uncalibrated ? ' · not calibrated' : ''}`;
     leaderChip.classList.toggle('warn', uncal);
 
@@ -482,10 +486,11 @@ export function createUI(ctx) {
   let helloInfo = null;
   function renderFollower(st) {
     if (!ctx.ws?.connected && !helloInfo) return;
-    const sim = !!(st?.sim ?? helloInfo?.sim);
+    const virt = !!(st ? st.virtual : helloInfo?.virtual);
+    const sim = virt || !!(st?.sim ?? helloInfo?.sim);
     const s = st?.state;
     const who = `Follower${pairTag()}`;   // "Follower B" when there are two arms
-    let mode; let label = sim ? `${who} (sim)` : who; let sub;
+    let mode; let label = sim && !virt ? `${who} (sim)` : who; let sub;
     const fGuess = s === 'FAULT' && guessedBoard(st, 'follower');
     if (s === 'ABSENT') { mode = 'absent'; label = who; sub = 'not plugged in'; }
     else if (fGuess) { mode = 'absent'; label = `${who}?`; sub = 'no motor power'; }
@@ -493,10 +498,12 @@ export function createUI(ctx) {
     else if (s === 'NEEDS_SETUP' || s === 'MOTOR_SETUP') { mode = 'setup'; sub = s === 'NEEDS_SETUP' ? 'motors need numbering' : 'motor setup'; }
     else { mode = sim ? 'sim' : 'up'; sub = sim ? 'virtual arm' : (st?.port || helloInfo?.port || 'SO-101'); }
     conn.dataset.conn = mode;
+    conn.classList.toggle('is-virtual', virt);
     $('connLabel').textContent = label;
     $('connPort').textContent = sub;
     conn.title = s === 'ABSENT' ? 'No follower arm plugged in. It is found by itself when you plug it in. Click for the Arms list.'
       : fGuess ? 'A board is plugged in but no motor answers: switch on the arm’s motor power. Click for the Arms list.'
+      : virt ? 'Virtual follower. Click to use the real one.'
       : `Follower arm${st?.port ? ` ${st.port}` : ''}. Click for the Arms list.`;
     const absent = s === 'ABSENT';
     document.body.classList.toggle('follower-absent', absent);
@@ -553,9 +560,10 @@ export function createUI(ctx) {
     lc.title = lMax == null ? 'Highest load' : `Highest load: ${cfg.joints?.[lJ]?.nick || `joint ${lJ + 1}`}`;
 
     // ARM button reflects torque
-    armBtn.classList.toggle('armed', !!st.torque);
-    $('armLabel').textContent = st.torque ? 'ARMED' : 'ARM';
-    armBtn.querySelector('use').setAttribute('href', st.torque ? '#i-check' : '#i-power');
+    const armed = !!st.torque && !st.motion_block;      // blocked: it waits for this very button
+    armBtn.classList.toggle('armed', armed);
+    $('armLabel').textContent = armed ? 'ARMED' : 'ARM';
+    armBtn.querySelector('use').setAttribute('href', armed ? '#i-check' : '#i-power');
 
     renderLeader(st);
 
@@ -596,6 +604,9 @@ export function createUI(ctx) {
         sum?.summary
           || 'Some motors share a number or are missing. The Motors tab fixes it step by step.', 'Open Motors',
         () => goMotors(setupArm));
+    } else if (st.motion_block) {
+      showBanner('setup', 'Real arm connected', 'It replaced the virtual arm and stays still until you click ARM.', 'ARM',
+        () => armBtn.click());
     } else if (alerts && alerts !== dismissedAlerts && st.state !== 'ABSENT') {
       showBanner('alert', 'Safety stop', alerts, 'Dismiss', () => { dismissedAlerts = alerts; hideBanner(); });
     } else {

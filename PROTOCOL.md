@@ -87,6 +87,7 @@ Optional top-level fields (added for the leader): `"interp": "cosine" | "linear"
 13. Calibration survives a crash: before the first motor write of "Set middle", `calibration/interrupted.json` records `{<usb serial>: {"backup", "role"}}`. At the next start that backup is written back as soon as the board is ready; until then torque-on, teleop and a new calibration are refused. Torque-on is also refused from "Set middle" until the wizard has ended, even if a power blip takes the arm out of CALIBRATING. The record goes when the wizard ends (done, cancel, revert, clean shutdown). Not kept in the simulator or for boards without a USB serial.
 14. If a control cycle is more than 1 s late while the arm moves (the laptop slept), the arm freezes where it is at that moment (positions are read again first). Time spent in queued commands does not count. Auto-idle then waits its full delay again.
 15. Desktop app: while it is closing, every command is refused except `freeze`, `stop`, `teleop_stop` and a zero `jog`; both followers are frozen first, and board detection and auto-reconnect pause. While a native menu or dialog is open, jogs count as zero.
+16. A real follower that replaces a virtual arm neither moves nor powers up until the user clicks ARM (`Arm.motion_block`, see "Virtual arms").
 
 ## Leader arm
 
@@ -463,6 +464,20 @@ If not all of ids 1..6 answer a normal ping, connect runs a dedicated duplicate 
 - Serial exceptions close the bus object in both controllers (`FeetechBus.close()` -> `ser = None`), so the next connect opens a new handle.
 - `Leader.mark_absent()`: after the watcher stopped a departed leader; `frame()` is None, so a follower in TELEOP holds. A newly attached leader replaces `arm.leader` of a follower still in TELEOP.
 - App: the watcher only runs when a port lister exists (`main()` real mode, or sim). `ArmLab(..., list_ports=callable, pins={port: role}, sim_arms={"follower": bool, "leader": bool}, sim_opts={...})`. Boards that left stay listed with `present: false` for 30 s. Unidentified boards are re-probed with back-off (3 s doubling to 60 s). A failed `known_boards` write to config.json is retried on the next watcher pass. While ABSENT the follower's joints carry `offset`/`temp`/`load`/`volt`/`current_ma` = null (no stale readings). In sim, roles found by voltage are kept in memory only.
+
+## Virtual arms
+
+In the normal app (not `--sim`) the follower and / or leader of a pair can be a **virtual arm**: a `SimBus` attached in the place of a real board, chosen with Real | Virtual in the Arms popover.
+
+- A virtual arm is an entry of `ArmLab.boards` with `virtual: True`, port `VIRTUAL-FOLLOWER-A` etc. and no USB serial, so its key is `PORT:...` and nothing about it is ever saved. It is made new each time it is chosen, never leaves by itself, and is gone after a restart. "Virtual" is read from the attached board (`_is_virtual(role, pair)`), never from `bus.is_sim`.
+- `{"cmd":"virtual_arm","arm":"follower"|"leader","on":bool}` (pair: the client's, or `"pair"`) -> `{"boards":[...]}`. Refused with `--sim`, with the leader turned off, during a wizard / motor setup / restore, while that arm is connecting, and, for `on`, while the real follower's motors are on ("Relax the follower first"; checked on the controller thread, in `Arm.detach(only_if_limp=True)`).
+- Choosing Virtual sets the real board **aside** (and any other unattached board of that role that is plugged in): listed, never opened. It is used again after `on: false`, `set_board_role`, a re-plug, or when another real board has replaced that virtual arm.
+- **Takeover:** a real board with a known role treats a place held by a virtual arm as free. The virtual arm is removed, and teleop, tricks and idling end with it. A board whose role is only a guess never replaces one. The `board` event then says "...plugged in: it replaces the virtual one".
+- **`Arm.motion_block`:** a real follower that replaces a virtual one (takeover, `on: false` or `set_board_role`) refuses everything that would move, power or release it for teaching (`jog`, `set_target`, `play`, `pose`, `arm`, `teleop_start`, `record_start`, `teach_start`, `idle_start`, auto-idle), also when its motors are already on: a key, stick or drag meant for the virtual arm may still be held. `freeze`, `stop`, `relax` and a zero jog always work. Only `{"cmd":"arm","unlock":true}` ends it; the page sends `unlock` from the ARM button alone, and only once it has shown the block.
+- Replacing a leader, in either direction, ends teleop before the new one is attached.
+- `{"cmd":"virtual_leader_pose","pose":[6]}` (leader user units, null = leave that joint) moves a virtual leader at 90 deg/s (`SimBus.move_by_hand`), within its limits. It has no drift. Nothing is written to a register, so L1 holds; a real leader refuses it.
+- Refused for a virtual arm: `cal_begin`, `cal_revert`, `cal_export`, `motors_scan`, `motors_setup_begin`, `motors_fix_baud`, File > Back up / Restore calibration, `swap_arms`, `set_board_role` on the virtual board. Closing never asks about one.
+- Frames: `state` and `hello` gain `"virtual": bool` (the follower); `state` gains `"motion_block": str|null`; `boards[i]` gains `"virtual"` and `"aside"` (bool), and `how` can be `"virtual"` or `"aside"`. `sim` is still the `--sim` flag; `leader.sim` is true for any simulated leader.
 
 ## Pairs (two leaders + two followers)
 

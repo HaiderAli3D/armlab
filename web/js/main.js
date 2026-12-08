@@ -12,7 +12,7 @@ import { createKeys } from './keys.js';
 import { createUI } from './ui.js';
 import { createTwin, createNullTwin } from './twin.js';
 import initJoints, { rawToUser } from './joints.js';
-import { createArmsPopover } from './arms.js';
+import { createArmsPopover, isVirtual } from './arms.js';
 
 // Fallback used until (or if never) the server's hello frame arrives. Mirrors config.json.
 const DEFAULT_CONFIG = {
@@ -401,6 +401,7 @@ function wireEvents(ctx) {
       case 'leader':
         if (ev.data?.setup) { if (ui.tab !== 'motors') { sound.bonk(0.3); ui.toast(msg || 'Leader motors need numbering', 'warn'); } break; }
         if (performance.now() - lastBoardAt < 2500 || performance.now() < (ctx.quietBoardsUntil || 0)) break;
+        if (ev.data?.connected && isVirtual(ctx.store.state, 'leader')) break;   // chosen in the Arms popover
         if (ev.data?.connected) { sound.blip(true); ui.toast(msg || 'Leader connected', 'ok'); }
         else { sound.bonk(0.3); ui.toast(msg || 'Lost contact with the leader', 'warn'); }
         break;

@@ -4,14 +4,22 @@
 // - createArmsPopover(ctx): the small "Arms" popover opened from the Follower / Leader chips.
 //   It lists the detected USB boards (port, role, how the role was found, motor voltage) with a
 //   role dropdown (Follower / Leader / Ignore -> set_board_role), a status line + quick action
-//   per arm, and, in the simulator only, plug / unplug switches for the sim boards (sim_usb).
+//   per arm with a Real | Virtual choice (virtual_arm), sliders that move a virtual leader
+//   (virtual_leader_pose), and, in the simulator only, plug / unplug switches for the sim boards.
+// - isVirtual(st, role): that arm is a virtual one chosen here (not the --sim simulator).
 // Everything tolerates an older server that sends no `boards` and no "ABSENT" state.
 
 import { h, icon } from './icons.js';
 import { leaderOf } from './leader.js';
+import { rawToUser } from './joints.js';
 
 /** The follower board is not plugged in (not an error). */
 export function followerAbsent(st) { return st?.state === 'ABSENT'; }
+
+/** A virtual arm chosen in the Arms popover ("Virtual arms" in PROTOCOL.md); false with --sim. */
+export function isVirtual(st, role) {
+  return role === 'leader' ? !!leaderOf(st).sim && !st?.sim : !!st?.virtual;
+}
 
 /** Detected boards of a state frame (or hello), present ones only. */
 export function boardsOf(src) {
@@ -21,7 +29,7 @@ export function boardsOf(src) {
 
 /** A board needs the user's eye: two boards claim one role, or no motor answered. */
 export function boardNeedsAttention(b) {
-  return b.how === 'conflict' || b.role === 'unknown' || b.how === 'unknown';
+  return !b.aside && (b.how === 'conflict' || b.role === 'unknown' || b.how === 'unknown');
 }
 
 const HOW_TEXT = {
@@ -38,6 +46,15 @@ const fmtVolt = (v) => (typeof v === 'number' && Number.isFinite(v) ? `${v.toFix
 
 export function createArmsPopover(ctx, anchors) {
   const pop = h('div.arms-pop', { id: 'armsPop', role: 'dialog', 'aria-label': 'Arms', hidden: true });
+  // Built once. Only `armsBox` and `boardsBox` are filled again by render(): the sliders between
+  // them must stay in the page, or a drag would end whenever a reading changes.
+  const armsBox = h('div.arms-arms');
+  const boardsBox = h('div');
+  const mover = createLeaderMover(ctx);
+  pop.append(
+    h('div.arms-head', {}, h('b', {}, 'Arms'), h('span.arms-muted', {}, 'found automatically'),
+      h('button.arms-x', { onclick: () => hide(), 'aria-label': 'Close', html: icon('x', 16) })),
+    armsBox, mover.el, boardsBox);
   document.body.append(pop);
   let open = false;
   let anchor = null;
@@ -72,6 +89,8 @@ export function createArmsPopover(ctx, anchors) {
 
   document.addEventListener('pointerdown', (e) => {
     if (!open) return;
+    // LEADER DRIVES is the next click after choosing a virtual leader: keep its sliders open.
+    if (!mover.el.hidden && e.target.closest?.('#leaderBtn')) return;
     if (pop.contains(e.target) || anchors.some((a) => a.contains(e.target))) return;
     hide();
   });
@@ -98,10 +117,41 @@ export function createArmsPopover(ctx, anchors) {
 
   /** A second pair exists (a board in pair B, or this page controls pair B). */
   function twoPairs() {
-    const st = ctx.store.state || ctx.store.hello;
-    return ctx.pair === 'B' || boardsOf(st).some((b) => b.pair === 'B')
-      || boardsOf(st).filter((b) => b.role === 'follower').length > 1
-      || boardsOf(st).filter((b) => b.role === 'leader').length > 1;
+    const boards = boardsOf(ctx.store.state || ctx.store.hello).filter((b) => !b.aside);
+    return ctx.pair === 'B' || boards.some((b) => b.pair === 'B')
+      || boards.filter((b) => b.role === 'follower').length > 1
+      || boards.filter((b) => b.role === 'leader').length > 1;
+  }
+
+  async function setVirtual(role, on) {
+    if (busy) return;
+    busy = true; render(true);
+    ctx.quietBoardsUntil = performance.now() + 4000;
+    try {
+      const r = await ctx.ws.request({ cmd: 'virtual_arm', arm: role, on, pair: ctx.pair || 'A' });
+      ctx.sound?.blip?.(true);
+      const real = !on && boardsOf(r).some((b) => b.role === role && b.pair === (ctx.pair || 'A'));
+      const next = on ? (role === 'leader' ? '. Move it with the sliders.' : '')
+        : !real ? '. Plug it in: it is found by itself.' : role === 'follower' ? '. Click ARM to use it.' : '';
+      ctx.ui.toast(`Using ${on ? 'a virtual' : 'the real'} ${role}${next}`, 'ok');
+    } catch (err) {
+      ctx.ui.toast(err?.message || String(err), 'warn');
+    } finally {
+      ctx.quietBoardsUntil = performance.now() + 500;   // a real arm plugged in next is news again
+      busy = false; render(true);
+    }
+  }
+
+  function kindSwitch(role, st) {
+    const virt = isVirtual(st, role);
+    const off = role === 'leader' && leaderOf(st).state === 'NONE';
+    const btn = (on, label, title) => h('button.arms-seg-btn', {
+      'aria-pressed': String(virt === on), title, disabled: busy || off || !ctx.ws.connected,
+      onclick: () => { if (virt !== on) setVirtual(role, on); },
+    }, label);
+    return h('div.arms-seg', { role: 'group', 'aria-label': `Real or virtual ${role}` },
+      btn(false, 'Real', `Use the ${role} arm on the USB cable`),
+      btn(true, 'Virtual', `Use a virtual ${role}: no hardware needed`));
   }
 
   async function simUsb(arm, plugged, pair = 'A') {
@@ -117,10 +167,10 @@ export function createArmsPopover(ctx, anchors) {
       disabled: busy || !ctx.ws.connected,
       onchange: (e) => setRole(b, e.target.value),
     },
-    ...(b.role === 'unknown' || b.how === 'conflict' ? [h('option', { value: '', selected: true, disabled: true }, b.how === 'conflict' ? `${ROLE_TEXT[b.role] || 'Unknown'}?` : 'Choose…')] : []),
-    ...['follower', 'leader', 'ignore'].map((r) => h('option', { value: r, selected: b.role === r && b.how !== 'conflict' }, r === 'ignore' ? 'Ignore' : ROLE_TEXT[r])));
+    ...(b.role === 'unknown' || b.how === 'conflict' || b.aside ? [h('option', { value: '', selected: true, disabled: true }, b.aside ? 'Not used' : b.how === 'conflict' ? `${ROLE_TEXT[b.role] || 'Unknown'}?` : 'Choose…')] : []),
+    ...['follower', 'leader', 'ignore'].map((r) => h('option', { value: r, selected: b.role === r && b.how !== 'conflict' && !b.aside }, r === 'ignore' ? 'Ignore' : ROLE_TEXT[r])));
     const volt = fmtVolt(b.volt);
-    const isArm = (b.role === 'follower' || b.role === 'leader') && b.how !== 'conflict';
+    const isArm = (b.role === 'follower' || b.role === 'leader') && b.how !== 'conflict' && !b.aside;
     const pairSel = isArm && twoPairs() ? h('select.arms-role.arms-pair', {
       'aria-label': `Pair of the board on ${b.port || 'USB'}`,
       title: 'Which pair this arm belongs to (leader A drives follower A, leader B drives follower B)',
@@ -132,7 +182,7 @@ export function createArmsPopover(ctx, anchors) {
       h('div.arms-bmain', {},
         h('div.arms-bline', {}, h('b.arms-port', {}, b.port || 'USB'), volt ? h('span.arms-volt', {}, volt) : null,
           b.usb_serial ? h('span.arms-serial', { title: 'USB serial number' }, b.usb_serial) : null),
-        h('div.arms-how', {}, b.how === 'conflict'
+        h('div.arms-how', {}, b.aside ? `Not used: virtual ${b.role} chosen` : b.how === 'conflict'
           ? `Both pairs already have a ${b.role === 'leader' ? 'leader' : 'follower'}: pick a role for this one`
           : b.role === 'unknown' ? 'No motor answered (motor power off?): pick a role'
             : HOW_TEXT[b.how] || '')),
@@ -142,7 +192,8 @@ export function createArmsPopover(ctx, anchors) {
   function armLine(which, st) {
     const isF = which === 'follower';
     const s = isF ? st?.state : leaderOf(st).state;
-    const port = isF ? st?.port : leaderOf(st).port;
+    const virt = isVirtual(st, which);
+    const port = virt ? 'virtual' : isF ? st?.port : leaderOf(st).port;
     let text; let kind = 'ok'; let btn = null;
     if (!st) { text = 'waiting for the server'; kind = 'off'; }
     else if (s === 'ABSENT') { text = 'not plugged in'; kind = 'off'; }
@@ -157,10 +208,11 @@ export function createArmsPopover(ctx, anchors) {
       btn = h('button.btn.btn-small', { onclick: () => { hide(); ctx.ui.selectTab('motors'); ctx.motors?.showArm?.(which); } }, 'Motors');
     } else {
       text = `${String(s || '').toLowerCase().replace('_', ' ')}${port ? ` · ${port}` : ''}`;
-      btn = h('button.btn.btn-small.btn-ghost', { onclick: () => { hide(); ctx.ui.selectTab('calibrate'); ctx.calApi?.showArm?.(which); } }, 'Calibrate');
+      if (!virt) btn = h('button.btn.btn-small.btn-ghost', { onclick: () => { hide(); ctx.ui.selectTab('calibrate'); ctx.calApi?.showArm?.(which); } }, 'Calibrate');
     }
     const tag = twoPairs() ? ` ${ctx.pair || 'A'}` : '';
-    return h(`div.arms-arm.is-${kind}`, {}, h('span.arms-arm-name', {}, `${isF ? 'Follower' : 'Leader'}${tag}`), h('span.arms-arm-state', {}, text), btn);
+    return h(`div.arms-arm.is-${kind}`, {}, h('span.arms-arm-name', {}, `${isF ? 'Follower' : 'Leader'}${tag}`), h('span.arms-arm-state', { title: text }, text), btn,
+      st && !st.sim ? kindSwitch(which, st) : null);
   }
 
   function simBlock(st) {
@@ -183,9 +235,11 @@ export function createArmsPopover(ctx, anchors) {
   function render(force = false) {
     if (!open) return;
     const st = ctx.store.state;
-    const boards = boardsOf(st || ctx.store.hello);
+    if (mover.update(st)) force = true;      // shown or hidden: the popover has another height
+    const boards = boardsOf(st || ctx.store.hello).filter((b) => !b.virtual);
     const sim = !!(ctx.store.hello?.sim || st?.sim);
     const sig = JSON.stringify([boards, st?.state, leaderOf(st).state, st?.port, leaderOf(st).port, leaderOf(st).fault, (st?.alerts || [])[0], busy, sim, ctx.ws.connected,
+      isVirtual(st, 'follower'), isVirtual(st, 'leader'), twoPairs(),
       sim ? (st?.boards || []).map((b) => [b.usb_serial, b.present]) : 0]);
     if (!force && sig === lastSig) return;
     lastSig = sig;
@@ -193,10 +247,8 @@ export function createArmsPopover(ctx, anchors) {
       ? h('div.arms-list', {}, ...boards.map(boardRow))
       : h('div.arms-empty', {}, h('span', { html: icon('cable', 22) }),
         h('span', {}, h('b', {}, 'No arm boards plugged in.'), ' Plug in an arm’s USB cable: it is found by itself.'));
-    pop.replaceChildren(...[
-      h('div.arms-head', {}, h('b', {}, 'Arms'), h('span.arms-muted', {}, 'found automatically'),
-        h('button.arms-x', { onclick: hide, 'aria-label': 'Close', html: icon('x', 16) })),
-      h('div.arms-arms', {}, armLine('follower', st), armLine('leader', st)),
+    armsBox.replaceChildren(armLine('follower', st), armLine('leader', st));
+    boardsBox.replaceChildren(...[
       h('div.arms-sub', {}, 'USB boards'),
       list,
       boards.length ? h('p.arms-note', {}, twoPairs()
@@ -212,4 +264,80 @@ export function createArmsPopover(ctx, anchors) {
   ctx.store?.on?.('pair', () => render(true));   // another arm selected: its status lines
 
   return { show, hide, toggle, render, get open() { return open; } };
+}
+
+const SEND_MS = 50;
+
+/** Six sliders that move a virtual leader, as a hand would move a real one. */
+function createLeaderMover(ctx) {
+  const rows = [];            // { input, out, min, max }
+  const asked = Array(6).fill(null);   // where the user wants a joint, until it has got there
+  let pose = Array(6).fill(null);      // not sent yet (null = leave that joint)
+  let timer = 0;
+  let sentAt = -1e9;
+  const list = h('div.arms-move-list');
+  const el = h('div.arms-move', { hidden: true },
+    h('div.arms-move-head', {}, h('span.arms-sub', {}, 'Move the virtual leader'),
+      h('button.btn.btn-small.btn-ghost', { onclick: () => [0, 0, 0, 0, 0, 50].forEach(ask), title: 'Every joint to the middle of its range' }, 'Centre')),
+    list);
+
+  function flush() {
+    clearTimeout(timer); timer = 0;
+    if (pose.every((v) => v == null)) return;
+    sentAt = performance.now();
+    ctx.ws.send({ cmd: 'virtual_leader_pose', pose });
+    pose = Array(6).fill(null);
+  }
+  function ask(v, i) {
+    asked[i] = v;
+    pose[i] = v;
+    paint(i, v);
+    if (!timer) timer = setTimeout(flush, Math.max(0, SEND_MS - (performance.now() - sentAt)));
+  }
+  function forget() {
+    clearTimeout(timer); timer = 0;
+    pose = Array(6).fill(null);
+    asked.fill(null);
+  }
+  function paint(i, v) {
+    const r = rows[i];
+    if (Number(r.input.value) !== v) r.input.value = v;
+    r.input.style.setProperty('--fill', `${((Number(r.input.value) - r.min) / (r.max - r.min || 1)) * 100}%`);
+  }
+  function build() {
+    list.replaceChildren(...[0, 1, 2, 3, 4, 5].map((i) => {
+      const j = ctx.config?.joints?.[i] || {};
+      const name = j.nick || j.name || `Joint ${i + 1}`;
+      const input = h('input', { type: 'range', min: 0, max: 100, step: 1, 'aria-label': `Virtual leader: ${name}`, oninput: (e) => ask(Number(e.target.value), i) });
+      const out = h('output.arms-move-out');
+      rows[i] = { input, out, min: 0, max: 100 };
+      return h('label.arms-move-row', {}, h('span.arms-move-name', {}, name), input, out);
+    }));
+  }
+
+  /** New readings. Returns true when the block was shown or hidden. */
+  function update(st) {
+    const l = leaderOf(st);
+    const show = isVirtual(st, 'leader') && l.state === 'LIVE' && ctx.ws.connected;
+    const changed = el.hidden === show;
+    if (changed) { el.hidden = !show; forget(); if (show) build(); }
+    if (!show) return changed;
+    l.joints.forEach((j, i) => {
+      const r = rows[i];
+      if (!r || typeof j.pos !== 'number') return;
+      const min = Math.round(rawToUser(i, j.min, j.min, j.max));
+      const max = Math.round(rawToUser(i, j.max, j.min, j.max));
+      if (r.min !== min || r.max !== max) { r.min = min; r.max = max; r.input.min = min; r.input.max = max; }
+      const text = `${Math.round(j.pos) || 0}${i === 5 ? '%' : '°'}`;
+      if (r.out.textContent !== text) r.out.textContent = text;
+      // The joint follows at the speed of a hand: the thumb stays where the user put it meanwhile.
+      if (asked[i] != null && pose[i] == null && Math.abs(j.pos - asked[i]) < 1.5 && !r.input.matches(':active')) asked[i] = null;
+      paint(i, asked[i] ?? Math.round(j.pos));
+    });
+    return changed;
+  }
+  ctx.store?.on?.('pair', forget);          // never to the other pair's leader
+  ctx.store?.on?.('connection', forget);
+  ctx.store?.on?.('state', (st) => { if (timer && !isVirtual(st, 'leader')) forget(); });
+  return { el, update };
 }
