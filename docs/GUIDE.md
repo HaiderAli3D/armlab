@@ -184,22 +184,22 @@ picking a pose or playing a trick arms a relaxed arm by itself.
   which writes `calibration/lerobot_so101_follower.json`. The **Re-calibrate** button opens
   the re-calibration wizard (see section 8).
 - **Motors:** check and number the servos (see section 8b).
-- **Maths:** the numbers behind the arm, live. Pick a topic:
-  - **Torque:** what gravity asks of each motor, what it measures, and how hard that is for it. Slide
-    the pretend load to see what the gripper could hold in this pose.
-  - **Power:** watts, volts, amps and energy, the last minute as a chart, and each motor's share.
-  - **Pose:** where the gripper tip is, its matrix, and every joint angle in radians.
-  - **Jacobian:** how the tip moves when each motor turns. Click a column, or press 1 to 6, to pick a
-    motor. "Freedom to move" drops when the arm is nearly stuck (a singular pose).
-  - **IK:** the settings of the search behind the blue handle. They change the real handle until you
+- **Maths:** a control panel around the arm. Everything is on screen at once and live:
+  - **Motor channels** (the joint cards on the right): drag a bar to move the joint, and see the torque
+    it needs, what it measures, its strain, power, current and temperature.
+  - **Dials** over the 3D view: power, hardest-working motor, freedom to move and reach.
+  - **Jacobian, freedom, tip position and tip matrix** on the left. Click a column, or press 1 to 5, to
+    pick a motor: its card, its axis and its arrow on the arm light up together.
+  - **Master switches:** Home / Ready / Rest, and what is drawn on the arm (axes, ellipsoid, strain glow,
+    weights). **Specs** lists the control loop, motor and arm data.
+  - **Power** of the last minute, and a **pretend load** that shows what the gripper could hold here.
+  - **IK solver:** the settings of the search behind the blue handle. They change the real handle until you
     press Reset or reload the page. Test targets only move the see-through arm.
-  - **Specs:** control loop, motor and arm data.
 
-  **How?** on a card explains the sum behind it. The **Show on arm** buttons draw the motor axes, the
-  freedom ellipsoid, the centres of mass and glowing motors on the 3D arm. Torque and power are
-  estimates from each motor's current and voltage: the motors have no torque sensor.
+  **?** on an instrument explains it, with the equation. Torque and power are estimates from each motor's
+  current and voltage: the motors have no torque sensor.
 
-  ![The Jacobian topic of the Maths tab](screenshots/11-maths-jacobian-1600.png)
+  ![The Maths console](screenshots/11-maths-console-1600.png)
 
 ## 6. Keyboard map
 
@@ -220,7 +220,6 @@ picking a pose or playing a trick arms a relaxed arm by itself.
 | − / + | Speed down / up by 10 |
 | Tab (Shift+Tab) | Next (previous) tab |
 | K | Teach: add a keyframe (also while the leader drives) |
-| [ / ] | Maths tab: previous / next topic |
 | P / L / Delete | Teach tab: play / loop on-off / delete the hovered (or last) keyframe |
 | O | LEADER DRIVES on / off |
 | M | Mute or unmute sounds |

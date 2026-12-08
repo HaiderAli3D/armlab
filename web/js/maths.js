@@ -1,32 +1,31 @@
-// maths.js - the Maths tab: live torque, power, pose, Jacobian, IK and specs of the selected follower.
+// maths.js - the Maths tab: a console around the 3D arm. Everything is on screen at once.
+//   right    the joint cards, with a motor channel added to each (torque, strain, power)
+//   left     Jacobian, freedom, tip position and matrix
+//   bottom   master switches, power, pretend load, IK solver (this is the tab's panel in the dock)
+//   middle   the arm itself, with the dials over it
 //
-// This file turns state frames into one object of numbers (derive), keeps the power history, and runs
-// the topic row and the layers drawn on the 3D arm (twin-maths.js). The cards are in maths-topics.js.
-// The maths itself is in kinematics.js and servo-model.js.
+// This file turns state frames into one object of numbers (derive), keeps the power history, places the
+// instruments (maths-modules.js) and feeds the layers drawn on the arm (twin-maths.js). The maths itself
+// is in kinematics.js and servo-model.js.
 //
-// Nothing here moves the arm. The IK settings change how the blue handle solves (until the page is
-// reloaded); a test target only moves the see-through arm.
+// The arm only moves from the pose buttons, the joint bars and the handle, the same ways as in Drive.
+// The IK settings change how the blue handle solves (until the page is reloaded); a test target only
+// moves the see-through arm.
 
 import { h } from './icons.js';
 import { fk, gravityTorque, jacobian, manipulability, parseUrdf, pointing, poseToRad, IK_DEFAULTS } from './kinematics.js';
 import { isLive, readArm, readJoint, stallNm } from './servo-model.js';
-import { TOPICS } from './maths-topics.js';
+import { DECK, LEFT, gauges, strips } from './maths-modules.js';
 
 const URDF_URL = './vendor/so101/so101_new_calib.urdf';
-const TOPIC_KEY = 'armlab.mathsTopic';
+const LAYERS_KEY = 'armlab.mathsLayers';
+const LAYERS_ON = ['axes', 'ellipsoid', 'strain'];
 const PAINT_MS = 95;          // numbers change about 10 times a second: faster cannot be read
 const SMOOTH_S = 0.25;        // measured values are averaged over about this long
 const HISTORY_MS = 61000;
 const GONE_MS = 1000;         // no frame for this long: the server is not answering
 const PAUSED_MS = 500;        // frames come, but the arm's clock stands still (motor check, saving)
 const DEG = Math.PI / 180;
-
-const LAYERS = [
-  ['axes', 'Axes', 'The line each motor turns around'],
-  ['ellipsoid', 'Ellipsoid', 'How easily the tip can move each way'],
-  ['mass', 'Mass', 'Where the weight sits'],
-  ['strain', 'Strain', 'Motors glow as they work harder'],
-];
 
 const STATUS = {
   live: ['Live', 'Measured values come from the arm, many times a second.'],
@@ -43,7 +42,7 @@ export default async function init(ctx) {
   if (!res.ok) throw new Error(`arm model: HTTP ${res.status}`);
   const urdf = await res.text();
 
-  // ---------------- shared with the topic views ----------------
+  // ---------------- shared with the instruments ----------------
   const m = {
     ctx,
     model: null,
@@ -52,9 +51,13 @@ export default async function init(ctx) {
     history: [],              // { at: performance.now(), w: watts | null }
     energyJ: 0,
     best: 0,                  // best freedom to move since the page opened, %
+    powerTop: 5,              // W, full scale of the power dial and chart
+    layers: new Set(LAYERS_ON),   // what is drawn on the arm
+    has3d: false,
+    STATUS,
     name: (i) => ctx.config.joints?.[i]?.nick || `Joint ${i + 1}`,
     color: (i) => ctx.config.joints?.[i]?.color || '#888888',
-    derive, paint, syncOverlay,
+    paint, syncOverlay,
   };
 
   // ---------------- readings ----------------
@@ -112,7 +115,6 @@ export default async function init(ctx) {
     const st = ctx.store.state;
     const kind = status(st);
     const on = kind === 'live' || kind === 'sim' || kind === 'paused';
-    const kg = topic === 'torque' ? m.load : 0;      // the pretend load belongs to the Torque topic
     const q = poseToRad(m.model, ctx.twin.pose);
     const f = fk(m.model, q);
     const J = jacobian(f);
@@ -120,7 +122,7 @@ export default async function init(ctx) {
     if (on) m.best = Math.max(m.best, man.pct);
     const readings = on ? smooth : Array(6).fill(null);
     const own = gravityTorque(f);
-    const tau = gravityTorque(f, kg);
+    const tau = gravityTorque(f, m.load);
     const stall = tau.map((_, i) => stallNm(i, readings[i]?.volt));
     const share = tau.map((t, i) => Math.max(Math.abs(t), readings[i]?.torque || 0) / stall[i]);
     const speeds = on ? vel : Array(6).fill(null);
@@ -129,67 +131,65 @@ export default async function init(ctx) {
       : Math.hypot(...[0, 1, 2].map((r) => qd.reduce((s, v, i) => s + J[r][i] * v, 0)));
     return {
       st, kind, on, q, f, J, man, point: pointing(f.tip.R), own, tau, stall, share, readings, speeds, tipSpeed,
-      arm: readArm(readings), limp: on && !st.torque, kg,
+      arm: readArm(readings), limp: on && !st.torque,
     };
   }
 
   // ---------------- page ----------------
-  let topic = 'torque';
-  try { const t = localStorage.getItem(TOPIC_KEY); if (TOPICS.some((x) => x.id === t)) topic = t; } catch { /* ignore */ }
-  const layers = Object.fromEntries(TOPICS.map((t) => [t.id, new Set(t.layers)]));   // per topic, for this visit
-  let views = {};
+  try { const l = JSON.parse(localStorage.getItem(LAYERS_KEY)); if (Array.isArray(l)) m.layers = new Set(l); } catch { /* ignore */ }
   const open = () => ctx.ui.tab === 'maths';
-
-  const topicBtns = new Map(TOPICS.map((t) => [t.id, h('button.m-seg-btn', { type: 'button', onclick: () => selectTopic(t.id) }, t.name)]));
-  const chipBtns = new Map(LAYERS.map(([id, name, tip]) => [id, h('button.m-mth-chip', {
-    type: 'button', title: tip,
-    onclick: () => { const s = layers[topic]; if (!s.delete(id)) s.add(id); syncOverlay(); },
-  }, name)]));
-  const pillText = h('span');
-  const pill = h('div.m-mth-pill', {}, h('i'), pillText);
-  const chips = h('div.m-mth-chips', { role: 'group', 'aria-label': 'Show on arm' }, h('span.m-mth-chips-lab', { 'aria-hidden': 'true' }, 'Show on arm'), ...chipBtns.values());
-  const view = h('div.m-mth-view');
-  mount.append(h('div.m-mth', {},
-    h('div.m-mth-top', {}, h('div.m-seg', { role: 'group', 'aria-label': 'Topic' }, ...topicBtns.values()), pill, chips),
-    view));
+  const app = document.getElementById('app'), rail = document.getElementById('rail');
+  const left = h('section.lab.m-mth.m-mth-left', { 'aria-label': 'Motion maths' });
+  const deck = h('div.m-mth.m-mth-deck');
+  const hud = h('div.m-mth');
+  mount.append(deck);
+  app.append(left);
+  document.getElementById('stage').append(hud);
+  let units = [], channels = null;
 
   function build() {          // on every hello: names, colours and settings can have changed
-    const dirs = (ctx.config.joints || []).map((j) => j.dir);
-    m.model = parseUrdf(urdf, dirs);
-    views = Object.fromEntries(TOPICS.map((t) => [t.id, t.view(m)]));
-    selectTopic(topic, false);
-  }
-
-  function selectTopic(id, save = true) {
-    if (topic !== id) views[topic]?.hide?.();
-    topic = id;
-    if (save) { try { localStorage.setItem(TOPIC_KEY, id); } catch { /* ignore */ } }
-    for (const [k, b] of topicBtns) b.setAttribute('aria-pressed', String(k === id));
-    view.replaceChildren(views[id].el);
-    view.scrollTop = 0;
-    stopPreview();
-    if (id !== 'ik') m.ik = null;
-    listenIk();
+    m.model = parseUrdf(urdf, (ctx.config.joints || []).map((j) => j.dir));
+    closeSheet();
+    const L = LEFT.map((f) => f(m)), D = DECK.map((f) => f(m)), dials = gauges(m);
+    left.replaceChildren(...L.map((u) => u.el));
+    deck.replaceChildren(...D.map((u) => u.el));
+    hud.replaceChildren(dials.el);
+    if (channels) channels.attach(); else channels = strips(m, rail, document.querySelector('.insp-head-joints'));
+    units = [...L, ...D, dials, channels];
     syncOverlay();
     paint();
   }
-  function stepTopic(d) {
-    if (!open()) return false;
-    const i = TOPICS.findIndex((t) => t.id === topic);
-    selectTopic(TOPICS[(i + d + TOPICS.length) % TOPICS.length].id);
-    return true;
+
+  // One explanation at a time, on a sheet over the 3D view ("?" on the instruments, and Specs).
+  const sheetTitle = h('h2'), sheetBody = h('div.m-mth-sheetbody');
+  const sheet = h('section.m-mth.m-mth-sheet', { hidden: true }, h('div.m-mth-sheethead', {}, sheetTitle, h('button.arms-x', { type: 'button', 'aria-label': 'Close', onclick: () => closeSheet() }, '\u00d7')), sheetBody);
+  app.append(sheet);
+  let opener = null;
+  function closeSheet() {
+    sheet.hidden = true;
+    opener?.setAttribute('aria-expanded', 'false');
+    opener = null;
   }
-  ctx.keys.onKey('[', () => stepTopic(-1));
-  ctx.keys.onKey(']', () => stepTopic(1));
+  m.explain = (title, nodes, button, wide = false) => {
+    const again = button === opener;
+    closeSheet();
+    if (again) return;        // the same button puts it away
+    opener = button;
+    button.setAttribute('aria-expanded', 'true');
+    sheetTitle.textContent = title;
+    sheet.setAttribute('aria-label', title);
+    sheetBody.replaceChildren(...nodes);
+    sheetBody.scrollTop = 0;
+    sheet.classList.toggle('is-wide', wide);
+    sheet.hidden = false;
+  };
 
   let lastPaint = 0, raf = 0;
   function paint() {
     lastPaint = performance.now();
     if (!open() || !m.model) return;
     const d = derive();
-    const [word, tip] = STATUS[d.kind];
-    if (pill.dataset.kind !== d.kind) { pill.dataset.kind = d.kind; pillText.textContent = word; pill.title = tip; }
-    views[topic].render(d);
+    for (const u of units) u.render(d);
     paintStrain(d);
   }
   function schedule() {
@@ -205,25 +205,29 @@ export default async function init(ctx) {
     const ov = mod.createMathsOverlay();
     if (ctx.twin.addOverlay(ov)) { overlay = ov; heat = mod.heat; } else ov.dispose();
   } catch (err) { console.error('[maths] 3D layers failed', err); }
-  if (!overlay) chips.replaceChildren(h('span.m-mth-chips-lab', {}, '3D view unavailable'));
+  m.has3d = !!overlay;
+  m.toggleLayer = (id) => {
+    if (!m.layers.delete(id)) m.layers.add(id);
+    try { localStorage.setItem(LAYERS_KEY, JSON.stringify([...m.layers])); } catch { /* ignore */ }
+    syncOverlay();
+    paint();
+  };
 
   function syncOverlay() {
-    const on = layers[topic];
-    for (const [id, b] of chipBtns) b.setAttribute('aria-pressed', String(on.has(id)));
     if (!overlay) return;
     overlay.group.visible = open() && !!m.model;
     if (!overlay.group.visible) { ctx.twin.setServoGlow(null); return; }
     const d = derive();
     overlay.set({
-      model: m.model, colors: [0, 1, 2, 3, 4, 5].map(m.color), layers: on, selected: ctx.keys.selected,
-      tip: topic === 'jacobian', load: d.kg, strain: d.share,
-      ik: topic === 'ik' && m.ik ? { trace: m.ik.result.trace, target: m.ik.target } : null,
+      model: m.model, colors: [0, 1, 2, 3, 4, 5].map(m.color), layers: m.layers, selected: ctx.keys.selected,
+      tip: m.layers.has('axes'), load: m.load, strain: d.share,
+      ik: m.ik ? { trace: m.ik.result.trace, target: m.ik.target } : null,
     });
     paintStrain(d);
   }
   function paintStrain(d) {
     if (!overlay) return;
-    const on = layers[topic].has('strain');
+    const on = m.layers.has('strain');
     if (on) overlay.set({ strain: d.share });
     ctx.twin.setServoGlow(on ? d.share.map(heat) : null);
   }
@@ -257,7 +261,7 @@ export default async function init(ctx) {
   };
   m.clearIk = () => { stopPreview(); m.ik = null; syncOverlay(); paint(); };
   function listenIk() {       // the solver only records its steps while somebody listens
-    const want = open() && topic === 'ik';
+    const want = open();
     if (want && !offIk) {
       offIk = ctx.twin.onIk((r) => {
         const pose = ctx.twin.pose;
@@ -278,7 +282,7 @@ export default async function init(ctx) {
     if (st.cal && stopGhost) m.clearIk();     // Calibrate shows its own pose on the see-through arm
     schedule();
   });
-  ctx.store.on('pair', () => { reset(); syncOverlay(); paint(); });
+  ctx.store.on('pair', () => { reset(); channels.attach(); syncOverlay(); paint(); });   // joints.js has just made new cards
   ctx.store.on('connection', (up) => { if (!up) { gap(); stopPreview(); paint(); } });
   let serial = ctx.store.hello?.follower?.usb_serial;
   ctx.store.on('hello', (msg) => {
@@ -292,7 +296,7 @@ export default async function init(ctx) {
   function onTab() {
     const now = open();
     listenIk();
-    if (!now) { stopPreview(); m.ik = null; }
+    if (!now) { stopPreview(); closeSheet(); m.ik = null; }
     syncOverlay();
     clearInterval(timer);
     if (now) timer = setInterval(() => { if (performance.now() - lastPaint > 400) paint(); }, 500);   // notices missing frames

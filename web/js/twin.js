@@ -55,6 +55,9 @@ const TRAIL_SECS = 3;
 const TRAIL_MAX = 240;
 const IDLE_ORBIT_MS = 20000;
 const DEFAULT_POSE = [0, 0, 0, 0, 0, 30];
+// Half-width (m) one arm needs across the view. Open areas wider than about 1.9:1 (every dock tab) keep the
+// HOME_CAM distance; narrower ones (the Maths console) pull the camera back.
+const HOME_FIT_HALF = 0.425;
 const HOME_CAM = { pos: new THREE.Vector3(0.36, 0.3, 0.56), target: new THREE.Vector3(0.1, 0.11, 0) };
 
 // Leader arm: drawn beside the follower in one neutral blue-grey, with a floating label.
@@ -1117,8 +1120,10 @@ export function createTwin(container, config) {
 
   function frameHome() {
     if (!row.multi && !leaderWanted) {
-      camera.position.copy(HOME_CAM.pos);
+      const off = HOME_CAM.pos.clone().sub(HOME_CAM.target);
+      const fitW = HOME_FIT_HALF / (Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect);
       controls.target.copy(HOME_CAM.target);
+      camera.position.copy(controls.target).add(off.setLength(Math.min(1.9, Math.max(off.length(), fitW))));
     } else if (!row.multi) {
       // Follower + leader: the pair view, pulled back when the open area is too narrow for it.
       const off = PAIR_CAM.pos.clone().sub(PAIR_CAM.target);
