@@ -41,14 +41,16 @@ def configured_follower_port(cfg: dict) -> str | None:
 
 
 def list_candidates(cfg: dict) -> list:
-    """Serial ports whose USB VID is in config usb_vids, sorted by device name. Never opens a port."""
+    """Serial ports whose USB VID is in config usb_vids, sorted by device name. Never opens a port.
+    Without ArmLab's own virtual arm, which is listed too where armlab_port is installed."""
     try:
         from serial.tools import list_ports
     except ImportError:
         return []
     vids = {str(v).upper() for v in cfg.get("usb_vids", [])}
     hits = [p for p in list_ports.comports()
-            if getattr(p, "vid", None) is not None and f"{p.vid:04X}" in vids]
+            if getattr(p, "vid", None) is not None and f"{p.vid:04X}" in vids
+            and not str(p.device).upper().startswith("ARMLAB")]
     hits.sort(key=lambda p: p.device)
     return hits
 

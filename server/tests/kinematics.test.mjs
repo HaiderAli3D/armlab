@@ -161,4 +161,6 @@ test('strain words and limits', () => {
   near([S.stallNm(0, 12), S.stallNm(0, 0), S.stallNm(5, 12), S.stallNm(1, 6)], [2.942, 2.942, 1.471, 1.471], 1e-9);
   assert.deepEqual(['HOLDING', 'RELAXED', 'FAULT', 'ABSENT', 'NEEDS_SETUP'].map((state) => S.isLive({ state })), [true, true, false, false, false]);
   assert.equal(S.isLive(null), false);
+  assert.equal(S.isLive({ state: 'ABSENT', program: { driving: true } }), true);
+  assert.equal(S.isLive({ state: 'ABSENT', program: { driving: false } }), false);
 });

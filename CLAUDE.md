@@ -14,6 +14,7 @@ python -m server.app --sim --no-browser --http-port 8130   # simulator, no hardw
 python -m pytest server/tests -q                           # simulator only
 node --check web/js/<file>.js                              # syntax check for changed JS
 python tools/build_installer.py                            # dist/ArmLab-Installer.zip
+python tools/build_port_wheel.py                           # web/port/*.whl, after changing armlab_port/
 ```
 
 Without `--sim` the server opens the real arms. Use `--sim` for development and UI checks
@@ -27,6 +28,8 @@ unless the user asks for hardware.
 - `server/app.py`: FastAPI, `/ws`, board detection, arm pairs. `server/arm.py`: follower control
   loop. `server/leader.py`: read-only leader loop. `server/sim.py`: `SimBus`, same interface as
   `FeetechBus` in `server/feetech.py`; keep the two in step.
+- `server/program_bus.py`, `server/virtual_port.py`, `armlab_port/`: other people's Python programs drive a
+  virtual follower as if it were a real arm (PROTOCOL.md "Programs", docs/PYTHON.md).
 - `web/`: no build step. All libraries are in `web/vendor/`; never add a CDN link, the app must
   work offline.
 
@@ -36,6 +39,8 @@ unless the user asks for hardware.
   from asyncio, call blocking arm methods with `asyncio.to_thread`.
 - Torque_Enable is only ever written 0, 1 or 2, never 128.
 - Every goal is clamped to the soft range. Stale positions are never used as goals.
+- The only exception to these three: a program's own packets inside `ProgramBus.wire_packet`, which only a virtual
+  follower has. Never give a real bus such a way in.
 - The leader never gets torque or goals (`LeaderBusGuard` enforces this; do not bypass it).
 - Shutdown freezes the arm and keeps holding; it never relaxes, because the arm would drop.
 

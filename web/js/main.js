@@ -13,6 +13,7 @@ import { createUI } from './ui.js';
 import { createTwin, createNullTwin } from './twin.js';
 import initJoints, { rawToUser } from './joints.js';
 import { createArmsPopover, isVirtual } from './arms.js';
+import { PROGRAM_TEXT, followerGone, programDrives } from './program.js';
 
 // Fallback used until (or if never) the server's hello frame arrives. Mirrors config.json.
 const DEFAULT_CONFIG = {
@@ -274,7 +275,7 @@ function wireStateToTwin(ctx) {
   ctx.store.on('state', (st) => {
     if (Array.isArray(st.arms)) { arms = st.arms; ctx.twin.setArms?.(arms, ctx.pair); }
     // No follower plugged in: its faint twin rests folded (rest pose); the leader stays live.
-    if (st.state === 'ABSENT') {
+    if (followerGone(st)) {
       const rp = ctx.config.rest_pose || {};
       if (Array.isArray(rp.pose)) ctx.twin.setPose([...rp.pose.slice(0, 5), rp.grip ?? 0], 'live');
       if (ghostOn) { ghostOn = false; ctx.twin.showGhost(false); }
@@ -316,7 +317,7 @@ function wireTwinDrag(ctx) {
   };
   ctx.twin.onDrag?.(({ pose, final }) => {
     if (st && (st.state === 'TELEOP' || st.state === 'ABSENT')) {
-      if (!warned) { warned = true; ctx.ui.toast(st.state === 'TELEOP' ? 'Stop teleop to drag the arm' : 'No follower arm plugged in', 'warn'); }
+      if (!warned) { warned = true; ctx.ui.toast(st.state === 'TELEOP' ? 'Stop teleop to drag the arm' : programDrives(st) ? PROGRAM_TEXT : 'No follower arm plugged in', 'warn'); }
       ctx.dragTarget = null;
       return;
     }
@@ -335,7 +336,7 @@ function wireTwinDrag(ctx) {
   ctx.store.on('state', (s) => {
     st = s;
     // Without a follower the frame has no real ranges (0..4095): use the model's own.
-    if (s.state === 'ABSENT') { ctx.twin.setLimits?.(null); return; }
+    if (followerGone(s)) { ctx.twin.setLimits?.(null); return; }
     const js = s.joints;
     if (!Array.isArray(js) || js.length !== 6) return;
     ctx.twin.setLimits?.(js.map((j, i) => {
@@ -404,6 +405,10 @@ function wireEvents(ctx) {
         if (ev.data?.connected && isVirtual(ctx.store.state, 'leader')) break;   // chosen in the Arms popover
         if (ev.data?.connected) { sound.blip(true); ui.toast(msg || 'Leader connected', 'ok'); }
         else { sound.bonk(0.3); ui.toast(msg || 'Lost contact with the leader', 'warn'); }
+        break;
+      case 'program':
+        sound.blip(!!ev.data?.driving);
+        ui.toast(msg, 'info', { key: 'program' });
         break;
       default: if (msg) ui.toast(msg, 'info');
     }

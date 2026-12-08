@@ -363,7 +363,7 @@ function master(m) {
       const [w, t] = m.STATUS[d.kind];
       if (pill.dataset.kind !== d.kind) { pill.dataset.kind = d.kind; put(word, w); pill.title = t; }
       for (const [id, b] of switches) b.setAttribute('aria-pressed', String(m.layers.has(id)));
-      for (const b of poses) b.disabled = !d.on || !!d.st.cal || d.st.state === 'TELEOP';
+      for (const b of poses) b.disabled = !d.on || !!d.st.cal || d.st.state === 'TELEOP' || d.st.state === 'ABSENT';
     },
   };
 }

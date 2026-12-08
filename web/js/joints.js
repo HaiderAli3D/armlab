@@ -6,6 +6,8 @@
 // filled gauge from the middle (or from closed, for the gripper) to the live marker,
 // and a hollow ring at the goal. Dragging on the bar sends set_target.
 
+import { followerGone } from './program.js';
+
 const DEG_PER_TICK = 360 / 4096;
 const PAD_FRAC = 0.07;        // outside-limit margin drawn on each side, fraction of span
 const SEND_MS = 50;           // set_target throttle while dragging
@@ -245,7 +247,7 @@ export default function init(ctx) {
       // small text
       c.raw.textContent = js.raw ?? '--';
       c.off.textContent = js.offset ?? '--';
-      c.rng.textContent = st.state === 'ABSENT' ? '--' : `${js.min}–${js.max}`;
+      c.rng.textContent = followerGone(st) ? '--' : `${js.min}–${js.max}`;
       c.tmp.textContent = js.temp == null ? '--' : `${Math.round(js.temp)}°C`;
       c.load.textContent = js.load == null ? '--' : `${Math.round(js.load)}%`;
       const lWarn = cfg.load_warn_pct ?? 50;

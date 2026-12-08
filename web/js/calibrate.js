@@ -16,6 +16,7 @@
 import { isVirtual } from './arms.js';
 import { h, applyJointVars, icon } from './icons.js';
 import { hasLeader, leaderOf } from './leader.js';
+import { followerGone, programDrives } from './program.js';
 
 const DEG_PER_TICK = 360 / 4096;
 const SWEEP_OK_FRAC = 0.6;    // joint shown "done" when new span > 60% of old span
@@ -55,7 +56,7 @@ export default function init(ctx) {
     a = a === 'leader' ? 'leader' : 'follower';
     if (step > 0 && wizArm && a !== wizArm) { ctx.ui.toast(`Calibration is running on the ${wizArm}`, 'warn'); return; }
     if (a === 'leader' && !hasLeader(ctx.store.state)) { ctx.ui.toast('Plug in the leader arm first', 'info'); return; }
-    if (a === 'follower' && ctx.store.state?.state === 'ABSENT') { ctx.ui.toast('Plug in the follower arm first', 'info'); return; }
+    if (a === 'follower' && followerGone(ctx.store.state)) { ctx.ui.toast('Plug in the follower arm first', 'info'); return; }
     if (a !== arm) { exportOut.hidden = true; exportOut.replaceChildren(); }
     arm = a;
     syncSwitch(ctx.store.state);
@@ -64,7 +65,7 @@ export default function init(ctx) {
 
   function syncSwitch(s) {
     const present = hasLeader(s);
-    const fPresent = s?.state !== 'ABSENT';
+    const fPresent = !followerGone(s);
     if (!present && arm === 'leader' && step === 0) { arm = 'follower'; exportOut.hidden = true; }
     // Only the leader is plugged in: show the leader.
     if (!fPresent && present && arm === 'follower' && step === 0) { arm = 'leader'; exportOut.hidden = true; updateTable(s); }
@@ -79,7 +80,7 @@ export default function init(ctx) {
     const anyVirt = isVirtual(s, 'follower') || isVirtual(s, 'leader');
     armInfo.textContent = arm === 'leader'
       ? `${l.sim ? 'virtual leader' : (l.port || '')}${l.usb_serial ? ` · USB ${l.usb_serial}` : ''}${l.state !== 'LIVE' ? ` · ${String(l.state).toLowerCase()}` : ''}`
-      : !fPresent ? 'not plugged in'
+      : programDrives(s) ? 'driven by a program' : !fPresent ? 'not plugged in'
         : `${s?.sim || virt ? 'virtual arm' : (s?.port || f?.port || '')}${f?.usb_serial ? ` · USB ${f.usb_serial}` : ''}`;
     swapLink.disabled = !present || !fPresent || anyVirt || step > 0;
     swapLink.title = !present || !fPresent ? 'Swap needs both arms plugged in (roles can also be set from the Arms list on the top bar)'

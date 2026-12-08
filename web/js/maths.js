@@ -17,6 +17,7 @@ import { edge, split } from './layout.js';
 import { fk, gravityTorque, jacobian, manipulability, parseUrdf, pointing, poseToRad, IK_DEFAULTS } from './kinematics.js';
 import { isLive, readArm, readJoint, stallNm } from './servo-model.js';
 import { DECK, LEFT, gauges, strips } from './maths-modules.js';
+import { followerGone } from './program.js';
 
 const URDF_URL = './vendor/so101/so101_new_calib.urdf';
 const LAYERS_KEY = 'armlab.mathsLayers';
@@ -105,7 +106,7 @@ export default async function init(ctx) {
     if (!ctx.ws.connected) return 'offline';
     const now = performance.now();
     if (!st || now - lastFrame > GONE_MS) return 'none';
-    if (st.state === 'ABSENT') return 'model';
+    if (followerGone(st)) return 'model';
     if (!isLive(st)) return 'none';
     if (now - lastTick > PAUSED_MS) return 'paused';
     return st.sim || st.virtual ? 'sim' : 'live';
