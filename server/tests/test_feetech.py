@@ -185,19 +185,20 @@ def test_missing_reply_does_not_overrun_deadline():
     """A pyserial-like read blocks for the whole port timeout when no data comes; the bus must
     shrink that timeout to the time left so a transaction can't overrun by a full timeout."""
     import time as _t
+    waits = []         # what was asked for: a busy computer sleeps longer than that
 
     class BlockingSerial(FakeSerial):
         timeout = 0.02
 
         def read(self, n):
             # bytes "trickle in" slowly; with nothing left the read blocks for the timeout
-            _t.sleep(0.012 if self.rx else self.timeout)
+            waits.append(0.012 if self.rx else self.timeout)
+            _t.sleep(waits[-1])
             return super().read(n)
 
     fake = BlockingSerial(lambda pkt, n: bytes([0xFF, 0xFF, 0x01]))   # a truncated reply
     bus = FeetechBus("FAKE", timeout=0.02, retries=0, serial_factory=lambda p, b, t: fake)
     bus.open()
-    t0 = _t.perf_counter()
     assert bus.read(1, 56, 2) is None
     # ~20 ms in total; before the fix the second read added a full extra timeout (~32 ms)
-    assert _t.perf_counter() - t0 < 0.028
+    assert sum(waits) < 0.028
