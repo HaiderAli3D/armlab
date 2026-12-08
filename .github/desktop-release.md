@@ -32,6 +32,6 @@ You only do this once. Next time, just open ArmLab from Applications.
 **No "Open Anyway" button?** It only shows for about an hour after your Mac blocked ArmLab: do step 2 again, then
 look again. If it is still missing, your school or workplace may have turned it off.
 
-[Install help](https://github.com/HaiderAli3D/armlab/blob/main/docs/DESKTOP.md) · [Guide](https://github.com/HaiderAli3D/armlab/blob/main/docs/GUIDE.md)
+[Install help](https://github.com/HaiderAli3D/armlab/blob/main/docs/DESKTOP.md) · [Guide](https://github.com/HaiderAli3D/armlab/blob/main/docs/GUIDE.md) · [Use your own Python code, with or without an arm](https://github.com/HaiderAli3D/armlab/blob/main/docs/PYTHON.md)
 
 You do not need the other files below. `ArmLab-Setup-Offline.exe` is for a Windows laptop that has neither WebView2 (Windows 11 has it) nor internet; the `ArmLab-Update` and `.zip` files are for the app's own updates.

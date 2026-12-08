@@ -10,6 +10,9 @@ ArmLab's virtual follower can stand in for a real SO-101. Your program opens it 
 2. In the same menu, under **Your own Python program**, click **Copy**. Run that command in a terminal, in the
    Python your program uses (activate its environment first). You do this once, and again after an ArmLab
    update that changes the command.
+
+   ![The menu under Follower, with Virtual chosen and the install command](screenshots/python-menu.png)
+
 3. Check it:
 
    ```
