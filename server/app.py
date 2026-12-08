@@ -366,6 +366,7 @@ class ArmLab:
         self.sim_plugged = dict(sim_arms or {"follower": True, "leader": True})
         self._sim_opts = dict(sim_opts or {})
         self._sim_bus: dict[str, object] = {}
+        self._slow_cmds: set[asyncio.Task] = set()   # commands that do not hold up their socket
         self._virtual_bus: dict[str, object] = {}    # board key -> SimBus ("Virtual arms")
         if list_ports is None and sim:
             list_ports = self._sim_list_ports
@@ -857,7 +858,7 @@ class ArmLab:
         snap = self.arm.snapshot() if snap is None else snap
         snap["sim"] = self.sim
         snap["virtual"] = self._is_virtual("follower")
-        snap["motion_block"] = self.arm.motion_block
+        snap["motion_block"] = self.arm.motion_block if snap.get("state") != "ABSENT" else None
         snap.setdefault("teleop", None)
         snap["leader"] = self.leader_snapshot()
         if self.cal_step:
@@ -1030,7 +1031,14 @@ class ArmLab:
                 except ValueError as e:
                     client.send({"type": "reply", "req": None, "ok": False, "error": f"bad message: {e}"})
                     continue
-                await self._handle(client, msg)
+                if msg.get("cmd") == "virtual_arm":
+                    # It can take seconds (a watcher pass, a leader without power), and FREEZE
+                    # comes on this same socket: never make it wait.
+                    t = asyncio.create_task(self._handle(client, {"pair": client.pair, **msg}))
+                    self._slow_cmds.add(t)
+                    t.add_done_callback(self._slow_cmds.discard)
+                else:
+                    await self._handle(client, msg)
         except WebSocketDisconnect:
             pass
         except Exception as e:
@@ -1107,7 +1115,7 @@ class ArmLab:
                         client.send({"type": "reply", "req": req, "ok": True, "data": {}})
                     return
                 client.jog_hold_until = 0.0
-            if any(bool(v) for v in vel) and self.arm.motion_block:
+            if any(bool(v) for v in vel) and self.arm.motion_block and self.arm.state != "ABSENT":
                 if req is not None:
                     client.send({"type": "reply", "req": req, "ok": False,
                                  "error": self.arm.motion_block})
@@ -1649,7 +1657,8 @@ class ArmLab:
         if role == "leader":                 # never carry on with another leader
             await self._call(self.arm.teleop_stop, "unplugged")
         for b in self.boards.values():       # plugged in now: not used until the user says so
-            if b["present"] and not b["attached"] and (b is real or b["claim"] == role):
+            if b["present"] and not b["attached"] and not b["aside"] and (b is real
+                                                                         or b["claim"] == role):
                 b["aside"] = (role, pid)
         port = f"VIRTUAL-{role.upper()}-{pid}"
         b = self._new_board(f"PORT:{port}", port, None, how="virtual", claim=role)
@@ -2051,7 +2060,9 @@ class ArmLab:
         replaces = role in self.pairs[pid].was_virtual and not b["virtual"]
         self.pairs[pid].was_virtual.discard(role)
         if role == "follower":
-            self.arm.block_motion(CLICK_ARM if replaces else None)     # before it connects
+            # Before it connects. Only ARM ends a block: not a loose cable, not another pair.
+            keep = not b["virtual"] and (self.arm.motion_block or b.get("blocked"))
+            self.arm.block_motion(CLICK_ARM if replaces or keep else None)
             self.arm.wrong_role = None
             self.arm.board_volt = None
             self.arm.expect_role = "follower" if fallback else None
@@ -2166,6 +2177,7 @@ class ArmLab:
                 self._ms_task.cancel()
                 self._ms_task = None
         if role == "follower":
+            b["blocked"] = bool(self.arm.motion_block)
             try:
                 await asyncio.to_thread(self.arm.detach, relax)
                 if self.arm.maybe_powered and not b["virtual"]:
@@ -2247,7 +2259,7 @@ class ArmLab:
                         free = [r for r in portsel.ROLES
                                 if r != role and self._attached(r, pid) is None]
                         spare = next((x for x in PAIRS if x != pid
-                                      and self._attached(role, x) is None), None)
+                                      and self._open_to_real(role, x)), None)
                         if free:              # it takes the other, free role of this pair
                             other["claim"], other["claim_how"] = free[0], "manual"
                             self._remember(other, free[0])

@@ -406,7 +406,7 @@ class Arm:
                 self.jog_vel = [0.0] * N
 
     def _check_block(self) -> None:
-        if self.motion_block:
+        if self.motion_block and self.state != "ABSENT":
             raise ArmError(self.motion_block)
 
     def ensure_armed(self) -> bool:
@@ -531,7 +531,7 @@ class Arm:
             self._last_missing = None
             self._last_scan = None
             self.state = "ABSENT"
-        self._submit(go, timeout=10.0, keep=True)
+        self._submit(go, timeout=10.0, keep=not only_if_limp)
 
     def teach_start(self) -> None:
         """Relax and enter TEACH (move the arm by hand, read poses with pose())."""

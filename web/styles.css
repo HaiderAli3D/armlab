@@ -756,7 +756,7 @@ button.conn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 /* a virtual arm: said in the label, because the second line is hidden on most screens */
 .conn.is-virtual { border-style: dashed; border-color: var(--line-2); }
 .conn.is-virtual .conn-label::after { content: " (virtual)"; }
-@media (max-width: 1150px) { .conn.is-virtual .conn-label::after { content: none; } }   /* FREEZE must stay on screen */
+@media (max-width: 1150px) { .conn.is-virtual .conn-label::after { content: " (v)"; } }   /* FREEZE must stay on screen */
 .conn-leader[data-conn="cal"] .conn-dot { background: var(--amber); }
 .conn-leader[data-conn="fault"] { border-color: color-mix(in srgb, var(--red) 55%, transparent); }
 .conn-leader[data-conn="fault"] .conn-dot { background: var(--red); animation: blink 1.2s var(--ease) infinite; }

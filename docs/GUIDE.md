@@ -94,7 +94,7 @@ many keyboards) for the show layout, which makes the important things bigger and
 ## Try it without an arm
 
 1. Click **Follower** at the top left.
-2. Next to Follower, click **Virtual**. The box now says **Follower (virtual)**, and you can drive it, play
+2. Next to Follower, click **Virtual**. The box now says **Follower (virtual)**, or **(v)** in a small window, and you can drive it, play
    tricks and look at the Maths tab as with a real arm.
 3. For a leader, click **Virtual** next to Leader too. It stays still until you move it with the sliders below.
    Press **LEADER DRIVES** and the follower copies it.

@@ -2,8 +2,11 @@
 "real" boards (FakeReal SimBuses behind a fake port list). Never a real serial port."""
 import asyncio
 import json
+import threading
+import time
 
 import pytest
+from fastapi import WebSocketDisconnect
 
 from server import app as app_mod
 from server.arm import ArmError
@@ -196,6 +199,31 @@ def test_armed_while_the_choice_waits_for_the_watcher(rig):
     assert rig.arm.bus.port == "COM15" and rig.arm.torque_on
 
 
+def test_each_pair_gets_its_own_board_back(rig):
+    plug_follower(rig)
+    plug_follower(rig, "COM20", "F2")
+    virtual(rig, "follower", pair="A")
+    virtual(rig, "follower", pair="B")
+    virtual(rig, "follower", False, pair="B")
+    rig.poll()
+    assert frame(rig, "A")["virtual"] is True and rig.lab.pairs["B"].arm.bus.port == "COM20"
+    virtual(rig, "follower", pair="B")
+    virtual(rig, "follower", False, pair="A")
+    rig.poll()
+    assert rig.lab.pairs["A"].arm.bus.port == "COM15" and frame(rig, "B")["virtual"] is True
+
+
+def test_a_follower_pushed_out_of_its_pair_replaces_the_other_pairs_virtual_arm(rig):
+    plug_follower(rig)
+    rig.plug("COM16", "L1", 5.0)
+    plug_follower(rig, "COM20", "F2")
+    do(rig, cmd="set_board_role", usb_serial="F2", role="ignore")
+    virtual(rig, "follower", pair="B")
+    do(rig, cmd="set_board_role", usb_serial="F2", role="follower", pair="A")
+    assert rig.lab.pairs["A"].arm.bus.port == "COM20"
+    assert rig.lab.pairs["B"].arm.bus.port == "COM15" and rig.lab.pairs["B"].arm.motion_block
+
+
 def test_unpowered_unknown_board_never_displaces_a_virtual_arm(rig):
     virtual(rig, "follower")
     virtual(rig, "leader")
@@ -291,11 +319,30 @@ def test_the_lock_is_only_for_a_replaced_virtual_arm(rig):
     assert rig.arm.motion_block
     virtual(rig, "follower")
     assert rig.arm.motion_block is None
-    virtual(rig, "follower", False)
+
+
+def test_the_lock_outlives_a_loose_cable_and_a_move_to_the_other_pair(rig):
+    """Only ARM ends it: the input meant for the virtual arm may be held all that time."""
+    virtual(rig, "follower")
+    plug_follower(rig)
     rig.unplug("COM15")
     rig.poll()
-    plug_follower(rig)
-    assert rig.arm.motion_block is None
+    assert frame(rig)["state"] == "ABSENT" and frame(rig)["motion_block"] is None   # nothing to ARM
+    with pytest.raises(ArmError, match="Plug in"):
+        do(rig, cmd="set_target", pose=HOME)
+    plug_follower(rig, "COM17")                      # Windows gave it another port
+    for msg in ({"cmd": "arm"}, {"cmd": "jog", "vel": [1, 0, 0, 0, 0, 0]}):
+        with pytest.raises(ArmError, match="Click ARM"):
+            do(rig, **msg)
+    do(rig, cmd="set_board_role", usb_serial="F1", role="follower", pair="B")
+    with pytest.raises(ArmError, match="Click ARM"):
+        do(rig, cmd="arm", pair="B")
+    do(rig, cmd="arm", pair="B", unlock=True)
+    do(rig, cmd="relax", pair="B")
+    rig.unplug("COM17")
+    rig.poll()
+    plug_follower(rig, "COM17")
+    do(rig, cmd="arm", pair="B")                     # unlocked once: an ordinary arm again
 
 
 def test_changing_the_leader_ends_teleop(rig):
@@ -423,4 +470,62 @@ def test_with_real_controller_threads(tmp_path, monkeypatch):
             assert r.arm.motion_block and moved_or_powered(r.arm.bus) == []
         finally:
             await lab.shutdown()
+    asyncio.run(go())
+
+
+def test_a_choice_that_timed_out_changes_nothing_later(tmp_path, monkeypatch):
+    r = Rig(tmp_path, monkeypatch)
+    plug_follower(r)
+    r.arm.start()
+    submit = r.arm._submit
+    monkeypatch.setattr(r.arm, "_submit", lambda fn, timeout=2.0, keep=False: submit(
+        fn, 0.2 if timeout == 10.0 else timeout, keep))
+    try:
+        t = threading.Thread(target=lambda: r.arm.run_exclusive(lambda bus: time.sleep(1.0)))
+        t.start()
+        time.sleep(0.1)
+        with pytest.raises(ArmError, match="in time"):
+            virtual(r, "follower")
+        t.join()
+        time.sleep(0.2)
+        assert r.arm.bus.port == "COM15" and r.arm.state == "RELAXED"
+    finally:
+        r.arm.stop()
+
+
+def test_freeze_is_not_held_up_by_a_choice_that_takes_long(rig):
+    """The page has one socket and its messages are handled in turn."""
+    class Socket:
+        headers, query_params = {}, {}
+
+        def __init__(self):
+            self.inbox, self.out = asyncio.Queue(), []
+
+        async def accept(self):
+            pass
+
+        async def send_text(self, text):
+            self.out.append(json.loads(text))
+
+        async def receive_text(self):
+            text = await self.inbox.get()
+            if text is None:
+                raise WebSocketDisconnect()
+            return text
+
+    async def go():
+        ws, lab = Socket(), rig.lab
+        lab._poll_lock = asyncio.Lock()
+        task = asyncio.create_task(lab.session(ws))
+        async with lab._poll_lock:                   # a watcher pass that takes its time
+            ws.inbox.put_nowait(json.dumps({"cmd": "virtual_arm", "arm": "leader", "on": True, "req": 1}))
+            ws.inbox.put_nowait(json.dumps({"cmd": "select_pair", "pair": "B"}))
+            ws.inbox.put_nowait(json.dumps({"cmd": "freeze", "all": True, "req": 2}))
+            await asyncio.sleep(0.3)
+            assert [m["req"] for m in ws.out if m["type"] == "reply" and m.get("req")] == [2]
+        await asyncio.sleep(0.5)
+        assert [m["req"] for m in ws.out if m["type"] == "reply" and m.get("req")] == [2, 1]
+        assert lab.pairs["A"].leader is not None and lab.pairs["B"].leader is None
+        ws.inbox.put_nowait(None)
+        await task
     asyncio.run(go())

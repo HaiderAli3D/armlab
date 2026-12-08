@@ -331,7 +331,7 @@ function createLeaderMover(ctx) {
       const text = `${Math.round(j.pos) || 0}${i === 5 ? '%' : '°'}`;
       if (r.out.textContent !== text) r.out.textContent = text;
       // The joint follows at the speed of a hand: the thumb stays where the user put it meanwhile.
-      if (asked[i] != null && pose[i] == null && Math.abs(j.pos - asked[i]) < 1.5 && !r.input.matches(':active')) asked[i] = null;
+      if (asked[i] != null && pose[i] == null && Math.abs(j.pos - asked[i]) < 0.6 && !r.input.matches(':active')) asked[i] = null;
       paint(i, asked[i] ?? Math.round(j.pos));
     });
     return changed;

@@ -461,6 +461,8 @@ export function createUI(ctx) {
     conn.dataset.conn = connected ? 'up' : 'down';
     document.body.classList.toggle('offline-mode', !connected);
     if (!connected) {
+      conn.classList.remove('is-virtual');
+      conn.title = 'Follower arm (click for the Arms list)';
       $('connLabel').textContent = 'Connecting…';
       $('connPort').textContent = 'server offline';
       setStatePill('CONNECTING');
@@ -604,7 +606,7 @@ export function createUI(ctx) {
         sum?.summary
           || 'Some motors share a number or are missing. The Motors tab fixes it step by step.', 'Open Motors',
         () => goMotors(setupArm));
-    } else if (st.motion_block) {
+    } else if (st.motion_block && !['CALIBRATING', 'MOTOR_SETUP'].includes(st.state)) {
       showBanner('setup', 'Real arm connected', 'It replaced the virtual arm and stays still until you click ARM.', 'ARM',
         () => armBtn.click());
     } else if (alerts && alerts !== dismissedAlerts && st.state !== 'ABSENT') {
