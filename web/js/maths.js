@@ -13,6 +13,7 @@
 // moves the see-through arm.
 
 import { h } from './icons.js';
+import { edge, split } from './layout.js';
 import { fk, gravityTorque, jacobian, manipulability, parseUrdf, pointing, poseToRad, IK_DEFAULTS } from './kinematics.js';
 import { isLive, readArm, readJoint, stallNm } from './servo-model.js';
 import { DECK, LEFT, gauges, strips } from './maths-modules.js';
@@ -147,12 +148,25 @@ export default async function init(ctx) {
   document.getElementById('stage').append(hud);
   let units = [], channels = null;
 
+  // Every edge can be dragged: the two slabs, and the borders between their instruments.
+  const dock = document.getElementById('dock');
+  const grip = (cls) => h(`div.grip.${cls}`, { title: 'Drag to resize (double-click: default size)', 'aria-hidden': 'true' });
+  const labGrip = grip('grip-x.grip-lab'), deckGrip = grip('grip-y.grip-deck');
+  app.append(labGrip);
+  dock.append(deckGrip);
+  edge(labGrip, { key: 'armlab.mathsLeftW', name: 'lab', axis: 'x', grow: 1, size: () => left.offsetWidth });
+  edge(deckGrip, { key: 'armlab.mathsDeckH', name: 'deck', axis: 'y', grow: -1, size: () => dock.offsetHeight });
+  const splitLeft = split(left, { key: 'armlab.mathsRows', axis: 'y', min: [90, 60, 60, 60] });
+  const splitDeck = split(deck, { key: 'armlab.mathsCols', axis: 'x', min: [160, 130, 178, 290] });
+
   function build() {          // on every hello: names, colours and settings can have changed
     m.model = parseUrdf(urdf, (ctx.config.joints || []).map((j) => j.dir));
     closeSheet();
     const L = LEFT.map((f) => f(m)), D = DECK.map((f) => f(m)), dials = gauges(m);
     left.replaceChildren(...L.map((u) => u.el));
     deck.replaceChildren(...D.map((u) => u.el));
+    splitLeft();
+    splitDeck();
     hud.replaceChildren(dials.el);
     if (channels) channels.attach(); else channels = strips(m, rail, document.querySelector('.insp-head-joints'));
     units = [...L, ...D, dials, channels];

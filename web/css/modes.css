@@ -378,7 +378,14 @@
   .m-cal-grid { grid-template-columns: 1fr; }
   .m-tc-save { margin-left: 0; }
 }
-@media (max-width: 1100px) {
+/* the same in a large window, when the user has made the dock narrow (a wide inspector or sidebar) */
+@container dock (max-width: 890px) {
+  .m-dv-grid { grid-template-columns: 180px minmax(0, 1fr) 260px; gap: 14px; }
+  .m-kbd-row { grid-template-columns: repeat(6, minmax(40px, 80px)); }
+  .m-cal-grid { grid-template-columns: 1fr; }
+  .m-tc-save { margin-left: 0; }
+}
+@container dock (max-width: 790px) {
   .m-dv-grid { grid-template-columns: 1fr 1fr; }
   .m-dv-kbd { grid-column: 1 / -1; order: -1; }
 }
@@ -765,6 +772,17 @@ body.show .m-wiz-lead { font-size: 22px; }
 .m-mot-simb.is-on { background: var(--m-accent); color: var(--m-accent-ink); border-color: var(--m-accent); }
 
 @media (max-width: 1500px) {
+  .m-mot-pick { grid-template-columns: 150px minmax(0, 1fr); }
+  .m-mot-hl-actions { min-width: 190px; }
+  .m-mot-pucks { display: grid; grid-template-columns: repeat(auto-fill, minmax(98px, 1fr)); }
+  .m-mot-puck { min-width: 0; }
+  .m-mot-puck-name { max-width: 100%; font-size: 12.5px; grid-column: 1 / -1; grid-row: 2; margin-top: 3px; }
+  .m-mot-puck-n { grid-row: 1; width: 26px; height: 26px; font-size: 15px; }
+  .m-mot-puck-sub { align-self: center; }
+  .m-mot-health { gap: 14px; }
+  .m-mot-jbtn { padding: 0 8px; font-size: 14px; gap: 6px; }
+}
+@container dock (max-width: 890px) {
   .m-mot-pick { grid-template-columns: 150px minmax(0, 1fr); }
   .m-mot-hl-actions { min-width: 190px; }
   .m-mot-pucks { display: grid; grid-template-columns: repeat(auto-fill, minmax(98px, 1fr)); }

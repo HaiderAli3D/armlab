@@ -96,7 +96,7 @@
   --side-w: 76px;            /* compact sidebar: icon over label */
   --viewbar-h: 40px;         /* slim toolbar above the viewport */
   --rail-w: clamp(288px, 21vw, 380px);   /* inspector */
-  --dock-h: clamp(250px, 34vh, 380px);   /* bottom mode panel (resizable: layout.js) */
+  --dock-h: clamp(250px, 34vh, 380px);   /* bottom mode panel */
   --pad: 12px;               /* gutter: inset of the floating panels from the window edge and from each other */
   --gap: 8px;
   --r-panel: 18px;           /* floating panels */
@@ -117,6 +117,12 @@
 @property --viewbar-h { syntax: "<length>"; inherits: true; initial-value: 40px; }
 @property --rail-w { syntax: "<length>"; inherits: true; initial-value: 320px; }
 @property --dock-h { syntax: "<length>"; inherits: true; initial-value: 300px; }
+/* registered so that layout.js can read them in px */
+@property --side-max { syntax: "<length>"; inherits: true; initial-value: 0px; }
+@property --rail-max { syntax: "<length>"; inherits: true; initial-value: 0px; }
+@property --dock-max { syntax: "<length>"; inherits: true; initial-value: 0px; }
+@property --lab-max { syntax: "<length>"; inherits: true; initial-value: 0px; }
+@property --deck-max { syntax: "<length>"; inherits: true; initial-value: 0px; }
 html, body {
   transition: --top-h var(--t-spring) var(--spring), --side-w var(--t-spring) var(--spring),
     --viewbar-h var(--t-spring) var(--spring), --rail-w var(--t-spring) var(--spring),
@@ -160,16 +166,29 @@ kbd, .kbd-like {
 .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
 
 /* ---------------------------------------------------------------- app: full-bleed stage + floating panels */
-/* The dock follows --dock-h until the user drags its top edge (layout.js sets --dock-user-h and
-   body.dock-sized); a tab may still ask for a minimum (--dock-floor).
+/* The sidebar, inspector and dock have their default sizes (--side-w, --rail-w, --dock-h) until the
+   user drags an edge: layout.js then sets --side-user / --rail-user / --dock-user and the class
+   side-sized / rail-sized / dock-sized. The limits are here (--*-min, --*-max): the centre column keeps
+   560px and the open scene --stage-min. A tab may ask for a taller dock (--dock-floor).
+   The maxima never depend on the size they limit: no cycles.
    Panel geometry, declared on body so the body.show / data-tab overrides feed into it:
      --c-left / --c-right   the centre column (between sidebar and inspector), from the window edge
      --c-top                top of the sidebar, viewport toolbar and inspector
      --f-*                  the open scene area ("focus") under the toolbar and above the dock */
 body {
+  --side-size: var(--side-w);
+  --rail-size: var(--rail-w);
   --dock-size: var(--dock-h);
-  --c-left: calc(var(--pad) * 2 + var(--side-w));
-  --c-right: calc(var(--pad) * 2 + var(--rail-w));
+  --stage-min: 220px;
+  --side-min: 76px;
+  --side-room: calc(100vw - var(--rail-w) - var(--pad) * 4 - 560px);
+  --side-max: clamp(var(--side-min), min(var(--side-room), (var(--side-room) - 139px) * 999), 240px);   /* no room for the wide one (140px): compact */
+  --rail-min: 270px;
+  --rail-max: clamp(var(--rail-min), calc(100vw - var(--c-left) - var(--pad) * 2 - 560px), 720px);
+  --dock-min: 150px;         /* the dock head plus one row of controls */
+  --dock-max: max(var(--dock-min), calc(100vh - var(--f-top) - var(--pad) * 2 - var(--stage-min)));
+  --c-left: calc(var(--pad) * 2 + var(--side-size));
+  --c-right: calc(var(--pad) * 2 + var(--rail-size));
   --c-top: calc(var(--pad) * 2 + var(--top-h));
   --f-left: var(--c-left);
   --f-right: var(--c-right);
@@ -178,9 +197,9 @@ body {
   --focus-cx: calc(var(--f-left) + (100vw - var(--f-left) - var(--f-right)) / 2);
   --focus-cy: calc(var(--f-top) + (100vh - var(--f-top) - var(--f-bottom)) / 2);
 }
-/* capped so the open scene keeps layout.js's 220px minimum whatever changes --f-top (show
-   layout, window resize, a saved height); the cap does not depend on --dock-size: no cycle */
-body.dock-sized { --dock-size: min(max(var(--dock-user-h, var(--dock-h)), var(--dock-floor, 0px)), calc(100vh - var(--f-top) - var(--pad) * 2 - 220px)); }
+body.side-sized { --side-size: min(var(--side-user), var(--side-max)); }
+body.rail-sized { --rail-size: clamp(var(--rail-min), var(--rail-user), var(--rail-max)); }
+body.dock-sized { --dock-size: min(max(var(--dock-user), var(--dock-floor, 0px)), var(--dock-max)); }
 .app {
   position: relative;
   height: 100vh; height: 100dvh;
@@ -547,7 +566,7 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
   display: flex; flex-direction: column; min-height: 0;
 }
 /* clip the scrolling panels to the rounded glass (the grip outside it stays reachable) */
-.panels { flex: 1; min-height: 0; position: relative; overflow: hidden; border-radius: 0 0 var(--r-panel) var(--r-panel); }
+.panels { container: dock / inline-size; flex: 1; min-height: 0; position: relative; overflow: hidden; border-radius: 0 0 var(--r-panel) var(--r-panel); }
 .panel { position: absolute; inset: 0; overflow: auto; padding: var(--s1) var(--s4) var(--s3); }
 /* A soft scroll-edge fade under the title strip instead of a hard cut-off. */
 .panel { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 6px); mask-image: linear-gradient(to bottom, transparent 0, #000 6px); scroll-padding-block: 8px; }
@@ -669,6 +688,7 @@ body[data-state="TEACH"] .stage { box-shadow: inset 0 0 0 1px color-mix(in srgb,
 @media (max-width: 1700px) {
   .jc-meta .m-lbl-opt { display: none; }
 }
+@container insp (max-width: 356px) { .jc-meta .m-lbl-opt { display: none; } }
 @media (max-width: 1250px) {
   .conn-text .conn-port { display: none; }
   .tool-btns #showBtn { display: none; }
@@ -694,7 +714,7 @@ body[data-tab="motors"] { --dock-h: clamp(330px, 47vh, 520px); --dock-floor: cla
 /* 1366x768: the floating panels' gutters cost a few px; keep the wizard (and the simulator strip
    under it) clear of the dock's rounded foot */
 @media (max-height: 800px) { body[data-tab="motors"] { --dock-h: clamp(330px, 48vh, 520px); } }
-body.show { --top-h: 72px; --viewbar-h: 44px; --rail-w: clamp(340px, 27vw, 520px); --dock-h: clamp(220px, 28vh, 320px); }
+body.show { --top-h: 72px; --viewbar-h: 44px; --rail-w: clamp(340px, 27vw, 520px); --rail-min: 330px; --dock-h: clamp(220px, 28vh, 320px); }
 body.show .state-pill { height: 46px; font-size: 18px; min-width: 200px; }
 body.show .btn-freeze { height: 52px; font-size: 20px; }
 body.show .jc-val { font-size: clamp(30px, 4.4vh, 50px); letter-spacing: -.035em; }
@@ -993,7 +1013,7 @@ body.show .arm-tab b { font-size: 15px; }
 /* ---- sidebar: the modes, icon over label (compact) or icon beside label (wide) ---- */
 .sidebar {
   top: var(--c-top); left: var(--pad); bottom: var(--pad);
-  width: var(--side-w);
+  width: var(--side-size); container: side / inline-size;
   z-index: 4;
   display: flex; flex-direction: column; gap: var(--s1);
   min-height: 0; overflow-y: auto; overflow-x: hidden;
@@ -1030,8 +1050,10 @@ body.show .arm-tab b { font-size: 15px; }
   :root { --side-w: 164px; }   /* labels fit; every px here is a px the Drive panel keeps */
   .brand { justify-content: flex-start; padding-left: var(--s4); gap: 10px; }
   .brand-name { display: inline; }
-  .side-head { display: block; }
   .sidebar { padding: var(--s1) var(--s2) var(--s2); }
+}
+@container side (min-width: 120px) {
+  .side-head { display: block; }
   .sidebar .tab { flex-direction: row; justify-content: flex-start; gap: 10px; height: 38px; padding: 0 12px; font: 550 13px/1 var(--f-ui); letter-spacing: -.003em; border-radius: calc(var(--r-panel) - var(--s2)); }
   .sidebar .tab svg { width: 18px; height: 18px; }
   .sidebar .tab[aria-selected="true"]::after { top: 11px; bottom: 11px; }
@@ -1055,6 +1077,10 @@ body.show .arm-tab b { font-size: 15px; }
    by side. Stack the number badge over the name so the whole word gets the column. */
 body.show .dock .m-kbd-lab { flex-direction: column; align-items: center; gap: 2px; padding: 3px 2px; }
 body.show .dock .m-kbd-lab span:last-child { text-align: center; }
+@container dock (min-width: 790.01px) and (max-width: 900px) {   /* three columns, just: as narrow as that */
+  .dock .m-kbd-lab { flex-direction: column; align-items: center; gap: 2px; padding: 3px 2px; }
+  .dock .m-kbd-lab span:last-child { text-align: center; }
+}
 
 /* ---- viewport toolbar: title + legend, arm picker, view controls (a slim glass strip) ---- */
 .viewbar {
@@ -1074,7 +1100,7 @@ body.show .dock .m-kbd-lab span:last-child { text-align: center; }
 /* ---- inspector: arm properties over the joint cards ---- */
 .inspector {
   top: var(--c-top); right: var(--pad); bottom: var(--pad);
-  width: var(--rail-w);
+  width: var(--rail-size); container: insp / inline-size;
   z-index: 4;
   display: flex; flex-direction: column; min-height: 0;
   overflow: hidden;   /* clip the scrolling cards to the rounded glass */
@@ -1111,21 +1137,35 @@ body[data-tab="motors"] .dock-title::after { content: "Check and number the serv
 .dock-hint { margin-left: auto; flex: none; display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--dim); white-space: nowrap; }
 .dock-hint kbd { font-size: 10px; padding: 0 4px; }
 
-/* The grab handle: a sheet grabber just inside the dock's top edge; its hit area reaches up
-   through the gutter so it is easy to catch. */
-.dock-grip {
-  position: absolute; left: 48px; right: 48px; top: calc(var(--pad) * -1); height: calc(var(--pad) + 12px); z-index: 6;
-  cursor: row-resize; touch-action: none;
-}
-.dock-grip::after {
-  content: ""; position: absolute; left: 50%; top: calc(var(--pad) + 4px); width: 36px; height: 4px; margin-left: -18px;
-  border-radius: 2px; background: rgba(255,255,255,.22);
+/* ---- panel edges to drag (layout.js) ---- */
+/* A grip is a strip along the edge with a small handle in it. The strip fills the gutter and reaches a
+   little further, so it is easy to catch. x: moves sideways, y: moves up and down. */
+.grip { position: absolute; z-index: 6; touch-action: none; }
+.grip-x { cursor: col-resize; }
+.grip-y { cursor: row-resize; }
+.grip::after {
+  content: ""; position: absolute; border-radius: 2px; background: rgba(255,255,255,.22);
   transition: background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
-.dock-grip:hover::after { background: rgba(255,255,255,.40); transform: scaleX(1.25); }
-body.dock-resizing .dock-grip::after { background: var(--accent); transform: scaleX(1.5); transition-duration: 60ms; }
-body.dock-resizing, body.dock-resizing * { cursor: row-resize !important; }
-body.dock-resizing .dock { box-shadow: var(--mat-edge), inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), var(--shadow-3); }
+.grip-x::after { top: 50%; left: calc(50% - 2px); width: 4px; height: 36px; margin-top: -18px; }
+.grip-y::after { left: 50%; top: calc(50% - 2px); width: 36px; height: 4px; margin-left: -18px; }
+.grip:hover::after { background: rgba(255,255,255,.40); }
+.grip-x:hover::after { transform: scaleY(1.25); }
+.grip-y:hover::after { transform: scaleX(1.25); }
+.grip.is-held::after { background: var(--accent); transition-duration: 60ms; }
+.grip-x.is-held::after { transform: scaleY(1.5); }
+.grip-y.is-held::after { transform: scaleX(1.5); }
+body.resizing-x, body.resizing-x * { cursor: col-resize !important; }
+body.resizing-y, body.resizing-y * { cursor: row-resize !important; }
+/* the panel that is being resized gets an accent edge */
+.dock:has(> .grip.is-held), body:has(.grip-rail.is-held) .inspector, body:has(.grip-side.is-held) .sidebar {
+  box-shadow: var(--mat-edge), inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), var(--shadow-3);
+}
+.grip-side { left: calc(var(--pad) + var(--side-size) - 2px); top: var(--c-top); bottom: var(--pad); width: calc(var(--pad) + 4px); }
+.grip-rail { right: calc(var(--pad) + var(--rail-size) - 2px); top: var(--c-top); bottom: var(--pad); width: calc(var(--pad) + 4px); }
+/* the dock's handle sits just inside its top edge, over the title strip */
+.dock-grip { left: 48px; right: 48px; top: calc(var(--pad) * -1); height: calc(var(--pad) + 12px); }
+.dock-grip::after { top: calc(var(--pad) + 4px); }
 
 /* ---- top bar at every width: brand/recheck label get room back now speed + chips moved ---- */
 @media (min-width: 1400px) { .recheck-btn span { display: inline; } }
@@ -1137,8 +1177,8 @@ body.dock-resizing .dock { box-shadow: var(--mat-edge), inset 0 0 0 1px color-mi
 /* ---- show layout (backtick) ---- */
 body.show .sidebar .tab { font-size: 12.5px; height: 66px; }
 body.show .sidebar .tab svg { width: 24px; height: 24px; }
-@media (min-width: 1560px) {
-  body.show .sidebar .tab { font-size: 16px; height: 46px; }
+@container side (min-width: 120px) {
+  body.show .sidebar .tab { font-size: 16px; height: 46px; padding: 0 10px; }
   body.show .sidebar .tab svg { width: 22px; height: 22px; }
   body.show .sidebar .tab[aria-selected="true"]::after { top: 13px; bottom: 13px; }
 }
@@ -1158,7 +1198,7 @@ body.show .dock-title::after { display: none; }
   body:has(> .modal-backdrop:not([hidden])) .app { scale: none; }
   .arm-tab { transition: none; }
   .arm-tab[data-kind="busy"] .arm-tab-dot { animation: none; }
-  .dock-grip::after { transition: none; transform: none !important; }
+  .grip::after { transition: none; transform: none !important; }
 }
 /* Reduced transparency (and browsers without backdrop-filter): the glass becomes solid
    graphite panels; the layout and depth shadows stay. */
@@ -1195,7 +1235,7 @@ body.show .dock-title::after { display: none; }
   .sidebar .tab[aria-selected="true"] { background: rgba(255,255,255,.14); }
   .panel { -webkit-mask-image: none; mask-image: none; }
   .modal-backdrop { background: rgba(6,7,8,.85); }
-  .dock-grip::after { background: rgba(255,255,255,.55); }
+  .grip::after { background: rgba(255,255,255,.55); }
   input:focus-visible, select:focus-visible, textarea:focus-visible, .m-input:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
   .btn-ghost { border-color: var(--line-2); }
   :focus-visible { outline-width: 3px; }
@@ -1205,5 +1245,5 @@ body.show .dock-title::after { display: none; }
   .topbar, .sidebar, .viewbar, .inspector, .dock, .lab, .modal, .arms-pop, .toast { border: 1px solid CanvasText; }
   .jcard::before, .state-led, .conn-dot { forced-color-adjust: none; }
   .sidebar .tab[aria-selected="true"] { border: 2px solid Highlight; }
-  .dock-grip::after { forced-color-adjust: none; background: CanvasText; }
+  .grip::after { forced-color-adjust: none; background: CanvasText; }
 }
