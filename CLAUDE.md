@@ -2,7 +2,7 @@
 
 Local, offline desktop app (Windows, Mac) that drives SO-101 robot arms (Feetech STS3215 servos).
 Python/FastAPI server + plain JS frontend in a pywebview window (`desktop/`, see docs/DESKTOP.md).
-The old web version (same server, in a browser) is kept as a fallback: docs/OLD-WEB-VERSION.md. See README.md for features and repo layout.
+The old web version (same server, in a browser) is kept as a fallback: docs/OLD-WEB-VERSION.md. See README.md for features, docs/DEVELOPING.md for repo layout and settings.
 
 ## Commands
 

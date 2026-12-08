@@ -1,7 +1,7 @@
 # The old web version
 
 Before there was a desktop app, ArmLab ran in a console window plus a browser tab. **New installs
-should use the [desktop app](DESKTOP.md).** The web version has the same screens, still gets every
+should use the [desktop app](../README.md#install).** The web version has the same screens, still gets every
 fix, and is kept for computers that cannot run the app:
 
 - laptops where Smart App Control or a school / work policy blocks the app,
@@ -34,7 +34,7 @@ The installed version is in the `VERSION` file of the install folder.
 
 1. Save an unfinished Teach draft as a trick (drafts stay in the browser).
 2. Relax the arm and close the web version.
-3. [Install the desktop app](DESKTOP.md). Its first start copies your arm roles, calibration backups
+3. [Install the desktop app](../README.md#install). Its first start copies your arm roles, calibration backups
    and saved tricks. This happens once.
 4. When everything is there, delete the old shortcut and, if you like, the old folder
    (`%LOCALAPPDATA%\ArmLab`, on a Mac `~/ArmLab`). Don't confuse it with the desktop app's
