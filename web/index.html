@@ -152,6 +152,7 @@
         <button class="icon-btn" id="ikBtn" title="IK handle on/off (drag the sphere at the gripper; Shift = up/down)" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
         <button class="icon-btn" id="orbitBtn" title="Idle auto-orbit on/off" aria-pressed="true"><svg><use href="#i-orbit"/></svg></button>
         <button class="icon-btn" id="viewBtn" title="Reset camera"><svg><use href="#i-view"/></svg></button>
+        <button class="icon-btn" id="sizesBtn" title="Put all panels back to their default sizes" aria-label="Reset panel sizes" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M15 4v16M3 14h12"/></svg></button>
       </div>
     </div>
 
@@ -212,7 +213,7 @@
 
     <!-- ============ MODE DOCK ============ -->
     <section class="dock" id="dock">
-      <div class="dock-grip" id="dockGrip" title="Drag to resize the panel (double-click: default size)" aria-hidden="true"></div>
+      <div class="grip grip-y dock-grip" id="dockGrip" title="Drag to resize (double-click: default size)" aria-hidden="true"></div>
       <div class="dock-head">
         <span class="dock-title" aria-hidden="true"></span>
         <span class="dock-hint"><kbd>Tab</kbd> next mode</span>
@@ -226,6 +227,10 @@
         <div class="panel" role="tabpanel" id="mount-maths" data-panel="maths" hidden></div>
       </div>
     </section>
+
+    <!-- Panel edges to drag (js/layout.js); the dock has its own, above -->
+    <div class="grip grip-x grip-side" id="sideGrip" title="Drag to resize (double-click: default size)" aria-hidden="true"></div>
+    <div class="grip grip-x grip-rail" id="railGrip" title="Drag to resize (double-click: default size)" aria-hidden="true"></div>
   </div>
 
   <div class="toasts" id="toasts" aria-live="polite"></div>
@@ -296,6 +301,7 @@
             <li><kbd>M</kbd><span>sound on / off</span></li>
             <li><kbd>F1</kbd> <kbd>?</kbd><span>this help</span></li>
           </ul>
+          <p class="help-note">Drag the edge of a panel to resize it. Double-click the edge to undo that.</p>
         </section>
       </div>
       <div class="modal-actions"><button class="btn btn-primary" id="helpClose">Close</button></div>

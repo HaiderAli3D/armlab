@@ -1,6 +1,8 @@
 /* ArmLab Maths tab: a console around the 3D arm (js/maths.js, js/maths-modules.js).
      left slab (.lab) | the open scene with the dials (.m-mth-hud) | inspector with the motor channels
-     bottom slab = the dock, without its title strip and grip: the layout is fixed, nothing to open or close
+     bottom slab = the dock, without its title strip: nothing to open or close
+   Every slab can be resized, and so can the instruments in it (js/layout.js: edge and split). This tab has
+   a dock height of its own (--deck-user), the other tabs share one.
    Same rules as modes.css: translucent fills on the glass (no second blur), one accent, colour only for
    status and joint identity. Two more here:
    - Joint colours are never the only sign: a numbered badge goes with them.
@@ -10,38 +12,52 @@
 /* ---------------------------------------------------------------- the frame */
 body[data-tab="maths"] {
   --lab-l: clamp(306px, 24.5vw, 430px);
+  --lab-size: var(--lab-l);
+  --scene-min: 250px;                                                  /* width the arm keeps */
+  --scene-w: calc(100vw - var(--f-left) - var(--f-right));
+  --lab-min: 300px;
+  --lab-max: max(var(--lab-min), calc(100vw - var(--c-left) - var(--c-right) - var(--pad) - var(--scene-min)));
+  /* the sidebar and the inspector leave room for the left slab and the arm */
+  --side-room: calc(100vw - var(--rail-w) - var(--pad) * 5 - var(--lab-min) - var(--scene-min));
+  --rail-max: clamp(var(--rail-min), calc(100vw - var(--c-left) - var(--pad) * 3 - var(--lab-min) - var(--scene-min)), 720px);
   --dock-h: clamp(204px, 26.5vh, 292px);
-  --dock-size: var(--dock-h);                                          /* a dragged dock height is for the other tabs */
-  --f-left: calc(var(--c-left) + var(--lab-l) + var(--pad));           /* the camera centres on what is left */
-  --dial: clamp(84px, 12.5vh, 150px);                                  /* width of a dial */
+  --dock-size: var(--dock-h);
+  --stage-min: calc(var(--dials) + 130px);
+  --deck-min: 150px;
+  --deck-max: var(--dock-max);
+  --f-left: calc(var(--c-left) + var(--lab-size) + var(--pad));        /* the camera centres on what is left */
+  --dial: max(58px, min(clamp(84px, 12.5vh, 150px), var(--scene-w) / 4 - 30px));   /* width of a dial: four in a row fit */
   --dials: calc(var(--dial) * .8 + 50px);                              /* height of the row of dials */
 }
-body[data-tab="maths"].dock-sized { --dock-size: var(--dock-h); }
-body.show[data-tab="maths"] { --dock-h: clamp(204px, 28vh, 310px); --rail-w: clamp(300px, 23vw, 440px); }
+body[data-tab="maths"].dock-sized { --dock-size: var(--dock-h); }        /* that height is for the other tabs */
+body[data-tab="maths"].deck-sized { --dock-size: clamp(var(--deck-min), var(--deck-user), var(--deck-max)); }
+/* a wider sidebar or inspector: the left slab gives way before the arm does */
+body[data-tab="maths"]:is(.lab-sized, .rail-sized, .side-sized) { --lab-size: clamp(var(--lab-min), var(--lab-user, var(--lab-l)), var(--lab-max)); }
+body.show[data-tab="maths"] { --dock-h: clamp(204px, 28vh, 310px); --rail-w: clamp(300px, 23vw, 440px); --rail-min: 300px; }
 /* The dials stand in a row over the arm; in a short wide window two on each side. The arm is framed clear
    of them. A narrow window (the desktop app goes down to 960x640) has small dials without their notes. */
 @media (max-width: 1180px) { body[data-tab="maths"] { --dial: 58px; --dials: calc(var(--dial) * .8 + 30px); } }
-@media (min-height: 700px), (max-width: 1180px) { body[data-tab="maths"] :is(.twin-focus, .banner, .absent-note, .offline) { top: calc(var(--f-top) + var(--dials)); } }
-@media (max-height: 699px) and (min-width: 1181px) { body[data-tab="maths"] .twin-focus { left: calc(var(--f-left) + var(--dial) + 24px); right: calc(var(--f-right) + var(--dial) + 24px); } }
+@media (min-height: 700px), (max-width: 1180px) { body[data-tab="maths"] { --note-in: var(--dials); } body[data-tab="maths"] :is(.twin-focus, .banner, .absent-note, .offline) { top: calc(var(--f-top) + var(--dials)); } }
+@media (max-height: 699px) and (min-width: 1181px) { body[data-tab="maths"] { --scene-min: 400px; --stage-min: 250px; --dial: clamp(84px, 12.5vh, 150px); } body[data-tab="maths"] .twin-focus { left: calc(var(--f-left) + var(--dial) + 24px); right: calc(var(--f-right) + var(--dial) + 24px); } }
 body[data-tab="maths"] .viewbar { left: var(--f-left); }
 body[data-tab="maths"] :is(.dock-head, .dock-grip, .hud-legend, .insp-hint) { display: none; }
 body.multi-arm[data-tab="maths"] .stage-hud { display: none; }      /* the arm picker needs the room */
 body[data-tab="maths"] .panels { border-radius: var(--r-panel); }
 body[data-tab="maths"] .panel { padding: 0; overflow: auto hidden; -webkit-mask-image: none; mask-image: none; }
-body:not([data-tab="maths"]) :is(.m-mth-left, .m-mth-hud, .m-mth-sheet, .jc-mth, .jc-strain, .jc-key, .insp-head .m-mth-q) { display: none; }
+body:not([data-tab="maths"]) :is(.m-mth-left, .grip-lab, .grip-deck, .m-mth-hud, .m-mth-sheet, .jc-mth, .jc-strain, .jc-key, .insp-head .m-mth-q) { display: none; }
 
 .m-mth {
   --load: var(--accent-hover, #3d82ec);
   --fs: 12px; --fs-cap: 10.5px;
   min-height: 0; font-size: var(--fs); line-height: 16px;
 }
-.m-mth-left { top: var(--c-top); left: var(--c-left); width: var(--lab-l); bottom: calc(var(--dock-size) + var(--pad) * 2); z-index: 4; display: flex; flex-direction: column; overflow: hidden auto; scrollbar-width: thin; container: lab / size; animation: fade var(--t-slow) var(--ease); }
+.m-mth-left { top: var(--c-top); left: var(--c-left); width: var(--lab-size); bottom: calc(var(--dock-size) + var(--pad) * 2); z-index: 4; display: flex; flex-direction: column; overflow: hidden auto; scrollbar-width: thin; container: lab / size; animation: fade var(--t-slow) var(--ease); }
 .m-mth-deck { height: 100%; min-width: 880px; display: grid; grid-template-columns: minmax(166px, 160fr) minmax(0, 220fr) minmax(0, 205fr) minmax(0, 385fr); container: deck / size; }
 .m-mth :is(p, h2, h3, h4, dl, dd) { margin: 0; }
 .m-mth-v { font-family: var(--f-mono); font-variant-numeric: tabular-nums; white-space: pre; user-select: text; }
 
 /* one instrument: engraved into the slab, parted by hairlines */
-.m-mth-mod { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 7px 12px 8px; }
+.m-mth-mod { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 7px 12px 8px; }
 .m-mth-left > .m-mth-mod + .m-mth-mod { border-top: 1px solid var(--line); }
 .m-mth-deck > .m-mth-mod + .m-mth-mod { border-left: 1px solid var(--line); }
 .m-mth-head { flex: none; display: flex; align-items: center; gap: 8px; height: 22px; margin-bottom: 2px; min-width: 0; }
@@ -81,7 +97,7 @@ body:not([data-tab="maths"]) :is(.m-mth-left, .m-mth-hud, .m-mth-sheet, .jc-mth,
 .m-mth-tip { position: absolute; top: 5px; transform: translateX(-50%); padding: 2px 8px; border-radius: 999px; background: var(--panel-solid-2); color: var(--text); font-size: 11.5px; line-height: 15px; white-space: nowrap; pointer-events: none; }
 
 /* ---------------------------------------------------------------- dials over the scene */
-.m-mth-hud { position: absolute; left: calc(var(--f-left) + 16px); right: calc(var(--f-right) + 16px); top: calc(var(--f-top) + 8px); display: flex; justify-content: space-evenly; pointer-events: none; animation: fade var(--t-slow) var(--ease); }
+.m-mth-hud { --in: clamp(4px, (var(--scene-w) - 250px) / 10, 16px); container: hud / inline-size; position: absolute; left: calc(var(--f-left) + var(--in)); right: calc(var(--f-right) + var(--in)); top: calc(var(--f-top) + 8px); display: flex; justify-content: space-evenly; pointer-events: none; animation: fade var(--t-slow) var(--ease); }
 .m-mth-hud > div { display: contents; }
 @media (max-height: 699px) and (min-width: 1181px) {
   .m-mth-hud { top: var(--f-top); bottom: var(--f-bottom); justify-content: space-between; }
@@ -104,12 +120,11 @@ body:not([data-tab="maths"]) :is(.m-mth-left, .m-mth-hud, .m-mth-sheet, .jc-mth,
 .m-mth-dialv i { display: block; margin-top: 2px; color: var(--muted); font: 450 var(--fs-cap)/1 var(--f-ui); }
 .m-mth-dialn { margin-top: -6px; font-weight: 600; font-size: 12px; white-space: nowrap; }
 .m-mth-dial small { color: var(--text-2); font-size: 11px; line-height: 14px; white-space: nowrap; }
-@media (max-width: 1180px) {
-  .m-mth-hud { left: calc(var(--f-left) + 4px); right: calc(var(--f-right) + 4px); }
+/* little room: small dials without their notes */
+@container hud (max-width: 446px) {
   .m-mth-dialv b { font-size: 14px; }
   .m-mth-dialv i, .m-mth-dial small { display: none; }
-  .m-mth-dialv { top: 19px; }
-  .m-mth-dialn { margin-top: -3px; font-size: 9.5px; letter-spacing: -.02em; }
+  .m-mth-dial .m-mth-dialn { margin-top: -3px; font-size: 9.5px; letter-spacing: -.02em; }
 }
 
 /* ---------------------------------------------------------------- motor channels in the joint cards */
@@ -141,6 +156,28 @@ body[data-tab="maths"].follower-absent .jc-bar { pointer-events: none; }
 .m-mth-track i.meas { bottom: 0; height: 5px; background: var(--jc); }
 .m-mth-track::after { content: ""; position: absolute; top: 0; bottom: 0; left: var(--rated, 33%); width: 1px; background: rgba(255,255,255,.45); }
 .m-mth-track.is-grip::before { content: ""; position: absolute; inset: 0 0 0 50%; background: repeating-linear-gradient(135deg, rgba(255,255,255,.10) 0 3px, transparent 3px 7px); }
+
+/* ---------------------------------------------------------------- dragging (js/layout.js) */
+/* the slabs' handles are in the gutter: there is no title strip to put them on */
+.grip-lab { left: calc(var(--c-left) + var(--lab-size) - 2px); top: var(--c-top); bottom: calc(var(--dock-size) + var(--pad) * 2); width: calc(var(--pad) + 4px); }
+.grip-deck { left: 48px; right: 48px; top: calc(var(--pad) * -1 - 2px); height: calc(var(--pad) + 4px); }
+body:has(.grip-lab.is-held) .m-mth-left { box-shadow: var(--mat-edge), inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), var(--shadow-3); }
+/* between instruments: the hairline itself, which lights up */
+.grip-line { z-index: 2; }
+.grip-line.grip-x { top: 0; bottom: 0; left: -6px; width: 11px; }
+.grip-line.grip-y { left: 0; right: 0; top: -6px; height: 11px; }
+.grip-line::after { border-radius: 0; background: transparent; }
+.grip-line.grip-x::after { inset: 0 auto 0 4px; width: 3px; height: auto; margin: 0; }
+.grip-line.grip-y::after { inset: 4px 0 auto; width: auto; height: 3px; margin: 0; }
+.m-mth .grip-line::after { transform: none; }
+.grip-line:hover::after { background: rgba(255,255,255,.30); }
+.grip-line.is-held::after { background: var(--accent); }
+/* Once a border has been dragged the instruments share the slab by flex-basis (set by layout.js). Their
+   text grows with them, and what does not fit scrolls inside its own instrument. */
+.m-mth-deck.is-split { display: flex; }
+.is-split > .m-mth-mod { flex: 1 1 25%; max-height: none; container-type: size; }
+.m-mth-left.is-split > .m-mth-mod { flex-shrink: 0; }      /* this slab scrolls */
+:is(.is-split, body.deck-sized .m-mth-deck) > .m-mth-mod > .m-mth-body { margin: -3px; padding: 3px; overflow: hidden auto; scrollbar-width: thin; }
 
 /* ---------------------------------------------------------------- left slab */
 .is-jac { flex: 1 0 auto; max-height: 340px; }
@@ -191,7 +228,7 @@ body[data-tab="maths"].follower-absent .jc-bar { pointer-events: none; }
 .m-mth-pill[data-kind="sim"] i { background: var(--cyan); box-shadow: 0 0 8px color-mix(in srgb, var(--cyan) 70%, transparent); }
 .m-mth-pill[data-kind="model"] i { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
 .m-mth .m-btn { min-height: 28px; padding: 0 6px; font-size: 12px; }
-.m-mth-poses { flex: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 2px; }
+.m-mth-poses { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-top: 2px; }
 .m-mth-sws { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-evenly; margin-top: 5px; }
 /* a switch: the track lights up, the knob slides */
 .m-mth-sw { display: flex; align-items: center; gap: 9px; height: 25px; padding: 0 4px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font: 550 12px/1 var(--f-ui); cursor: pointer; white-space: nowrap; }
@@ -280,6 +317,22 @@ body:has(#banner:not([hidden])) .m-mth-sheet { max-height: calc(100vh - var(--f-
   .m-mth-mat td { width: 78px; font-size: 13px; }
   .m-mth-mid { font-size: 19px; line-height: 22px; }
 }
+@container lab (min-width: 520px) {
+  .m-mth-jac thead td { width: 110px; }
+  .m-mth-jac tbody :is(th, td), .m-mth-mat td { font-size: 15px; }
+  .m-mth-mat td { width: 104px; }
+  .m-mth-mid { font-size: 24px; line-height: 28px; }
+  .m-mth-dir { grid-template-columns: 9em 1fr 40px; font-size: 14px; }
+}
+@container (max-width: 200px) { .is-split .m-mth-chip { padding: 0 4px; } .is-split .m-mth-poses .m-btn { padding: 0 2px; } .is-split .m-mth-stat .m-mth-v { font-size: 12.5px; } }
+/* resized instruments: text in step with the room (the module is the container here) */
+.m-mth-left.is-split .m-mth-jac { font-size: clamp(11px, min(6cqh, 3.3cqw), 22px); }
+.m-mth-left.is-split .m-mth-jac tbody :is(th, td) { font-size: inherit; }
+.m-mth-left.is-split .m-mth-dir { flex: 1 1 18px; max-height: 56px; font-size: clamp(11.5px, min(11cqh, 3.2cqw), 20px); grid-template-columns: 7.2em 1fr 2.6em; }
+.m-mth-left.is-split .m-mth-dir .m-mth-bar { height: 40%; min-height: 7px; max-height: 18px; border-radius: 9px; }
+.m-mth-left.is-split .m-mth-mid { font-size: clamp(14px, min(21cqh, 4.7cqw), 44px); line-height: 1.2; }
+.m-mth-left.is-split .m-mth-mat { flex: 1; }
+.m-mth-left.is-split .m-mth-mat td { width: 19cqw; height: auto; font-size: clamp(11px, min(8cqh, 3.3cqw), 24px); }
 @container deck (max-width: 1120px) { .m-mth-stat span:last-child { display: none; } }
 @container deck (max-width: 900px) { .is-ik .is-head { display: none; } .m-mth-chip { padding: 0 5px; } }
 @container deck (min-height: 240px) { .m-mth-mod { padding: 11px 16px 12px; } .m-mth-verdict { min-height: 32px; } }
@@ -326,7 +379,7 @@ body:has(#banner:not([hidden])) .m-mth-sheet { max-height: calc(100vh - var(--f-
   .m-mth-sheet { -webkit-backdrop-filter: none; backdrop-filter: none; }
   .m-mth-dial { --tile: 7px; background: var(--mat-thick); border-radius: 8px; box-shadow: 0 0 0 var(--tile) var(--mat-thick), 0 0 0 calc(var(--tile) + 1px) var(--line-2); }   /* a solid tile; the spread is its margin */
 
-  @media (max-width: 1180px) { .m-mth-dial { --tile: 0px; border-radius: 6px; } }
+  @container hud (max-width: 446px) { .m-mth-dial { --tile: 0px; border-radius: 6px; } }
 }
 @media (forced-colors: active) {
   :is(.m-mth-chip, .m-mth-q, .m-mth-textbtn, .m-mth-sw i, .m-mth-track, .m-mth-bar, .m-mth-plot, .m-mth-sheet) { border: 1px solid CanvasText; }
