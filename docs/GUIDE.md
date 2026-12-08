@@ -1,365 +1,436 @@
-# ArmLab facilitator guide
+# How to use ArmLab
 
-The hands-on guide for running a workshop with ArmLab. For install and developer notes see the
-[README](../README.md).
+Not installed yet? Start with the [install steps](../README.md#install). The pictures here use simulated arms.
 
-ArmLab is a desktop app for Windows and Mac that drives the SO-101 follower arm (6 Feetech STS3215
-servos) from one laptop, usually shown on a projector. It runs fully offline. Its built-in server is
-the only thing that talks to the arm, and it enforces every safety rule. The window only sends requests.
+**Start here**
+- [Safety rules](#safety-rules)
+- [Plug in and make the first move](#plug-in-and-make-the-first-move)
+- [The window](#the-window)
+- [Try it without an arm](#try-it-without-an-arm)
 
-If a laptop cannot run the app, use [the old web version](OLD-WEB-VERSION.md). The screens are the same;
-this guide says where starting and stopping differ.
+**The six modes**
+- [Drive](#drive): move the arm
+- [Tricks](#tricks): play ready-made moves
+- [Teach](#teach): make your own moves
+- [Calibrate](#calibrate): set each joint's middle and range
+- [Motors](#motors): check and number the motors
+- [Maths](#maths): see the numbers behind the arm
 
----
+**More**
+- [Leader arm](#leader-arm) and [two pairs of arms](#two-pairs-of-arms)
+- [How ArmLab finds the arms](#how-armlab-finds-the-arms)
+- [Keyboard](#keyboard), [gamepad](#gamepad) and [arm states](#arm-states)
+- [Menus, files, updates and closing](#menus-files-updates-and-closing)
+- [Troubleshooting](#troubleshooting)
 
-## 1. Safety rules (read these to the group)
+## Safety rules
 
-1. **Unplugging the power is the real emergency stop.** The on-screen FREEZE button (or Esc / Space)
-   stops motion and holds position, but it is software. If anything looks wrong, pull the arm's
-   **12 V power plug**, not the USB cable. Keep that plug within reach of the facilitator.
-2. Keep hands, hair and cables out of the arm's reach while it is **armed** (torque on, state
-   pill HOLDING / MOVING / PLAYING).
-3. Before you press **RELAX**, support the arm with one hand. Relax uses damping mode, so the arm
-   sinks slowly rather than dropping, but the gripper and wrist can still swing.
-4. Clear the table in front of the arm before you play tricks. Tricks start the moment you
-   click them and run at full speed by default (turn the speed dial down if you want).
-5. When a joint strains against something (load 50 % or more), its card turns orange. Load never
-   stops the arm unless you set `"load_autofreeze": true` in `config.json`. ArmLab does no
-   temperature handling (the number is shown only); the servo firmware cuts out on its own at about 70 °C.
-6. If ArmLab loses a held jog key (you switch to another window or open a menu), the jog stops within
-   0.3 s. A playing trick keeps going even when the window is hidden; press FREEZE to stop it.
-7. **An arm can keep holding after ArmLab is closed**, so that it can't fall. If an arm is holding when
-   you close ArmLab, it asks: **Keep holding and quit**, **Relax and quit** (support the arm first, it may
-   drop) or **Cancel**. At the end of a session support the arm and choose *Relax and quit*.
-   ArmLab is already closed and the arm still holds? Support it and unplug its power.
-   The old web version, in the browser, does not ask: press RELAX while you support the arm, *then*
-   close its black window.
+1. **The power plug is the real emergency stop.** FREEZE (the red button, Space or Esc) stops every arm and
+   holds it still, but it is software. If anything looks wrong, pull the arm's **12 V power plug**, not the
+   USB cable. Keep the plug within reach.
+2. **Keep hands, hair and cables away** while the motors are on (the state at the top says HOLDING, MOVING,
+   PLAYING or TELEOP).
+3. **Many things switch the motors on by themselves:** a jog key, a joint bar, dragging the arm in the 3D
+   view, a pose, a trick and LEADER DRIVES. ArmLab does not ask first.
+4. **Support the arm before it goes limp.** RELAX, Start teaching, Re-calibrate, Revert, Restore calibration,
+   motor numbering, Swap arms, and changing an arm's role or pair all let go of the arm. It may sink slowly
+   or drop.
+5. **Clear the table before you play a trick.** It starts as soon as you click, at full speed unless you
+   turned the speed down.
+6. **Watch for a red STRAIN label on a joint.** It is pushing hard against something (50 % load or more).
+   ArmLab does not stop the arm for this. It shows motor temperature but does not act on it either: a
+   motor switches itself off at about 70 °C, and the arm may then drop.
+7. **A trick keeps playing when the window is hidden.** A jog stops when you release the key or switch windows.
+8. **Don't mix up the power supplies.** The follower uses 12 V, the leader usually 5 V. 12 V can destroy a 5 V
+   leader's motors. Check the label on the supply.
+9. **An arm can keep holding after ArmLab is closed,** so that it does not fall. If ArmLab is closed and the
+   arm still holds, support it and unplug its power.
 
-## 2. Setup (once per laptop)
+## Plug in and make the first move
 
-**Send attendees to the [download table in the README](../README.md#download)**, or straight to:
+If the arm is newly built, do [Motors](#motors) first, then [Calibrate](#calibrate), then come back here.
 
-- Windows 10 or 11: [ArmLab-Setup.exe](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Setup.exe)
-- Mac with an Apple chip: [ArmLab-Mac-arm64.dmg](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-arm64.dmg)
-- Mac with an Intel chip: [ArmLab-Mac-x86_64.dmg](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-x86_64.dmg)
+1. Clear the space around the arm. Plug in its 12 V power, then its USB cable.
+2. Open ArmLab (Windows: **ArmLab Desktop**, Mac: **ArmLab** in Applications). The arm is found within a
+   second or two. If **Follower** still says "not plugged in", click **Recheck arms**.
+3. Set **Speed** on the right to about 20 %. It starts at 100 %.
+4. Open **Drive** and hold **Q**, then **A**. The base turns one way, then the other. Let go to stop.
+   Joints that were folded past their safe range move back into it first.
+5. Try the other joints: **W/S**, **E/D**, **R/F**, **T/G**, and **Y/H** for the gripper. Hold **Shift** to
+   move slowly.
+6. Press **Space**. This is FREEZE: the arm stops and holds. Get used to it before you go faster.
 
-Expect one security prompt per laptop, because the app is not signed yet. [DESKTOP.md](DESKTOP.md) has the
-clicks for Windows and Mac. Tips for the day:
+**To finish:** click **Rest** and wait until the arm has stopped (the state says HOLDING). Then support it with
+one hand, press **RELAX**, close ArmLab and unplug the power.
 
-- Ask people to install at home. Put the files on a USB stick too, with **ArmLab-Setup-Offline.exe** (from
-  the [release page](https://github.com/HaiderAli3D/armlab/releases/tag/desktop)) for a Windows laptop without WebView2 when the wifi is bad.
-- If a school or work laptop blocks the app, use [the old web version](OLD-WEB-VERSION.md) there. It needs
-  wifi to install.
-- ArmLab updates itself when you click **Update now**. Do that before the workshop, not during it.
+## The window
 
-Manual setup, for development:
+![The ArmLab window with the Drive mode open](screenshots/drive.png)
 
-- Python 3.10 or newer (3.12 to run or build the desktop app, see [DESKTOP.md](DESKTOP.md#develop)).
-- `pip install -r requirements.txt` (pyserial, fastapi, uvicorn, numpy, websockets; pytest and httpx
-  are only needed for the tests). `requirements-runtime.txt` is the smaller set the old web version installs.
-- Connect the arm's USB servo board. ArmLab finds it by USB vendor ID (CH340/CH343 `1A86`, FTDI
-  `0403` or CP210x `10C4`, set in `config.json` under `usb_vids`) and works out by itself
-  whether it is the follower or the leader (see section 3a). The COM number does not matter.
-
-## 3. Start
-
-- **Open ArmLab**: on Windows *ArmLab Desktop* in the Start menu or on the desktop, on a Mac *ArmLab* in
-  Applications. Only one ArmLab can use the arms: close the web version first if it is running.
-- For a projector press **F11** (Mac: the green button) for full screen.
-- The app starts even with no arm plugged in. The top bar then shows grey chips,
-  **Follower · not plugged in** and **Leader · not plugged in**. Plug the arms in at any time,
-  in any order: each one is found within a second or two ("Leader arm plugged in"), with no
-  restart. Unplugging an arm is not an error either: its chip just goes grey again. The app
-  only switches to the simulator when you start it with `--sim`.
-
-**From source** (developers): `python -m desktop.main` opens the window; `start.bat` or
-`python -m server.app` uses the browser at http://localhost:8000. Command-line options (`--http-port`,
-`--host`, `--allow-origin` and `--no-browser` only matter in the browser):
-
-| Option | Meaning |
+| Where | What it does |
 |---|---|
-| `--sim` | Use the simulated arm, even when the real one is plugged in |
-| `--port COM15` | Pick the follower's serial port yourself |
-| `--leader COM16` | Pick the leader's serial port yourself |
-| `--no-leader` | Run without a leader arm, even if one is plugged in |
-| `--http-port 8000` | Web port |
-| `--host 127.0.0.1` | Bind address (default: this laptop only) |
-| `--allow-origin URL` | Only when the web page is served by another server (`?ws=`): also accept that page, e.g. `http://localhost:5500`. Other web pages can never connect |
-| `--no-browser` | Don't open a browser tab |
-| `--sim-fresh-leader` / `--sim-fresh-follower` | Simulator: that arm's 6 motors all start on ID 1, like new motors (to rehearse the Motors tab) |
-| `--sim-arms follower,leader` | Simulator: which virtual arms are plugged in at start (`leader`, `follower` or `none`; default both; `follower2` / `leader2` add the second pair, `all` = all four). Plug and unplug them later from the Arms popover |
+| **Top, left** | The **Follower** and **Leader** boxes show which arms are plugged in. Click one for [details](#how-armlab-finds-the-arms). **Recheck arms** looks for them again. Next to it is the arm's [state](#arm-states) |
+| **Top, right** | **ARM** switches the motors on. **RELAX** lets the arm go limp. **FREEZE** stops every arm and holds it |
+| **Left** | The six modes. Below them: sound, the large show layout, and keyboard help |
+| **Middle** | The live 3D view of your arm |
+| **Right** | The **Speed** slider and one card for each joint |
+| **Bottom** | The controls of the mode you chose. Drag its top edge to resize it |
 
-`python -m server.app --sim` runs a full demo with no hardware. Use it to rehearse.
+**Joint cards.** Drag a bar to move that joint. The white marker is where the joint is, the ring is where it
+is going, and the striped ends are outside its safe range. **OUT OF RANGE** means the joint is past its safe
+range, which is normal for a folded arm. It moves back in when the motors switch on.
 
-## 3a. Finding the arms (auto-detection)
+**3D view.** Drag empty space to turn the view, use the mouse wheel to zoom, and click the cube button to
+reset it. The view turns slowly by itself when you leave it alone. The eye-shaped button switches that off.
+The crosshair button shows or hides the blue ball at the gripper.
 
-ArmLab watches the USB ports all the time. When a servo board appears it decides its role in
-this order:
+**On a projector.** Press **F11** for full screen (Mac: the green button). Press **`** (the key left of 1 on
+many keyboards) for the show layout, which makes the important things bigger and hides small details.
 
-1. **Remembered board:** `known_boards` in `config.json` (in the app: *File > Show data folder*) maps each board's USB serial number to
-   `follower`, `leader` or `ignore`. The two workshop boards are already in it.
-2. **Motor voltage:** for a new board ArmLab only *reads* the motors' supply voltage (it writes
-   nothing). The follower runs at about 12 V, the SO-101 leader at about 5 V: under 8 V means
-   leader, 8 V or more means follower. The result is saved in `known_boards`, so next time the
-   board is recognised at once. This also works when all six motors are still on number 1.
-3. **No motor answers** (motor power off): if only one role is still free, the board gets it
-   for now, marked "guessed" in the Arms popover. As soon as its motors are powered, the voltage
-   is checked before anything is written, and the role is corrected if the guess was wrong.
+## Try it without an arm
 
-Two boards are never given the same role: if a second board also looks like a follower, it is
-marked **conflict** (amber) and not used until you pick its role.
+The simulator gives you a virtual follower and leader. Everything works as with real arms.
 
-**Arms popover:** click the Follower or Leader chip in the top bar. It shows each arm's status
-with a quick button (Reconnect, Motors or Calibrate), and every plugged-in board with its port,
-motor voltage, USB serial and how its role was found. The **Follower / Leader / Ignore**
-dropdown changes a board's role straight away and remembers it. In the simulator the popover
-also has plug / unplug switches for the two virtual arms.
+On **Windows**:
 
-With only the leader plugged in, the app still works: the leader's twin is live, and the Motors
-and Calibrate tabs work on the leader. Drive, Tricks and Teach say "Plug in the follower arm".
-The Maths tab works out its sums for the folded rest pose and marks them "Model only".
-If the follower is unplugged while the leader drives, teleop ends cleanly. If the leader is
-unplugged, the follower holds still and follows again when the leader is back.
+1. Close ArmLab.
+2. Press **Windows key + R**.
+3. Paste this and press Enter:
 
-## 3b. Several arms at once (2 followers, 2 leaders)
+   ```
+   "%LOCALAPPDATA%\Programs\ArmLab\ArmLabApp.exe" --sim
+   ```
 
-Plug in a second follower (and, if you have one, a second leader) and it becomes **arm B** by
-itself; the first stays arm A. Leader A drives follower A, leader B drives follower B, both at
-the same time. Two followers with no leaders work too.
+The Follower box now says **Follower (sim)**. Click it to plug virtual arms in and out. Close ArmLab and open
+it normally to go back to real arms. Tricks you save in the simulator are kept with your others.
 
-**All the arms are drawn together in the 3D view, each in its own place.** Click an arm (or
-its "ARM A / ARM B" pill at the top of the view) to control it: the keys, joint cards and
-every tab (drive, tricks, teach, calibrate, motors, maths) then belong to that arm. The other arm
-keeps doing what it was doing and keeps moving live on screen. **FREEZE (and Space) stops
-every arm**, whichever one is selected; RELAX and ARM act on the selected arm.
+To rehearse numbering new motors, add ` --sim-fresh-leader` to the end of that line. In **Motors**, the small
+**SIM** strip then "plugs in" cables and "wiggles" joints.
 
-Which board is A or B is remembered by its USB serial (`board_pairs` in `config.json`); to
-change it, click an arm chip in the header and pick "Pair A / Pair B" next to the board. A
-third follower (or leader) is listed but not used.
+On a Mac, [run ArmLab from source](DEVELOPING.md#run-from-source) for the simulator.
 
-## 3c. Idle animations
+## Drive
 
-In the **Tricks** tab, the **Idle** group has 27 looping moves that use the whole arm (Breathe,
-Look about, Sway, Curious, Sleepy, Fidget, Stargaze, Double take, Yawn, Heartbeat, Metronome,
-Sniff about, Groove, Listen, Little wave, Impatient, Seaweed, Tai chi, Conductor, Painter,
-Curious bird, Cat stretch, Patrol, Shadow boxing, DJ, Sunflower, Explorer) and **Shuffle**,
-which mixes them. They run without a break: the arm does not go back to the middle between
-rounds, or between two shuffled moves. Click one to start; it keeps going
-until you click it again, press Stop / FREEZE / RELAX, or move the arm any other way. "When
-left alone" makes an arm that is armed and holding start idling by itself after that long (it
-never switches the motors on by itself). Motors get warm when they hold for a long time:
-RELAX the arms during breaks.
+**For:** moving the arm yourself.
 
-## 4. Arm states
+| To do this | Do this |
+|---|---|
+| Move one joint | Hold its key. The colours on screen match the parts of the arm |
+| Go to a set pose | Click **Home** (straight and centred), **Ready** (raised) or **Rest** (folded) |
+| Move by an exact amount | Pick a joint (keys **1** to **6**), then click **−15°** to **+15°** |
+| Centre a joint | Pick it, then click **Centre** (gripper: **Half open**) |
+| Turn a joint in the 3D view | Drag that part of the arm |
+| Move the gripper to a place | Drag the **blue ball** at its tip. Hold **Shift** before you drag to go only up or down. A red ball means it cannot reach |
+
+> [!IMPORTANT]
+> **The real arm moves while you drag,** not when you let go. The see-through arm shows where it is heading.
+> Dragging in the 3D view works in every mode.
+
+## Tricks
+
+**For:** playing ready-made moves.
+
+![The Tricks mode previewing a bow](screenshots/tricks.png)
+
+1. Clear the table. For a first try, turn **Speed** down.
+2. Open **Tricks** and point at a tile. The see-through arm shows the move.
+3. Click the tile. The motors switch on and the trick plays at once.
+4. Click **Stop** to end it early. The arm then holds still where it is.
+
+**Good to know**
+
+- One trick plays at a time. Stop it before you start another.
+- The gripper never closes below 15 % open during a trick. If it is slow, the trick waits for it.
+- Your own tricks are at the bottom, under **Yours**. Click the bin on a tile to delete it.
+
+### Idle animations
+
+Scroll down to **Idle** for 27 moves that loop, such as Breathe, Look about and Tai chi. **Shuffle** plays them
+one after another at random.
+
+- Click a tile to start it. Click it again, press **Stop**, or move the arm to end it.
+- **When left alone** starts Shuffle by itself after 30 seconds, 2 minutes or 10 minutes. It is off at first,
+  applies to every arm, and only starts on an arm that is already holding.
+- Motors get warm when they hold for a long time. RELAX the arms during breaks.
+
+## Teach
+
+**For:** making your own moves. You pose the arm by hand and ArmLab plays the poses back.
+
+![The Teach mode with five saved poses](screenshots/teach.png)
+
+1. Support the arm with one hand and click **Start teaching**. The arm goes limp.
+2. Move the arm to a pose and press **K** (or click **Add keyframe**). Do this for each pose, at least two.
+3. In the **Filmstrip**, change how many seconds each pose takes, reorder poses or delete them.
+4. Lower the arm until it rests on the table, take your hands away and click **Play**. The motors switch on and the arm moves. **Loop** repeats it.
+5. Type a name and click **Save as trick**. It appears in **Tricks** under **Yours**.
+6. Click **Clear** before you start a new one.
+
+### Record from a leader arm
+
+1. Plug in a [leader arm](#leader-arm) and click **Record from leader**. The follower starts copying it.
+2. Wait until the follower has caught up. Recording starts then.
+3. Move the leader, for up to 5 minutes, and click **Stop recording**.
+4. The leader still drives the follower. Press **O** to stop that.
+5. Click **Play** to check the recording, then name it and click **Save as trick**.
+
+## Calibrate
+
+**For:** telling ArmLab the middle and the ends of each joint. You need it for a newly built arm, after you
+rebuild a joint, or when the 3D arm does not match the real one. [Number the motors](#motors) first.
+
+![The Calibrate mode, waiting for the middle pose](screenshots/calibrate-middle-pose.png)
+
+1. With a leader plugged in, choose **Follower** or **Leader**.
+2. **Support the arm.** It goes limp as soon as you click **Re-calibrate**.
+3. Click **Re-calibrate**. A backup of the old values is saved by itself.
+4. Hold the arm like the see-through one: upright, elbow bent, wrist straight, gripper half open. Click
+   **Set middle**.
+5. Move each joint all the way to both ends. The bars grow as you go. Skip **Wrist roll**, which turns all
+   the way round.
+6. Lower the arm until it rests on the table, click **Done** and look for "Calibration saved".
+
+**Good to know**
+
+- **To undo,** click **Cancel** during the steps. Afterwards, support the arm and click **Revert to previous
+  calibration**: the arm goes limp straight away.
+- A joint you did not move keeps its old range.
+- The calibration is stored in the motors, so it stays with the arm when you change computers.
+- If ArmLab closes or the USB cable comes out during calibration, the old values are put back, at the latest
+  when that arm is connected again. If only the arm's power went off, switch it on, click **Cancel** and start over.
+- **Export LeRobot JSON** saves the values in LeRobot's format and shows where the file is.
+
+## Motors
+
+**For:** checking the motors, and giving each motor its own number (ID), 1 to 6. New motors all come as
+number 1, and the arm cannot work until each has its own.
+
+![The Motors mode with all six motors OK](screenshots/motors.png)
+
+**To check an arm:** plug in its USB and its own power supply, open **Motors**, and choose **Follower** or
+**Leader**. The follower (12 V) is the arm that moves by itself. The leader (usually 5 V) is a second arm that
+you move by hand. If you have one arm, it is normally the follower. ArmLab checks by itself, and **All motors
+OK** means you are done.
+
+Checking the follower stops a trick that is playing. Checking the leader does not, so press FREEZE first if an
+arm is moving.
+
+**To number the motors,** click **Assign motor IDs** and choose how your arm is right now. A follower goes
+limp, so rest it on the table first.
+
+### It's already built
+
+The motors are on the arm. **First unplug the cables from the board to the motors and from motor to
+motor.** Leave the board's USB cable and power plugged in. Then add one motor cable per step.
+
+![Numbering step 1: the cable to plug in glows green](screenshots/motors-numbering.png)
+
+1. Plug in the cable that glows green in the picture. The first one goes from the board to the base motor.
+2. Wait. ArmLab listens by itself and finds the motor.
+3. Gently wiggle the joint it names. ArmLab goes on when it feels the movement. If a different joint moved,
+   tap that joint's button, then **Next**.
+4. Do the same for each motor up to the gripper.
+5. Click **Next: Calibrate**.
+
+![The wiggle test for the base](screenshots/motors-wiggle.png)
+
+### Loose motors
+
+The motors are not on the arm yet.
+
+1. Connect **only** the motor ArmLab names, starting with the gripper.
+2. When it says the ID is assigned, unplug that motor, put it aside and click **Next**.
+3. After the base motor, click **Finish**. Label the motors so you don't mix them up.
+4. Build the arm, plug everything in, click **Check motors**, then [calibrate](#calibrate).
+
+**Good to know**
+
+- **Cancel** pauses and saves your progress. **Resume** carries on later.
+- If one motor talks at the wrong speed, **Check motors** finds it and a **Fix speed of motor** button appears.
+- **Show details** lists the technical side.
+
+## Maths
+
+**For:** seeing the numbers behind the arm. Everything is live and on screen at once.
+
+![The Maths mode](screenshots/maths.png)
+
+| Part | What it shows |
+|---|---|
+| **Dials** over the arm | Power, the hardest-working motor, freedom to move, and reach |
+| **Joint cards** (right) | Torque needed and measured, strain, power, current and temperature. Drag a bar to move the joint |
+| **Jacobian** | How the tip moves when each motor turns. Click a column or press **1** to **5** to light up that motor on the arm |
+| **Freedom to move, Tip position, Tip matrix** | How easily the tip can move, and where it is |
+| **Switches** | What is drawn on the arm: Axes, Ellipsoid, Strain glow, Weights. **Specs** lists motor and arm data |
+| **Power, last minute** | A graph of the power used |
+| **Pretend load** | Pick an egg, a phone or a can to see if the arm could hold it here. The arm does not move |
+| **IK solver** | How ArmLab finds the joint angles for a place. **Test target** and **Too far** only move the see-through arm |
+
+**Good to know**
+
+- Click the small **?** button on a part for an explanation. Most include the equation.
+- **Home**, **Ready** and **Rest** here move the real arm, as they do in Drive.
+- The IK settings also change the blue ball you drag. Click **Reset** when you are finished.
+- Torque and power are estimates (torque to about 30 %), because the motors have no torque sensor.
+- Without a follower it shows **Model only**: the sums for a folded arm.
+
+## Leader arm
+
+A **leader** is a second SO-101 that you move by hand. The **follower** copies it. ArmLab never switches the
+leader's motors on.
+
+![A leader arm driving the follower](screenshots/leader.png)
+
+1. Plug in both arms, USB and power, each with [its own supply](#safety-rules). The **LEADER DRIVES** button appears at the top.
+2. Keep clear of the follower and hold the leader in a safe pose.
+3. Click **LEADER DRIVES** or press **O**. It says "catching up…" while the follower moves to the same pose.
+4. When it says "following", move the leader.
+5. Press **O** again to stop. The follower keeps holding, so support it before you press RELAX.
+
+**Good to know**
+
+- The **Speed** slider does not slow the follower down here.
+- FREEZE, RELAX, a jog key, a pose or a trick also stop the leader driving.
+- If the leader is unplugged, the follower holds still and catches up when it is back.
+- "Leader isn't calibrated" means: open [Calibrate](#calibrate), choose **Leader**, and re-calibrate it.
+- If a follower joint turns the wrong way or sits a few degrees off, see
+  [settings](DEVELOPING.md#settings-in-configjson).
+
+## Two pairs of arms
+
+Plug in a second follower and it becomes **arm B**. A second leader drives arm B, at the same time as leader A
+drives arm A. Two followers without leaders work too.
+
+![Two pairs of arms in one 3D view](screenshots/two-pairs.png)
+
+- **Choose an arm** by clicking it in the 3D view, or with **ARM A** / **ARM B** above it. The keys, the joint
+  cards and every mode then belong to that arm. The other one carries on with what it was doing.
+- **FREEZE stops every arm.** ARM and RELAX only affect the chosen one.
+- Only the chosen arm's leader is drawn in 3D.
+- To swap A and B, support the arms (they go limp), click a Follower or Leader box and change **Pair A** /
+  **Pair B** next to the board.
+- A third follower or leader is listed there but not used.
+
+## How ArmLab finds the arms
+
+Plug arms in or out at any time and in any order. You never choose a port.
+
+<img src="screenshots/arms-list.png" alt="The Arms list, with a role next to each USB board" width="456">
+
+Click the **Follower** or **Leader** box to open this list. ArmLab decides what each board is like this:
+
+1. **It remembers** boards it has seen before.
+2. **It measures the motor voltage** of a new board. About 12 V is a follower, about 5 V is a leader.
+3. **It guesses** if no motor answers, and shows "Follower?" or "Leader?". Switch the arm's power on and it
+   checks again.
+
+**Wrong way round?** Support the arms first, because a follower that is holding goes limp. Then change **Follower / Leader / Ignore** next to the board. ArmLab remembers it.
+**Swap arms** in Calibrate swaps the two.
+
+A leader on its own also works: it moves in the 3D view, and you can use Motors and Calibrate on it.
+
+## Keyboard
+
+Press **F1** or **?** in ArmLab to see this list.
+
+| Key | What it does |
+|---|---|
+| **Esc** | FREEZE, even while you type or a box is open. ArmLab must be the window in front |
+| **Space** | FREEZE, except while you type or a drop-down list is selected |
+| Backspace | RELAX. Support the arm first |
+| Q / A | Base rotation |
+| W / S | Shoulder lift |
+| E / D | Elbow |
+| R / F | Wrist flex |
+| T / G | Wrist roll |
+| Y / H | Gripper open / close |
+| Shift (hold) | Move slowly |
+| 1 to 6, then arrow keys | Pick a joint, then move it |
+| Home / End | Home pose / Rest pose |
+| − / = | Speed down / up |
+| Tab / Shift+Tab | Next / previous mode |
+| P | Play the chosen trick (Tricks) or the filmstrip (Teach) |
+| K | Teach: add a pose. Also works while the leader drives |
+| L / Delete | Teach: loop on or off / delete the pose under the mouse, or the last one |
+| O | LEADER DRIVES on or off |
+| M | Sound on or off |
+| ` | Show layout |
+| F11 | Full screen (Windows) |
+
+The movement keys work in every mode.
+
+## Gamepad
+
+Plug it in and wait for "Gamepad connected". If it is unplugged, every arm freezes.
+
+| Control | What it does |
+|---|---|
+| Left stick | Base rotation (left / right), shoulder lift (up / down) |
+| Right stick | Wrist roll (left / right), elbow (up / down) |
+| D-pad up / down | Wrist flex |
+| RT / LT | Open / close the gripper |
+| RB / LB | Speed up / down |
+| **B** | **FREEZE** |
+| A | Play the chosen trick |
+| Y | Home pose |
+| Start | ARM |
+
+These are the button names of an Xbox controller.
+
+## Arm states
+
+The state is shown at the top, next to **Recheck arms**.
 
 | State | Meaning |
 |---|---|
-| RELAXED | Torque off or damping. You can move the arm by hand. |
-| HOLDING | Torque on, holding still |
-| MOVING | Jogging, or moving to a target |
-| PLAYING | Playing a trick |
-| TEACH | Relaxed so people can pose the arm by hand and record keyframes |
-| TELEOP | LEADER DRIVES is on: the follower copies the leader arm |
-| CALIBRATING | The calibration wizard is running |
-| NOT PLUGGED IN | No board for this arm (grey chip, not an error). Plug it in: it is found by itself |
-| FAULT | Lost contact with the servos (check power and USB). It retries by itself; Reconnect in the Arms popover retries now |
-| NEEDS SETUP | Some motors share a number (or have an odd one, or aren't plugged in yet). Open the Motors tab |
-| MOTOR SETUP | The Motors tab wizard is running. The arm is limp |
+| RELAXED | The arm is limp. You can move it by hand |
+| HOLDING | The motors are on and the arm is still |
+| MOVING | A joint is being moved |
+| PLAYING | A trick, an idle animation or a pose is playing |
+| TEACH | The arm is limp so you can pose it |
+| TELEOP | The leader is driving the follower |
+| CALIBRATING | Calibration is running |
+| MOTOR SETUP | The motors are being numbered. The arm is limp |
+| NEEDS SETUP | Motors share a number or are missing. Open [Motors](#motors) |
+| NO FOLLOWER | No follower is plugged in |
+| NO ARM | ArmLab has no connection to the arm |
+| FAULT | ArmLab lost contact with the motors. Check power and USB. It tries again by itself |
+| CONNECTING | The window is waiting for the rest of ArmLab to answer |
 
-**ARM:** switches the motors on at once. A joint resting outside its safe range glides back
-in at 60°/s. On this arm the shoulder lift and elbow usually rest just past their limits, so
-expect them to move when you arm. You rarely need ARM at all: jogging, dragging a range bar,
-picking a pose or playing a trick arms a relaxed arm by itself.
+## Menus, files, updates and closing
 
-## 5. Modes
+- **Share a trick:** **File > Export trick** saves one as a file. **File > Import trick** loads one.
+- **Keep a calibration safe:** **File > Back up calibration** and **Restore calibration**. A backup only fits the
+  arm it came from. That arm goes limp while it is restored, so support it.
+- **Find your files:** **File > Show data folder** has your tricks, calibration backups and settings.
+- **Update:** when "A new ArmLab is ready" appears, click **Update now**, or **Later** to keep working. To look
+  yourself, use **Help > Check for updates**.
+- **See your version:** **Help > About ArmLab**.
+- **Close:** ArmLab stops every arm first. If an arm is holding, it asks what to do:
+  - **Relax and quit:** support the arm first, it may drop.
+  - **Keep holding and quit:** the arm stays up with its motors on.
+  - **Cancel:** go back. A trick that was playing does not carry on.
 
-- **Drive:** jog each joint with the keyboard or a gamepad, or drag a joint card's range bar to
-  set a target. In the 3D view you can also grab a part of the selected arm to rotate its joint,
-  or drag the sphere at the gripper tip (the IK handle; Shift = up/down only) to move the arm
-  there. Both preview on the ghost arm first. The crosshair button in the 3D view toggles the
-  IK handle. The **Home** button sends every joint to mid-range. **Rest** folds the arm up.
-- **Tricks:** 29 built-in moves (Home, Ready, Rest, Wave hello, Nod yes, Shake no, Bow, Look around, Chomp,
-  Dance, Stretch, Ta-da!, Pick & place, Quick draw, Karate chop, Drum roll, Sneeze, Radar sweep,
-  Applause, Robot, Cobra, Figure eight, Disco, Inspect, Gone fishing, Ripple, Peekaboo, Eureka,
-  Weightlifter), plus the idle animations (section 3c). Hover a tile to preview it on the 3D
-  ghost, and click it to play it straight away. Every trick first glides from wherever the arm
-  is, at up to `lead_in_dps` (150°/s in `config.json`). The speed dial (default 100 %) scales
-  playback, capped at `max_joint_speed_dps` (270°/s) per joint, and the gripper never closes
-  below 15 % during a trick. **Gripper sync** (`gripper_sync`, on by default) slows a trick
-  while the gripper is still travelling, so a slow gripper still completes every move.
-- **Teach:** the arm relaxes. Pose it by hand and press **K** to add a keyframe, then edit each
-  frame's duration and Play or Save. Saved tricks go to `tricks/user/<id>.json`. Delete files
-  there to clean up after a session.
-- **Calibrate:** a read-only table of each joint's offset and range, plus **Export LeRobot JSON**,
-  which writes `calibration/lerobot_so101_follower.json`. The **Re-calibrate** button opens
-  the re-calibration wizard (see section 8).
-- **Motors:** check and number the servos (see section 8b).
-- **Maths:** a control panel around the arm. Everything is on screen at once and live (in a small
-  window the left panel scrolls and a few secondary numbers move to tooltips):
-  - **Motor channels** (the joint cards on the right): drag a bar to move the joint, and see the torque
-    it needs, what it measures, its strain, power, current and temperature.
-  - **Dials** over the 3D view: power, hardest-working motor, freedom to move and reach.
-  - **Jacobian, freedom, tip position and tip matrix** on the left. Click a column, or press 1 to 5, to
-    pick a motor: its card, its axis and its arrow on the arm light up together.
-  - **Master switches:** Home / Ready / Rest, and what is drawn on the arm (axes, ellipsoid, strain glow,
-    weights). **Specs** lists the control loop, motor and arm data.
-  - **Power** of the last minute, and a **pretend load** that shows what the gripper could hold here.
-  - **IK solver:** the settings of the search behind the blue handle. They change the real handle until you
-    press Reset or reload the page. Test targets only move the see-through arm.
+The [old web version](OLD-WEB-VERSION.md) has no menus and does not ask when you close it.
 
-  **?** on an instrument explains it, with the equation. Torque and power are estimates from each motor's
-  current and voltage: the motors have no torque sensor.
+## Troubleshooting
 
-  ![The Maths console](screenshots/11-maths-console-1600.png)
-
-## 6. Keyboard map
-
-| Key | Action |
+| What you see | What to do |
 |---|---|
-| **Esc** | FREEZE (works everywhere, even while typing in a text field or with a dialog open) |
-| **Space** | FREEZE (not while typing in a text field) |
-| Backspace | RELAX (motors go limp: support the arm) |
-| Q / A | Base rotation + / − |
-| W / S | Shoulder lift + / − |
-| E / D | Elbow + / − |
-| R / F | Wrist flex + / − |
-| T / G | Wrist roll + / − |
-| Y / H | Gripper open / close |
-| 1–6 then ← / → (or ↑ / ↓) | Select a joint, then jog it |
-| Shift (held) | Fine (slow) jog |
-| Home / End | Home pose / Rest pose |
-| − / + | Speed down / up by 10 |
-| Tab (Shift+Tab) | Next (previous) tab |
-| K | Teach: add a keyframe (also while the leader drives) |
-| P / L / Delete | Teach tab: play / loop on-off / delete the hovered (or last) keyframe |
-| O | LEADER DRIVES on / off |
-| M | Mute or unmute sounds |
-| F1 or ? | Help overlay |
-| ` (backtick) | Projector "Show" layout |
+| **Follower** says "not plugged in" | Check the USB cable at both ends, then click **Recheck arms**. Try another cable: some only charge |
+| "no motor power", or "Follower?" | Plug in the arm's power supply |
+| Follower and leader are the wrong way round | Click one of the boxes and change the [role](#how-armlab-finds-the-arms) next to the board |
+| "motors need numbering" or NEEDS SETUP | Open [Motors](#motors) and follow the steps |
+| FAULT | Check the power and the cables between the motors. ArmLab tries again every 2 seconds, or click **Reconnect** |
+| The 3D arm does not match the real arm | [Calibrate](#calibrate) the arm |
+| A joint says OUT OF RANGE | Normal for a folded arm. If it stays after the motors are on, [calibrate](#calibrate) the arm |
+| A joint says STRAIN | Press FREEZE and look for something in the way or a load that is too heavy |
+| LEADER DRIVES is missing | It only shows when a follower and a leader are both plugged in |
+| "A trick is already playing" | Press **Stop**, then start the other one |
+| **Add keyframe** does nothing | Click **Start teaching** first |
+| "The browser version of ArmLab is running" | Close the old web version's black window, then click **Retry** |
+| "3D view unavailable on this computer" | The computer has no usable graphics for 3D. The other controls still work |
+| ArmLab is closed but the arm is stiff | It is still holding. Support it and unplug its power |
+| ArmLab will not install, open or update | See [install help](DESKTOP.md) |
 
-RELAX is one click on the on-screen button, or Backspace.
-
-## 7. Bring-up checklist (real arm, start of every workshop)
-
-1. Plug the power in first, then USB. Start `start.bat` and check that the Follower chip shows a
-   COM port (not SIM, not "not plugged in"), that the Arms popover lists the board as Follower,
-   and that all 6 joint cards show readings at about 12 V and room temperature.
-2. **Torque off:** move each joint by hand. The 3D twin must follow in the same direction. If a
-   joint turns the wrong way, flip its `dir` in `config.json`. Check that the gripper reads about
-   0 % when closed and 100 % when open. If it's reversed, set `joints[5].dir` to -1 (this only
-   affects the twin) and note it.
-3. **RELAX:** check that damping works (joints feel stiff and sink slowly).
-4. **ARM:** shoulder lift and elbow should glide back into range (60°/s).
-5. Set the speed to 20 % and jog each joint a little both ways.
-6. Play each trick once (lower the speed dial first if you like). Check that **Ready** and
-   **Rest** clear the table.
-7. Test FREEZE (Space) during a trick. Then switch windows during a jog: the arm must stop.
-8. At the end, support the arm, press RELAX, then stop the server. Unplug power.
-
-## 8. Calibration notes
-
-- The calibration lives **in each servo's EEPROM**: Homing_Offset and Min/Max position limits,
-  in LeRobot convention. ArmLab reads it at start-up and never needs a calibration file.
-- Units: joint degrees = `(raw − (min+max)/2) × 360/4096`. Gripper % = position between min
-  (0 %) and max (100 %). Wrist roll is full-turn (0..4095).
-- **Export** writes `calibration/lerobot_so101_follower.json`, in LeRobot's format
-  (`{name: {id, drive_mode, homing_offset, range_min, range_max}}`), so you can copy it into a
-  LeRobot setup.
-- **Re-calibrate** (two clicks, only when the calibration is clearly wrong). Support the arm first:
-  1. Press **Re-calibrate**. It starts at once: a **backup** of the current values is saved
-     silently to `calibration/backup-<date-time>.json` and the motors go limp.
-  2. Hold the arm in the **middle pose** (every joint centred, like the ghost arm) and press
-     *Set middle*. Every joint then reads about 2047 and the range sweep starts by itself.
-  3. Move each joint from one end of its travel to the other (the bars grow), then press
-     **Done**: the limits are written to the motors straight away ("Calibration saved").
-     A joint you did not move (less than 100 ticks) keeps its old range; wrist roll is always
-     0..4095. A servo whose write cannot be confirmed is reported as a warning, the rest are saved.
-  *Cancel* during the wizard puts the backup back.
-- **Motors:** checks that every motor answers with its own number, and numbers them step by
-  step (see section 8b).
-- **Revert to previous calibration** (link in the Calibrate tab) restores the most recent backup
-  in `calibration/` at any time. If the server is stopped mid-wizard, it restores the backup itself.
-  Simulator runs keep their backups in `calibration/sim/`, so they are never used on the real arm.
-- ArmLab never writes Torque_Enable = 128, the servo "set middle" command. That would overwrite
-  the calibration.
-
-## 8a. Leader arm (optional)
-
-A second SO-101, the **leader**, can be plugged in next to the follower. It is moved by hand and
-the follower copies it. The leader is read-only: ArmLab only ever turns its torque off (and writes
-its calibration from the wizard). It never sends it a goal or turns its motors on.
-Without a leader, everything works as before and the Leader chip says "not plugged in".
-
-- **Which board is which:** found automatically (section 3a): remembered USB serial, else the
-  motor voltage (leader about 5 V, follower about 12 V). If the roles are ever wrong, change them
-  in the Arms popover, or click **Swap arms** in the Calibrate tab, which swaps the two roles and
-  remembers them. `--port` / `--leader` pin a role to a COM port.
-- **Teleop:** press **LEADER DRIVES** (or **O**). The follower arms itself, glides to the leader's
-  pose at 60°/s ("catching up…"), then follows at full speed ("following"). Every target stays
-  inside the follower's safe range. If the leader stops answering, the follower holds still and
-  catches up again when it is back. FREEZE, RELAX, jogging, a pose, a trick or calibration end
-  teleop. The joint cards show the leader as a blue diamond, and the Drive tab shows the tracking
-  error.
-- **Direction or offset differences:** if a follower joint moves the wrong way or sits a few
-  degrees off, edit `leader_map` in `config.json` (per joint: `follower = leader × scale + offset`,
-  e.g. `{"scale": -1, "offset": 0}` to flip a joint).
-- **Record from the leader:** Teach tab, **Record from leader** (starts teleop if needed), move the
-  leader, then **Stop**. The take appears as one filmstrip item ("Recording 12.4 s", sampled at
-  10 Hz, up to 5 minutes). Play, loop or **Save as trick**. Recorded tricks play back with smooth
-  linear interpolation.
-- **Calibrate the leader:** Calibrate tab, switch **Follower | Leader** to Leader. Export writes
-  `calibration/lerobot_so101_leader.json`, and Re-calibrate runs the same wizard on the leader
-  (backups go to `calibration/leader/`). If the leader still has factory values, the tab shows
-  "Leader isn't calibrated: run Re-calibrate".
-- `--sim` simulates both arms (virtual boards SIMF at 12.2 V and SIML at 5.0 V, found by the same
-  voltage check); the simulated leader drifts slowly so teleop is visibly live.
-  Simulator exports and backups go to `calibration/sim/`.
-
-## 8b. Numbering motors (Motors tab)
-
-Every motor needs its own number, 1 to 6. New motors all come as number 1, and when several
-motors share a number they talk over each other, so the arm can't work. ArmLab notices this
-and shows a yellow banner: **"Leader motors need numbering"** (or "Arm motors…"). Click
-**Open Motors**. The app checks every step itself, so you just follow the big text.
-
-1. **Pick the arm.** Use the **Follower | Leader** switch at the top. The card shows the six
-   motors: green **OK**, **×2 shared**, or **? not heard**. **Check motors** listens again.
-   If everything is fine it says **All good!**, and you're done.
-2. **Press "Number the motors"** and pick how your arm is right now:
-   - **It's already built:** the arm is assembled but the motor cables are **not plugged in
-     yet**. You build up the chain by plugging in **one cable per step**:
-     - Step 1: plug one cable from the board into the base motor.
-     - Next steps: plug one more cable, from the last connected motor into the next one
-       (base → shoulder → elbow → wrist flex → wrist roll → gripper). The cable to add glows
-       green in the picture.
-     - After each step, **wiggle the joint** that glows on the 3D arm. When the meter moves, the
-       app says "That's the Base rotation!" and goes on. If a different joint moved, tap that
-       joint's coloured button instead.
-   - **Loose motors:** the motors aren't on the arm yet. Plug in **only one motor**, the one
-     the app names (gripper first, then down the arm). The app numbers it, then you unplug it and
-     plug in the next one.
-3. **Done!** Confetti, then press **Next: Calibrate**. That opens the Calibrate tab for the same
-   arm. After the loose-motors method, build the arm and plug everything in first. Until then the
-   banner says "plug them all in", and **Check motors** clears it once all six answer.
-
-If something is wrong, the app says what to do in plain words, for example "Two new motors
-popped up at once: unplug the last cable and add motors one at a time" or "I can't hear a new motor: is the cable
-pushed in all the way?". **Cancel** stops at any time. The wizard remembers where you were,
-even if you reload the page, and **Resume** carries on. **Show details** shows the technical
-side (IDs, speeds, scan times). If one motor talks at the wrong speed, a **Fix speed** button
-appears. To rehearse without hardware: `python -m server.app --sim --sim-fresh-leader`, then use
-the small **SIM** strip under the wizard to "plug in" cables and "wiggle" joints.
-
-## 9. Files
-
-```
-start.bat            launcher
-config.json          known_boards (USB serial -> role), board_pairs (A/B), ports, thresholds, joint names/colours/keys, twin dir signs, rest/ready poses
-server/              Python backend (app, arm controller, Feetech driver, simulator, tricks, calibration)
-tricks/builtin.json  built-in tricks; tricks/user/ = taught tricks
-calibration/         backups + LeRobot export
-web/                 the screens (3D twin and vendor files are local; no internet needed)
-PROTOCOL.md          the backend <-> frontend contract
-```
-
-Run the tests with `python -m pytest server/tests -q`. They only use the simulator.
+Still stuck? Open **Help > Show log file** and [report the problem](https://github.com/HaiderAli3D/armlab/issues).

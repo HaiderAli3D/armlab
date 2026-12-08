@@ -1,7 +1,14 @@
-# ArmLab desktop app (Windows and Mac)
+# Install help: the ArmLab app for Windows and Mac
 
-This is the normal way to use ArmLab: its own window, no console, no browser tab. It replaces
-[the old web version](OLD-WEB-VERSION.md), which has the same screens and can stay installed next to it.
+More detail on installing, updating and removing ArmLab. The short steps are in the
+[README](../README.md#install), and how to use it is in the [guide](GUIDE.md). All downloads are on the
+[Releases page](https://github.com/HaiderAli3D/armlab/releases/latest).
+
+- [Install on Windows](#install-on-windows)
+- [Install on a Mac](#install-on-a-mac)
+- [Coming from the old web version](#coming-from-the-old-web-version)
+- [Use](#use): closing, menus, updates, your files, uninstalling
+- [Develop](#develop): build and release the app
 
 ## Install on Windows
 
@@ -10,7 +17,10 @@ This is the normal way to use ArmLab: its own window, no console, no browser tab
    internet, unless Microsoft's WebView2 is missing: Windows 11 and most Windows 10 laptops have
    it, otherwise setup downloads it. For a laptop with neither WebView2 nor internet, use the much
    larger [**ArmLab-Setup-Offline.exe**](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Setup-Offline.exe).
-3. Start **ArmLab Desktop** from the Start menu or the desktop.
+3. Leave **Start ArmLab** ticked on the last page. Later, start **ArmLab Desktop** from the Start menu or the
+   desktop.
+
+If setup says **"ArmLab is running"**, close ArmLab and press **Retry**.
 
 **"Windows protected your PC"** appears because the app is not signed yet: click **More info**, then **Run
 anyway**. If *Smart App Control* blocks it, Windows has no way to allow only this app. Use
@@ -28,7 +38,7 @@ Needs macOS 13.3 (Ventura) or newer.
 
    1. Open the downloaded **.dmg** file and drag **ArmLab** onto the **Applications** folder next to it.
    2. Open your **Applications** folder and double-click **ArmLab**. The first time, your Mac blocks it and says
-      it could not verify the app. **This is expected.** Click **Done** (*not* "Move to Trash").
+      it could not verify the app. **This is expected.** Click **Done** (on older Macs: **Cancel**), *not* "Move to Trash".
    3. Open **System Settings** (Apple menu > System Settings).
    4. Click **Privacy & Security** in the list on the left.
    5. Scroll down to **Security**. Next to the message that **ArmLab was blocked**, click **Open Anyway**.
@@ -44,9 +54,10 @@ instead. If your Mac does not let you choose "Open Anyway", use [the old web ver
 
 ## Coming from the old web version
 
-The first start copies arm roles, calibration backups and saved tricks from the web version
-(`%LOCALAPPDATA%\ArmLab`, on a Mac `~/ArmLab`). This happens once; afterwards the two versions do not
-share changes. Not copied: an unsaved Teach draft and display preferences, because they live in
+The app copies arm roles, calibration backups and saved tricks from the web version
+(`%LOCALAPPDATA%\ArmLab`, on a Mac `~/ArmLab`) at its first start. This happens once; afterwards the two
+versions do not share changes. If you install the web version only later, its calibration backups and tricks
+are still copied at the next start, but not its arm roles. Not copied: an unsaved Teach draft and display preferences, because they live in
 the browser. Save a Teach draft as a trick first. Close one version before starting the other.
 
 ## Use
@@ -60,15 +71,25 @@ the browser. Save a Teach draft as a trick first. Close one version before start
   freezes every arm and reloads it.
 - **F11** is full screen, **F5** reloads the page (and freezes). On a Mac: the green button, and
   Cmd+R. Esc and Space are still FREEZE.
+- **Help:** the guide, the keyboard list, *Check for updates*, the log file, and *About ArmLab* with the
+  version you have.
 - **The 12 V plug is still the real emergency stop.**
 
-**Updates.** ArmLab offers a new build in the same dialog as before. *Update now* downloads and
-checks it, closes ArmLab (with the question above if an arm is holding), installs and reopens it.
+**Updates.** ArmLab looks for a new version when it starts and every 6 hours, and says *A new ArmLab is
+ready*. *Update now* downloads and checks it, closes ArmLab (with the question above if an arm is holding),
+installs and reopens it. *Later* hides it until the next start. If a Mac says you may not change the folder,
+download the new version and drag it into Applications yourself.
 
 **Your files** are in `%LOCALAPPDATA%\ArmLabData`, on a Mac in
 `~/Library/Application Support/ArmLab` (*File > Show data folder*), the log in its `logs` folder.
-To uninstall on a Mac, move ArmLab to the Trash; your files stay. On Windows, uninstalling
-from *Installed apps* asks whether to delete calibration and tricks; the default is to keep them.
+
+**Uninstall.**
+
+- **Windows:** remove *ArmLab Desktop* in Settings > Apps > Installed apps. It asks whether to delete your
+  calibration backups and tricks too. *No* keeps them and your arm roles, but the log, display preferences and
+  an unsaved Teach draft are always deleted.
+- **Mac:** move ArmLab to the Trash. Your files stay. To delete them too, delete the folder
+  `~/Library/Application Support/ArmLab`.
 
 ## Develop
 
@@ -97,7 +118,8 @@ you build for (Windows needs Inno Setup 6). It starts the packaged app with simu
 GitHub runs both on Windows, an Apple chip Mac and an Intel Mac. Its Intel Mac has no graphics
 card, so the 3D view is not checked there.
 
-**Release:** `.github/workflows/desktop.yml` makes test builds on every push. Users get one only
+**Release:** `.github/workflows/desktop.yml` makes test builds on every push to `main`
+(or `desktop-app`). Users get one only
 when it is started by hand on `main`:
 `gh workflow run desktop.yml --ref main -f publish=true`. Keep the workflow's file name: its run
 number is the build number, and installed copies only accept a higher one.
