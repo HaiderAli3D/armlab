@@ -15,7 +15,7 @@
 // Shell contract: ctx.motors = { showArm(arm) }; ctx.twin.highlightJoint(i | null).
 
 import { isVirtual } from './arms.js';
-import { followerGone } from './program.js';
+import { followerGone, programDrives } from './program.js';
 import { h, icon, esc, applyJointVars } from './icons.js';
 import { hasLeader, leaderOf } from './leader.js';
 
@@ -823,7 +823,8 @@ export default function init(ctx) {
     const aState = armState(arm, s);
     const l = leaderOf(s);
     const port = arm === 'leader' ? (l.sim ? 'virtual leader' : l.port) : (s.sim || s.virtual ? 'virtual arm' : s.port);
-    armInfo.textContent = !armPresent(arm, s) ? 'not plugged in' : `${port || ''}${aState ? ` · ${String(aState).toLowerCase().replace('_', ' ')}` : ''}`;
+    armInfo.textContent = arm === 'follower' && programDrives(s) ? 'virtual arm · driven by a program'
+      : !armPresent(arm, s) ? 'not plugged in' : `${port || ''}${aState ? ` · ${String(aState).toLowerCase().replace('_', ' ')}` : ''}`;
   }
 
   function render(force = false) {

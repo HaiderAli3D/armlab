@@ -318,7 +318,6 @@ class ProgramBus(SimBus):
         data = data[:256 - addr]
         self._log(s, addr, int.from_bytes(data, "little"), len(data))
         motion = {n for n in MOTION_REGS if addr <= REG[n][0] < addr + len(data)}
-        was_on = self.mem[s][TORQUE_ENABLE_ADDR] == 1
         if motion:               # only another motion packet replaces one that is not used yet
             self._written[s] = motion
         for a, value in enumerate(data, addr):
@@ -329,15 +328,17 @@ class ProgramBus(SimBus):
                     self._here_is_the_middle(s)
                 continue
             self.mem[s][a] = value
-        on = self.mem[s][TORQUE_ENABLE_ADDR] == 1
-        if "Goal_Position" in motion and not on:
-            self._limp_goal.add(s)
-        elif on and not was_on and s in self._limp_goal:
-            # The stored goal counts when the motor comes on, however long ago it was written.
-            # (Not measured on a real motor; ArmLab itself always writes the present position first.)
-            self._written[s] = self._written[s] | {"Goal_Position"}
-        if on:
-            self._limp_goal.discard(s)
+        if "Goal_Position" in motion:
+            on = self.mem[s][TORQUE_ENABLE_ADDR] == 1
+            (self._limp_goal.discard if on else self._limp_goal.add)(s)
+
+    def _control_tick(self, sid: int) -> None:
+        """A goal written while the torque was off counts as soon as it is on, however long that takes.
+        (Not measured on a real motor; ArmLab itself always writes the present position first.)"""
+        if sid in self._limp_goal and self.mem[sid][TORQUE_ENABLE_ADDR] == 1:
+            self._limp_goal.discard(sid)
+            self._written[sid] = self._written[sid] | {"Goal_Position"}
+        super()._control_tick(sid)
 
     def _here_is_the_middle(self, s: int) -> None:
         off = int(round(self._enc[s])) % 4096 - 2048
@@ -345,6 +346,7 @@ class ProgramBus(SimBus):
         self._set(s, "Homing_Offset", encode_sm(max(-2047, off), 11))
         self._use[s]["goal"] = None
         self._limp_goal.discard(s)
+        self._written[s] = self._written[s] - {"Goal_Position"}
         self._vel[s] = 0.0
 
 

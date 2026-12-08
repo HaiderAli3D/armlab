@@ -579,3 +579,42 @@ def test_one_huge_frame_does_not_keep_the_others_waiting(live, baud):
     assert late[len(late) // 2] < 0.02 and late[int(len(late) * 0.95)] < 0.06, late[-5:]
     live.lab.vport.cut(vbus(live))
     t.join(5)
+
+
+def test_a_disconnected_program_that_does_nothing_takes_no_place(live):
+    """A notebook that keeps its dead port object, say."""
+    live.virtual()
+    kept = []
+    for _ in range(3):
+        kept.append(live.open())
+        live.do(cmd="program_disconnect")
+        live.do(cmd="program_allow")
+    until(lambda: not [t for t in threading.enumerate() if t.name == "port-client"], 4)
+
+
+def test_choosing_virtual_here_wins_even_if_the_file_was_in_use(live, monkeypatch):
+    other = VirtualPort(live.lab, live.file)
+    other.start(live.loop)
+    other.offer(["ARMLAB"], [])
+    assert live.info()["secret"] == other.secret
+    real, fail = app_mod.os.replace, [2]
+
+    def replace(a, b):
+        if fail[0] and str(b) == str(live.file):
+            fail[0] -= 1
+            raise PermissionError(5, "in use")
+        return real(a, b)
+    monkeypatch.setattr("server.virtual_port.os.replace", replace)
+    live.virtual()
+    until(lambda: live.info()["secret"] == live.lab.vport.secret)
+    other.stop()
+
+
+def test_two_armlabs_without_a_virtual_arm_leave_the_file_alone(live):
+    first = live.info()
+    other = VirtualPort(live.lab, live.file)
+    other.start(live.loop)
+    for _ in range(25):
+        time.sleep(0.1)
+        assert live.info() == first
+    other.stop()

@@ -144,12 +144,13 @@ def make_serial(Base):
         def close(self):
             if self._armlab_link is None:
                 return super().close()
-            link, self._armlab_link = self._armlab_link, None
+            link, wake = self._armlab_link, self._armlab_wake     # it may be opened again meanwhile
+            self._armlab_link = None
             self.is_open = False
             try:
                 # What was written last still counts. ArmLab hangs up when it has dealt with it, and
                 # from then on the port can be opened again.
-                self._armlab_wake[1].send(b"x")
+                wake[1].send(b"x")
                 link.shutdown(socket.SHUT_WR)
                 end = time.monotonic() + 1.0
                 while select.select([link], [], [], max(0.0, end - time.monotonic()))[0]:
@@ -157,7 +158,7 @@ def make_serial(Base):
                         break
             except (OSError, ValueError):
                 pass
-            for s in (link,) + self._armlab_wake:
+            for s in (link,) + wake:
                 s.close()
 
         def _reconfigure_port(self, *args, **kwargs):

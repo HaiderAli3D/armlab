@@ -336,3 +336,25 @@ def test_subclasses_keep_their_own_attributes(live):
 def test_every_added_name_is_our_own():
     real = set(dir(Serial.__mro__[1]))
     assert [n for n in vars(Serial) if n not in real and not n.startswith("_armlab")] == []
+
+
+def test_reopening_while_another_thread_still_closes(live, monkeypatch):
+    live.virtual()
+    p = Serial("ARMLAB", 1_000_000, timeout=1)
+    real, waiting, go_on = _serial.select.select, threading.Event(), threading.Event()
+
+    def slow(r, w, x, t=None):
+        if threading.current_thread().name == "closer":
+            waiting.set()
+            go_on.wait(5)
+        return real(r, w, x, t)
+    monkeypatch.setattr(_serial, "select", SimpleNamespace(select=slow))
+    t = threading.Thread(target=p.close, name="closer")
+    t.start()
+    assert waiting.wait(5)
+    p.open()
+    go_on.set()
+    t.join(5)
+    p.write(PING)
+    assert len(p.read(6)) == 6
+    p.close()

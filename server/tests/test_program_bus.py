@@ -350,3 +350,21 @@ def test_an_unrelated_write_does_not_cancel_a_goal(rig):
     rig.write(1, "P_Coefficient", 16)
     rig.run(3)
     assert rig.read(1, "Present_Position") == 2400
+
+
+def test_here_is_the_middle_cancels_a_goal_that_was_on_its_way(rig):
+    rig.write(1, "Torque_Enable", 1)
+    goal(rig, 1, 2400)
+    rig.write(1, "Torque_Enable", 128)
+    rig.run(1)
+    assert rig.read(1, "Present_Position") == 2048
+
+
+def test_a_speed_packet_right_after_torque_on_does_not_lose_the_goal(rig):
+    goal(rig, 1, 2400)
+    rig.run(0.1)
+    for name, value in (("Torque_Enable", 1), ("Goal_Speed", 2000)):
+        addr, size = REG[name]
+        rig.raw(make_packet(BROADCAST_ID, INST_SYNC_WRITE, bytes([addr, size, 1]) + to_le(value, size)))
+    rig.run(3)
+    assert rig.read(1, "Present_Position") == 2400

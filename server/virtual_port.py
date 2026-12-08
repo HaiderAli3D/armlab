@@ -98,6 +98,7 @@ class VirtualPort:
         self.paused: list[str] = []      # of these: programs are kept out (Disconnect program)
         self._file_lock = threading.Lock()
         self._file_error: str | None = None
+        self._claim = False              # Virtual was chosen here last, and the file must say so
         self._sock: socket.socket | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._buses: set[ProgramBus] = set()
@@ -138,7 +139,8 @@ class VirtualPort:
         if (names, paused) != (self.names, self.paused):
             self.names, self.paused = list(names), list(paused)
             if self.tcp is not None and not self._stopped:
-                self._keep_file(mine=bool(names))
+                self._claim = bool(names)
+                self._keep_file()
 
     def watch(self, bus: ProgramBus) -> None:
         self._buses.add(bus)
@@ -163,16 +165,16 @@ class VirtualPort:
         except (OSError, ValueError):
             return None
 
-    def _keep_file(self, mine: bool = False) -> None:
-        """Make the file say what is true. `mine`: the user has just chosen Virtual here. Otherwise
-        another running ArmLab that offers an arm keeps it."""
+    def _keep_file(self) -> None:
+        """Make the file say what is true. Another running ArmLab keeps it, unless the user has just
+        chosen Virtual here (_claim), or only this one offers an arm."""
         with self._file_lock:
             want = {"tcp": self.tcp, "secret": self.secret, "ports": self.names, "paused": self.paused}
             have = self._read_file()
             if have == want or self._stopped:
                 return
-            if not mine and have and have.get("secret") != self.secret and have.get("ports") \
-                    and self._answers(have.get("tcp")):
+            if (not self._claim and have and have.get("secret") != self.secret
+                    and (have.get("ports") or not self.names) and self._answers(have.get("tcp"))):
                 return
             try:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -181,7 +183,7 @@ class VirtualPort:
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
                     json.dump(want, f)
                 os.replace(tmp, self.path)         # fails while a program reads it: _file_loop tries again
-                self._file_error = None
+                self._file_error, self._claim = None, False
             except OSError as e:
                 if str(e) != self._file_error:
                     self._file_error = str(e)
@@ -340,6 +342,8 @@ class VirtualPort:
             select.select([sock], [sock] if out and listening else [], [], IO_S)
             reply(b"")
             if not select.select([sock], [], [], 0)[0]:
+                if bus.session is not link:         # cut off. On Windows shutdown() does not wake us
+                    return
                 continue
             data = sock.recv(256)
             if not data:
