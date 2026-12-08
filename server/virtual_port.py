@@ -29,9 +29,9 @@ MAGIC = "ARMLAB-PORT/1"
 HELLO_MAX, HELLO_S = 200, 1.0      # a connection says what it wants at once, or is closed
 OPEN_S = 15.0                      # the arm may be busy (a watcher pass)
 IO_S = 1.0
-QUEUE = 4096                       # bytes a program can be ahead of the arm (socket buffer)
 UNREAD = 65536                     # bytes of replies kept for a program that does not read them
 PACE_S = 0.002                     # work this long at most, then let the others run
+MAKE_UP_S = 0.25
 LINE_MAX = 1_000_000               # the fastest the motors can be
 FILE_S = 1.0                       # how often the port file is looked after
 TICK_S = 0.01
@@ -110,7 +110,6 @@ class VirtualPort:
     def start(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
         self._sock = bind((0,))
-        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, QUEUE)     # accepted ones inherit it
         self.tcp = self._sock.getsockname()[1]
         self._keep_file()
         for target, name in ((self._accept, "port-accept"), (self._tick, "port-tick"),
@@ -388,8 +387,9 @@ class Pace:
     def spend(self, n: int) -> None:
         now = time.perf_counter()
         baud = min(max(self.link.baud, 1200), LINE_MAX)
-        # A sleep that took too long is made up for: the program counts on the full line speed.
-        self.free = max(self.free, now - 0.02) + n * 10.0 / baud
+        # Sleeps that took too long (10-30 ms on a Mac) are made up for: the program writes at the speed
+        # of the line and must never be faster than we are, or the arm would run behind.
+        self.free = max(self.free, now - MAKE_UP_S) + n * 10.0 / baud
         worked = now - self.since
         wait = max(self.free - now, worked if worked > PACE_S else 0.0)
         if wait > PACE_S:

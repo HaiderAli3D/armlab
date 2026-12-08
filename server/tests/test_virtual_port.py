@@ -415,9 +415,9 @@ def test_a_flood_is_slowed_to_the_speed_of_the_line(live):
     s = live.open()
     pkt = make_packet(BROADCAST_ID, INST_SYNC_WRITE, bytes([GOAL, 2, 1]) + to_le(2000, 2))
     t0 = time.monotonic()
-    s.sendall(data(pkt) * 5000)                               # 11 bytes each: 0.55 s at 1 Mbaud
+    s.sendall(data(pkt) * 10000)                              # 11 bytes each: 1.1 s at 1 Mbaud
     assert talk(s, make_packet(1, INST_PING), 6)
-    assert time.monotonic() - t0 > 0.45
+    assert time.monotonic() - t0 > 0.8                        # MAKE_UP_S less
 
 
 def test_a_program_that_never_reads_holds_nobody_up(live):
@@ -636,3 +636,24 @@ def test_two_armlabs_without_a_virtual_arm_leave_the_file_alone(live):
         time.sleep(0.1)
         assert live.info() == first
     other.stop()
+
+
+def test_the_line_keeps_its_speed_when_sleeps_take_too_long(live, monkeypatch):
+    """Macs let a program in the background sleep much longer than it asked for."""
+    real = time.sleep
+
+    def sleep(secs):
+        real(secs + 0.025 if threading.current_thread().name == "port-client" else secs)
+    monkeypatch.setattr("server.virtual_port.time", type("T", (), {
+        "sleep": staticmethod(sleep), "perf_counter": staticmethod(time.perf_counter),
+        "monotonic": staticmethod(time.monotonic)}))
+    live.virtual()
+    s = live.open()
+    pkt = make_packet(BROADCAST_ID, INST_SYNC_WRITE, bytes([GOAL, 2]) + b"".join(
+        bytes([i]) + to_le(2000, 2) for i in IDS))
+    n = 100_000 // len(pkt)                                   # one second on the line
+    t0 = time.monotonic()
+    s.sendall(data(pkt) * n)
+    assert talk(s, make_packet(1, INST_PING), 6)
+    took = time.monotonic() - t0
+    assert 0.65 < took < 1.5, took

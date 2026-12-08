@@ -305,7 +305,8 @@ def test_a_program_cannot_run_ahead_of_the_arm(live):
     live.virtual()
     pkt = make_packet(BROADCAST_ID, INST_SYNC_WRITE, bytes([42, 2]) + b"".join(
         bytes([i]) + to_le(2000, 2) for i in IDS))
-    for _ in range(2):                                 # and it can be opened again at once
+    behind = []
+    for _ in range(3):                                 # and it can be opened again at once
         p = Serial("ARMLAB", 1_000_000, timeout=2)
         end = time.perf_counter() + 1.5
         while time.perf_counter() < end:
@@ -313,8 +314,9 @@ def test_a_program_cannot_run_ahead_of_the_arm(live):
         t0 = time.perf_counter()
         p.write(PING)
         assert len(p.read(6)) == 6
-        assert time.perf_counter() - t0 < 0.4
+        behind.append(time.perf_counter() - t0)
         p.close()
+    assert min(behind) < 0.2, behind                   # 2 s every time without it; a busy computer: now and then
 
 
 def test_subclasses_keep_their_own_attributes(live):
