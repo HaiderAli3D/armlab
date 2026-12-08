@@ -101,6 +101,7 @@ class ProgramBus(SimBus):
         self.lock = threading.RLock()
         self.session: Session | None = None
         self.program = False               # a program has the arm (also just after it closed)
+        self.opened = 0                    # counts begin_program()
         self._pending: dict[int, tuple[int, bytes]] = {}        # REG_WRITE waiting for ACTION
         super().__init__(*args, **kw)
         self.write_log = deque(maxlen=LOG_LEN)
@@ -121,6 +122,7 @@ class ProgramBus(SimBus):
                 for s in self.mem:
                     self._power_up(s)
             self.session = session
+            self.opened += 1
 
     def end_program(self) -> None:
         """ArmLab has the arm again: undo what would keep it from working, keep the pose."""
