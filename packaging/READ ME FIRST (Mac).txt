@@ -1,18 +1,28 @@
-ArmLab for Mac, macOS 13.3 or newer
+INSTALL ARMLAB ON A MAC (macOS 13.3 or newer)
 
 1. Drag ArmLab onto the Applications folder next to it.
-   No administrator password? Make a folder called "Applications" in your
-   home folder and drag ArmLab there instead.
 
-2. Open ArmLab from that folder, not from this window.
+2. Open your Applications folder and double-click ArmLab.
+   The first time, your Mac blocks it and says it could not verify the app.
+   This is expected. Click "Done" (NOT "Move to Trash").
 
-3. The first time, macOS says it cannot check the app, because it is not
-   signed by a registered developer yet. Choose "Done" (not "Move to Trash").
-   Then open System Settings > Privacy & Security, scroll down to the message
-   about ArmLab and choose "Open Anyway".
+3. Open System Settings (Apple menu > System Settings).
 
-This is needed once. If your Mac does not allow it (some school and work
-Macs), use the old web version of ArmLab:
+4. Click "Privacy & Security" in the list on the left.
+
+5. Scroll down to "Security". Next to the message that ArmLab was blocked,
+   click "Open Anyway".
+
+6. Click "Open Anyway" again and enter your Mac password (or use Touch ID).
+   ArmLab opens. You only do this once.
+
+No "Open Anyway" button? It only shows for about an hour after your Mac
+blocked ArmLab. Do step 2 again, then look again.
+
+No administrator password? In step 1, make a folder called "Applications" in
+your home folder and drag ArmLab there instead.
+
+Blocked completely (some school and work Macs)? Use the old web version:
 https://github.com/HaiderAli3D/armlab/blob/main/docs/OLD-WEB-VERSION.md
 
 The arm's 12 V plug is the real emergency stop. Keep it within reach.

@@ -1,10 +1,20 @@
 # ArmLab
 
-ArmLab is a desktop app for Windows and Mac that drives SO-101 robot arms (6 Feetech STS3215
-servos each) from one laptop, fully offline, made for workshops and projector demos. Its built-in
-server is the only thing that talks to the arms and enforces every safety rule; the window shows a
-live 3D twin of every arm and sends requests. It supports up to two follower/leader pairs, auto-detects which USB
-board is which, and includes a simulator so you can rehearse with no hardware.
+<p align="center">
+  <a href="https://github.com/HaiderAli3D/armlab/releases/latest"><img src="https://img.shields.io/badge/Download_ArmLab-Windows_and_Mac-2ea44f?style=for-the-badge" alt="Download ArmLab for Windows and Mac" height="48"></a>
+</p>
+<p align="center">
+  <b><a href="https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Setup.exe">Windows</a></b> &nbsp;·&nbsp;
+  <b><a href="https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-arm64.dmg">Mac with Apple chip (M1 or newer)</a></b> &nbsp;·&nbsp;
+  <b><a href="https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-x86_64.dmg">Mac with Intel chip</a></b>
+  <br>
+  Then follow the steps: <a href="#install-on-windows">install on Windows</a> or <a href="#install-on-a-mac">install on a Mac</a>
+</p>
+
+ArmLab is a desktop app for Windows and Mac that drives SO-101 robot arms (6 Feetech STS3215 servos
+each) from one laptop, made for workshops and projector demos. It works offline, shows a live 3D twin
+of every arm, supports up to two follower/leader pairs, works out which USB board is which, and includes
+a simulator.
 
 ![ArmLab driving a real arm](docs/screenshots/05-live-real-arm.png)
 
@@ -16,24 +26,53 @@ board is which, and includes a simulator so you can rehearse with no hardware.
 
 ## Download
 
-| Computer | Download |
+**[Go to the download page](https://github.com/HaiderAli3D/armlab/releases/latest)**, or pick your computer here:
+
+| Your computer | Download |
 |---|---|
 | **Windows** 10 or 11 (64-bit) | **[ArmLab-Setup.exe](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Setup.exe)** |
-| **Mac with an Apple chip** (M1 or newer) | **[ArmLab-Mac-arm64.dmg](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-arm64.dmg)** |
-| **Mac with an Intel chip** | **[ArmLab-Mac-x86_64.dmg](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-x86_64.dmg)** |
+| **Mac with an Apple chip** (M1 or newer), macOS 13.3 or newer | **[ArmLab-Mac-arm64.dmg](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-arm64.dmg)** |
+| **Mac with an Intel chip**, macOS 13.3 or newer | **[ArmLab-Mac-x86_64.dmg](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-x86_64.dmg)** |
 
-No Python needed, and no admin rights on Windows. Macs need macOS 13.3 or newer.
+You don't need Python or anything else. Windows and Macs show a security warning the first time, because
+ArmLab is not registered with Microsoft or Apple yet. The steps below get you past it.
 
-**The first start needs one extra click**, because the app is not signed yet:
+### Install on Windows
 
-- **Windows:** if "Windows protected your PC" appears, choose *More info*, then *Run anyway*.
-- **Mac:** drag ArmLab onto *Applications* and open it there. When macOS refuses, choose *Done*, then
-  *System Settings > Privacy & Security > Open Anyway*.
+1. Open the downloaded **ArmLab-Setup.exe**.
+2. If a blue box says **"Windows protected your PC"**: click **More info**, then **Run anyway**.
+3. Click through the setup. ArmLab starts at the end.
 
-More help, the offline setup and where your files are: [docs/DESKTOP.md](docs/DESKTOP.md).
+Next time, open **ArmLab Desktop** from the Start menu or your desktop.
 
-**Updates:** ArmLab looks for a new version at start and every 6 hours, and offers it as soon as no arm
-is moving. Nothing changes until you click **Update now**. Calibration, tricks and arm roles are kept.
+### Install on a Mac
+
+**Which Mac do I have?** Apple menu > **About This Mac**. "Chip: Apple M..." means Apple chip;
+"Processor: Intel" means Intel.
+
+1. Open the downloaded **.dmg** file and drag **ArmLab** onto the **Applications** folder next to it.
+2. Open your **Applications** folder and double-click **ArmLab**. The first time, your Mac blocks it and says
+   it could not verify the app. **This is expected.** Click **Done** (*not* "Move to Trash").
+3. Open **System Settings** (Apple menu > System Settings).
+4. Click **Privacy & Security** in the list on the left.
+5. Scroll down to **Security**. Next to the message that **ArmLab was blocked**, click **Open Anyway**.
+6. Click **Open Anyway** again and enter your Mac password (or use Touch ID). ArmLab opens.
+
+You only do this once. Next time, just open ArmLab from Applications.
+
+**No "Open Anyway" button?** It only shows for about an hour after your Mac blocked ArmLab: do step 2 again, then
+look again. If it is still missing, your school or workplace may have turned it off.
+
+### If it doesn't work
+
+- **The app is blocked completely** (some school and work computers): use the
+  [old web version](docs/OLD-WEB-VERSION.md).
+- **Windows says WebView2 is missing and there is no internet:** use
+  [ArmLab-Setup-Offline.exe](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Setup-Offline.exe) (large).
+- **Mac without an administrator password, and more help:** [docs/DESKTOP.md](docs/DESKTOP.md).
+
+**Updates:** ArmLab tells you when there is a new version. Nothing changes until you click **Update now**, and
+your calibration, tricks and arm roles are kept.
 
 <details>
 <summary>The old web version (console window and browser tab)</summary>

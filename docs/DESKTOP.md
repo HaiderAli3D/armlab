@@ -12,9 +12,9 @@ This is the normal way to use ArmLab: its own window, no console, no browser tab
    larger [**ArmLab-Setup-Offline.exe**](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Setup-Offline.exe).
 3. Start **ArmLab Desktop** from the Start menu or the desktop.
 
-**Security warnings.** The app is not signed yet. Windows may say "Windows protected your PC":
-choose *More info*, then *Run anyway*. If *Smart App Control* blocks it, Windows has no way to allow
-only this app. Use [the old web version](OLD-WEB-VERSION.md) on that laptop.
+**"Windows protected your PC"** appears because the app is not signed yet: click **More info**, then **Run
+anyway**. If *Smart App Control* blocks it, Windows has no way to allow only this app. Use
+[the old web version](OLD-WEB-VERSION.md) on that laptop.
 
 ## Install on a Mac
 
@@ -24,11 +24,23 @@ Needs macOS 13.3 (Ventura) or newer.
    for a Mac with an Apple chip (M1 or newer), or
    [**ArmLab-Mac-x86_64.dmg**](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-x86_64.dmg)
    for an Intel Mac. (Apple menu > *About This Mac* says which one it is.)
-2. Open it and drag ArmLab onto *Applications*. Without an administrator password, make a folder
-   called *Applications* in your home folder and drag it there.
-3. Open ArmLab from that folder. The app is not signed by a registered developer yet, so the first
-   time macOS refuses: choose *Done*, then *System Settings > Privacy & Security > Open Anyway*.
-   Some school and work Macs do not allow that: use [the old web version](OLD-WEB-VERSION.md) there.
+2. Follow these steps:
+
+   1. Open the downloaded **.dmg** file and drag **ArmLab** onto the **Applications** folder next to it.
+   2. Open your **Applications** folder and double-click **ArmLab**. The first time, your Mac blocks it and says
+      it could not verify the app. **This is expected.** Click **Done** (*not* "Move to Trash").
+   3. Open **System Settings** (Apple menu > System Settings).
+   4. Click **Privacy & Security** in the list on the left.
+   5. Scroll down to **Security**. Next to the message that **ArmLab was blocked**, click **Open Anyway**.
+   6. Click **Open Anyway** again and enter your Mac password (or use Touch ID). ArmLab opens.
+
+   You only do this once. Next time, just open ArmLab from Applications.
+
+   **No "Open Anyway" button?** It only shows for about an hour after your Mac blocked ArmLab: do step 2 again, then
+   look again. If it is still missing, your school or workplace may have turned it off.
+
+**No administrator password?** Make a folder called *Applications* in your home folder and drag ArmLab there
+instead. If your Mac does not let you choose "Open Anyway", use [the old web version](OLD-WEB-VERSION.md).
 
 ## Coming from the old web version
 
