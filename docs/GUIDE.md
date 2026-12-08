@@ -107,6 +107,7 @@ also has plug / unplug switches for the two virtual arms.
 
 With only the leader plugged in, the app still works: the leader's twin is live, and the Motors
 and Calibrate tabs work on the leader. Drive, Tricks and Teach say "Plug in the follower arm".
+The Maths tab works out its sums for the folded rest pose and marks them "Model only".
 If the follower is unplugged while the leader drives, teleop ends cleanly. If the leader is
 unplugged, the follower holds still and follows again when the leader is back.
 
@@ -118,7 +119,7 @@ the same time. Two followers with no leaders work too.
 
 **All the arms are drawn together in the 3D view, each in its own place.** Click an arm (or
 its "ARM A / ARM B" pill at the top of the view) to control it: the keys, joint cards and
-every tab (drive, tricks, teach, calibrate, motors) then belong to that arm. The other arm
+every tab (drive, tricks, teach, calibrate, motors, maths) then belong to that arm. The other arm
 keeps doing what it was doing and keeps moving live on screen. **FREEZE (and Space) stops
 every arm**, whichever one is selected; RELAX and ARM act on the selected arm.
 
@@ -182,6 +183,21 @@ picking a pose or playing a trick arms a relaxed arm by itself.
 - **Calibrate:** a read-only table of each joint's offset and range, plus **Export LeRobot JSON**,
   which writes `calibration/lerobot_so101_follower.json`. The **Re-calibrate** button opens
   the re-calibration wizard (see section 8).
+- **Motors:** check and number the servos (see section 8b).
+- **Maths:** the numbers behind the arm, live. Pick a topic:
+  - **Torque:** what gravity asks of each motor, what it measures, and how hard that is for it. Slide
+    the pretend load to see what the gripper could hold in this pose.
+  - **Power:** watts, volts, amps and energy, the last minute as a chart, and each motor's share.
+  - **Pose:** where the gripper tip is, its matrix, and every joint angle in radians.
+  - **Jacobian:** how the tip moves when each motor turns. Click a column, or press 1 to 6, to pick a
+    motor. "Freedom to move" drops when the arm is nearly stuck (a singular pose).
+  - **IK:** the settings of the search behind the blue handle. They change the real handle until you
+    press Reset or reload the page. Test targets only move the see-through arm.
+  - **Specs:** control loop, motor and arm data.
+
+  **How?** on a card explains the sum behind it. The **Show on arm** buttons draw the motor axes, the
+  freedom ellipsoid, the centres of mass and glowing motors on the 3D arm. Torque and power are
+  estimates from each motor's current and voltage: the motors have no torque sensor.
 
 ## 6. Keyboard map
 
@@ -202,6 +218,7 @@ picking a pose or playing a trick arms a relaxed arm by itself.
 | − / + | Speed down / up by 10 |
 | Tab (Shift+Tab) | Next (previous) tab |
 | K | Teach: add a keyframe (also while the leader drives) |
+| [ / ] | Maths tab: previous / next topic |
 | P / L / Delete | Teach tab: play / loop on-off / delete the hovered (or last) keyframe |
 | O | LEADER DRIVES on / off |
 | M | Mute or unmute sounds |

@@ -226,7 +226,7 @@ const TOPS = [5, 10, 20, 40, 80, 160, 320];      // W, top of the history chart
 const SPAN_MS = 60000;
 
 function powerView(m) {
-  const watts = bigNumber('W'), like = h('span'), volt = mono(), amps = mono(), energy = mono();
+  const watts = bigNumber('W'), likeHead = h('span'), like = h('span'), volt = mono(), amps = mono(), energy = mono();
   const line = svg('path', { class: 'ln' }), area = svg('path', { class: 'ar' }), dot = svg('circle', { class: 'dot', r: 4 });
   const cross = svg('line', { class: 'cross' });
   const grid = [0, 0.5, 1].map(() => svg('line', { class: 'gr' }));
@@ -284,7 +284,7 @@ function powerView(m) {
     EQ.power,
     'Adding power up over time gives energy: 1 Wh is one watt for an hour. This is an estimate, not a meter on the cable, and it leaves out the controller board and the losses in the power supply.',
   ], { head: [face(EQ.power)] },
-  h('div.m-mth-stats', {}, h('div.m-mth-hero', {}, watts.el, h('span', {}, 'About as much as', h('br'), like)), stat(volt, 'supply'), stat(amps, 'drawn'), stat(energy, 'since this arm was selected')),
+  h('div.m-mth-stats', {}, h('div.m-mth-hero', {}, watts.el, h('span', {}, likeHead, h('br'), like)), stat(volt, 'supply'), stat(amps, 'drawn'), stat(energy, 'since this arm was selected')),
   h('div.m-mth-chart', {}, h('div.m-mth-ylab', { 'aria-hidden': 'true' }, ...tops), p.box),
   h('div.m-mth-xlab', { 'aria-hidden': 'true' }, h('span', {}, '60 s ago'), h('span', {}, '30 s'), h('span', {}, 'now')));
 
@@ -309,7 +309,8 @@ function powerView(m) {
     const w = d.arm?.watts;
     calm = w == null ? null : calm == null ? w : calm + (w - calm) * 0.01;
     watts.set(fmt(w, 1));
-    put(like, calm == null ? NONE : LIKE.find(([t]) => calm < t)[1]);
+    put(likeHead, calm == null ? 'No readings' : 'About as much as');
+    put(like, calm == null ? 'from the motors' : LIKE.find(([t]) => calm < t)[1]);
     put(volt, d.arm ? `${fmt(d.arm.volt, 1)} V` : NONE);
     put(amps, d.arm ? `${fmt(d.arm.amps)} A` : NONE);
     put(energy, m.energyJ < 360 ? `${Math.round(m.energyJ)} J` : `${fmt(m.energyJ / 3600)} Wh`);

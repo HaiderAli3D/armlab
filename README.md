@@ -48,6 +48,8 @@ Nothing changes until you click it. A git checkout (no `VERSION` file) never upd
 - **Teach mode:** pose the arm by hand, add keyframes with K, save to `tricks/user/`.
 - **Calibration wizard:** re-calibrate with automatic backups and revert, export to LeRobot JSON.
 - **Motors tab:** step-by-step wizard to number new motors (all shipped as ID 1).
+- **Maths tab:** live motor torque and strain, power draw, pose matrix, Jacobian and IK solver, with
+  the equations, a what-if payload slider, tunable IK settings and the maths drawn on the 3D arm.
 - **Simulator:** `--sim` simulates both arms, including fresh motors and plug/unplug.
 
 ## Run from source

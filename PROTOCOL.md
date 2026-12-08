@@ -379,6 +379,13 @@ Errors (phase `error`, `error.key`): `write_failed` "The motor didn't accept its
 - `ctx.motors = { showArm(arm) }` (motors.js) and `ctx.cal = { showArm(arm) }` (calibrate.js) so tabs can hand an arm over ("Next: Calibrate").
 - `ctx.twin.highlightJoint(index | null)` (twin.js + null twin no-op): pulses that joint's links in its config colour; null clears.
 
+### Maths tab (web/js/maths.js)
+- Tab `maths` (last tab), read-only towards the server: it sends no commands. `maths.js` turns state frames into numbers and runs the topic row, `maths-topics.js` has the cards, `twin-maths.js` the 3D layers. The sums are pure functions in `kinematics.js` (masses and geometry parsed from the URDF) and `servo-model.js` (STS3215 data sheet), tested with node by `server/tests/test_maths_js.py`.
+- Torque from current = 1.079 N.m/A x |`current_ma`|; power per motor = `volt` x (|`load`| x |`current_ma`| + 30 mA). Both are estimates. They assume that Present_Current is the current in the motor winding, not from the supply; holding still, `load` x `volt` / `current_ma` should then be about 4.4 ohm.
+- Readings count as live only in RELAXED, HOLDING, MOVING, PLAYING, TELEOP, TEACH and CALIBRATING, and only for a joint with a `raw` and without `warn: "comm"`: in the other states the frame repeats the last values. `state.t` standing still means the arm's loop is busy (run_exclusive).
+- IK settings live in `twin.js` (`setIkParams`), which keeps them inside `IK_STOPS` and the step count even: out of reach the solver flips between two poses, and an odd count would send the other one on every pointer event. They are not saved. `twin.ikSolve` only calculates; only dragging the handle sends `set_target`.
+- `ctx.twin.addOverlay({group, update(pose, view), dispose})` draws on the selected arm in its base frame and returns a function that removes it (null without WebGL). `ctx.twin.setServoGlow([[hex, 0..1] x6] | null)` lights the motors.
+
 ### Implementation notes (backend, as built)
 - `SimBus.write_log` entries record the **slot** that executed the write (equal to the id with the default seed). A write to a shared id logs one entry per slot.
 - `Arm.set_setup_summary(res)` / `Leader.set_setup_summary(res)`: lock-only, store a fresh ScanResult while NEEDS_SETUP (used by `motors_scan`). Arm's NEEDS_SETUP event: kind `fault`, msg "Arm motors need numbering (Motors tab)", data `{"setup": true, "error": null}`. Leader's: kind `leader`, data `{"connected": false, "port": .., "error": null, "setup": true}`.
