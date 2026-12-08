@@ -82,7 +82,8 @@ def motor_torque(arm):
     return [bus.read(s, *TORQUE) for s in arm.ids]
 
 
-def test_relaxed_arms_close_without_a_question(rig):
+def test_relaxed_arms_close_without_a_question(rig, monkeypatch):
+    monkeypatch.setattr("desktop.closing.SILENT_S", 20.0)      # however busy this computer is
     assert rig.flow.run() and not rig.ui.asked and rig.ui.texts == []
 
 
@@ -185,13 +186,12 @@ def test_unplugged_while_holding_is_not_forgotten(rig):
 def test_waits_for_a_motor_write(rig):
     go, entered = threading.Event(), threading.Event()
     t = threading.Thread(target=lambda: rig.a.run_exclusive(
-        lambda bus: (entered.set(), go.wait(5))))
+        lambda bus: (entered.set(), go.wait(20))))
     t.start()
     entered.wait(3)
-    threading.Timer(0.5, go.set).start()
-    t0 = time.monotonic()
+    rig.ui.busy = lambda text: (rig.ui.texts.append(text), go.set())     # ends once it is announced
     assert rig.flow.run()
-    assert time.monotonic() - t0 > 0.4 and not rig.ui.asked
+    assert go.is_set() and "Finishing" in rig.ui.texts[0] and not rig.ui.asked
     t.join()
 
 

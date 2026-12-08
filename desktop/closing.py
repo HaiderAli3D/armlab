@@ -9,6 +9,7 @@ from __future__ import annotations
 import threading
 
 SETTLE_S = 30.0
+SILENT_S = 1.5         # shorter waits than this get no "Finishing" message
 
 
 class CloseFlow:
@@ -47,15 +48,13 @@ class CloseFlow:
                 self._lock.release()
 
     def _run(self, purpose: str) -> bool:
-        was_quiet = self.lab.quiet()
         self.server.call(self.lab.begin_close(), 30)
-        if was_quiet and self.server.call(self.lab.settle(1.0), 30) and not self.lab.close_arms():
-            return True                          # nothing to finish or ask, and nothing slipped in
         while True:
-            self.ui.busy("Finishing. Don't unplug the arm.")
-            while not self.server.call(self.lab.settle(self.settle_s), self.settle_s + 30):
-                if self.ui.quit_anyway():
-                    return True
+            if not self.server.call(self.lab.settle(SILENT_S), 30):
+                self.ui.busy("Finishing. Don't unplug the arm.")
+                while not self.server.call(self.lab.settle(self.settle_s), self.settle_s + 30):
+                    if self.ui.quit_anyway():
+                        return True
             arms = self.lab.close_arms()
             if not arms:
                 return True
