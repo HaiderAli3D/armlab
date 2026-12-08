@@ -34,6 +34,7 @@ ACCEL_UNIT = 100.0                 # steps/s^2 per unit of Acceleration
 GRIPPER_STEPS_PER_S = 1600.0       # measured: ~107 % of its travel per second
 SINK_ACCEL, SINK_SPEED = 6000.0, 1500.0      # a limp joint on its way down (steps/s^2, steps/s)
 MAX_STEP_S = 0.005                 # longer steps would make the acceleration wrong
+MIN_STEP_S = 0.001                 # shorter ones only cost time (a flood of packets)
 PACKET_PAUSE_S = 0.05              # the rest of a packet comes sooner than this, or never
 LOG_LEN = 5000
 
@@ -103,6 +104,7 @@ class ProgramBus(SimBus):
         self.program = False               # a program has the arm (also just after it closed)
         self.opened = 0                    # counts begin_program()
         self._pending: dict[int, tuple[int, bytes]] = {}        # REG_WRITE waiting for ACTION
+        self._limp_goal: set[int] = set()  # motors that got a goal while their torque was off
         super().__init__(*args, **kw)
         self.write_log = deque(maxlen=LOG_LEN)
         self.eeprom_violations = deque(maxlen=LOG_LEN)
@@ -155,6 +157,7 @@ class ProgramBus(SimBus):
             self._set(s, name, value)
         self._written[s] = set()
         self._pending.pop(s, None)
+        self._limp_goal.discard(s)
         self._use[s] = {"accel": FACTORY_MAX_ACCEL, "goal": None, "speed": 0}
 
     def calibration(self) -> dict:
@@ -188,8 +191,11 @@ class ProgramBus(SimBus):
         moves while the program does something else."""
         with self.lock:
             now = time.perf_counter()
-            dt, self._last = min(now - self._last, 0.5), now
-            if not self.realtime or dt <= 0:
+            dt = min(now - self._last, 0.5)
+            if dt < MIN_STEP_S:
+                return
+            self._last = now
+            if not self.realtime:
                 return
             n = math.ceil(dt / MAX_STEP_S)
             for _ in range(n):
@@ -311,7 +317,10 @@ class ProgramBus(SimBus):
     def _wire_store(self, s: int, addr: int, data: bytes) -> None:
         data = data[:256 - addr]
         self._log(s, addr, int.from_bytes(data, "little"), len(data))
-        self._written[s] = {n for n in MOTION_REGS if addr <= REG[n][0] < addr + len(data)}
+        motion = {n for n in MOTION_REGS if addr <= REG[n][0] < addr + len(data)}
+        was_on = self.mem[s][TORQUE_ENABLE_ADDR] == 1
+        if motion:               # only another motion packet replaces one that is not used yet
+            self._written[s] = motion
         for a, value in enumerate(data, addr):
             if a in READ_ONLY:
                 continue
@@ -320,12 +329,22 @@ class ProgramBus(SimBus):
                     self._here_is_the_middle(s)
                 continue
             self.mem[s][a] = value
+        on = self.mem[s][TORQUE_ENABLE_ADDR] == 1
+        if "Goal_Position" in motion and not on:
+            self._limp_goal.add(s)
+        elif on and not was_on and s in self._limp_goal:
+            # The stored goal counts when the motor comes on, however long ago it was written.
+            # (Not measured on a real motor; ArmLab itself always writes the present position first.)
+            self._written[s] = self._written[s] | {"Goal_Position"}
+        if on:
+            self._limp_goal.discard(s)
 
     def _here_is_the_middle(self, s: int) -> None:
         off = int(round(self._enc[s])) % 4096 - 2048
         self._enc[s] = float(round(self._enc[s]) % 4096)
         self._set(s, "Homing_Offset", encode_sm(max(-2047, off), 11))
         self._use[s]["goal"] = None
+        self._limp_goal.discard(s)
         self._vel[s] = 0.0
 
 

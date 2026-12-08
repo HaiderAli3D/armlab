@@ -113,7 +113,8 @@ A program written for a real SO-101 can drive the virtual follower: it opens por
 `COM15`. Click **Follower** to see the one command it needs, and read
 [Drive the virtual arm from your own Python program](PYTHON.md), which has examples.
 
-While a program drives the arm, ArmLab's own controls are off. **Disconnect program** ends it.
+While a program drives the arm, ArmLab's own controls are off. **Disconnect program** ends it. FREEZE does not: it
+only stops arms that ArmLab itself drives.
 
 ### Simulator
 

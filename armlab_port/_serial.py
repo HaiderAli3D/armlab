@@ -7,10 +7,13 @@ import socket
 import threading
 import time
 
+QUEUE = 4096                        # bytes a program can be ahead of the arm (socket buffer)
 NAMES = ("ARMLAB", "ARMLAB-B")
 MAGIC = "ARMLAB-PORT/1"
 VID, PID = 0x1A86, 0x55D3           # the USB chip of a real SO-101 servo board
 NOT_RUNNING = "ArmLab is not running. Start ArmLab, click Follower at the top, then Virtual."
+NOT_VIRTUAL = "ArmLab is running, but its follower is not virtual. Click Follower at the top, then Virtual."
+KEPT_OUT = "programs were disconnected. In ArmLab click Follower at the top, then Let programs connect."
 GONE = "the virtual arm was disconnected in ArmLab, or ArmLab was closed"
 
 
@@ -29,8 +32,11 @@ def _ask(what, connect_s, answer_s):
     """Send one request to ArmLab -> (socket, its answer). OSError / ValueError / KeyError: no ArmLab."""
     with open(_port_file(), encoding="utf-8") as f:
         info = json.load(f)
-    sock = socket.create_connection(("127.0.0.1", int(info["tcp"])), timeout=connect_s)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, QUEUE)
+        sock.settimeout(connect_s)
+        sock.connect(("127.0.0.1", int(info["tcp"])))
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         sock.settimeout(answer_s)
         sock.sendall(("%s %s %s\n" % (MAGIC, info["secret"], what)).encode("ascii"))
@@ -57,6 +63,20 @@ def available():
         return [n for n in answer.split()[1:] if n in NAMES]
     except Exception:
         return []
+
+
+def status():
+    """(the ports that can be opened now, what to do if there are none)"""
+    try:
+        with open(_port_file(), encoding="utf-8") as f:
+            paused = json.load(f).get("paused", [])
+        sock, answer = _ask("LIST", 1.0, 1.0)
+        sock.close()
+    except Exception:
+        return [], NOT_RUNNING
+    names = answer.split()[1:]
+    ready = [n for n in names if n not in paused]
+    return ready, None if ready else "Port %s: %s" % (names[0], KEPT_OUT) if names else NOT_VIRTUAL
 
 
 def patch(module):
@@ -93,10 +113,11 @@ def make_serial(Base):
 
     class Serial(Base):
         # Class attributes: pyserial's constructor already opens the port.
-        _link = None                # socket to ArmLab while a virtual port is open
-        _wake = None                # socket pair: cancel_read() ends a waiting read()
-        _sent_baud = None
-        _write_lock = None
+        _armlab_link = None                # socket to ArmLab while a virtual port is open
+        _armlab_wake = None                # socket pair: cancel_read() ends a waiting read()
+        _armlab_baud = None
+        _armlab_lock = None
+        _armlab_free = 0.0          # when the line has sent everything
 
         # ------------------------------------------------------------------ open, close, settings
         def open(self):
@@ -114,43 +135,50 @@ def make_serial(Base):
                 link.close()
                 raise SerialException(say + (answer[3:] or "ArmLab refused it"))
             link.setblocking(False)
-            self._wake = socket.socketpair()
-            self._write_lock = threading.Lock()
-            self._sent_baud = self._baudrate
-            self._link = link
+            self._armlab_wake = socket.socketpair()
+            self._armlab_lock = threading.Lock()
+            self._armlab_baud = self._baudrate
+            self._armlab_link = link
             self.is_open = True
 
         def close(self):
-            if self._link is None:
+            if self._armlab_link is None:
                 return super().close()
-            link, self._link = self._link, None
+            link, self._armlab_link = self._armlab_link, None
             self.is_open = False
             try:
-                link.shutdown(socket.SHUT_RDWR)
-            except OSError:
+                # What was written last still counts. ArmLab hangs up when it has dealt with it, and
+                # from then on the port can be opened again.
+                self._armlab_wake[1].send(b"x")
+                link.shutdown(socket.SHUT_WR)
+                end = time.monotonic() + 1.0
+                while select.select([link], [], [], max(0.0, end - time.monotonic()))[0]:
+                    if not link.recv(65536):
+                        break
+            except (OSError, ValueError):
                 pass
-            for s in (link,) + self._wake:
+            for s in (link,) + self._armlab_wake:
                 s.close()
 
         def _reconfigure_port(self, *args, **kwargs):
-            if self._link is None:
+            if self._armlab_link is None:
                 return super()._reconfigure_port(*args, **kwargs)
-            if self._baudrate != self._sent_baud:       # the other settings do not matter here
-                self._sent_baud = self._baudrate
-                self._frame(b"B", int(self._baudrate).to_bytes(4, "big"), None)
+            if self._baudrate != self._armlab_baud:       # the other settings do not matter here
+                self._armlab_baud = self._baudrate
+                self._armlab_frame(b"B", int(self._baudrate).to_bytes(4, "big"), None)
 
-        def _open_link(self):
-            if not self.is_open or self._link is None:
+        def _armlab_open(self):
+            if not self.is_open or self._armlab_link is None:
                 raise PortNotOpenError()
-            return self._link
+            return self._armlab_link
 
         # ------------------------------------------------------------------ reading
         @property
         def in_waiting(self):
-            if self._link is None:
+            if self._armlab_link is None:
                 return super().in_waiting
             try:
-                n = len(self._link.recv(65536, socket.MSG_PEEK))
+                n = len(self._armlab_link.recv(65536, socket.MSG_PEEK))
             except BlockingIOError:
                 return 0
             except OSError as e:
@@ -160,9 +188,9 @@ def make_serial(Base):
             return n
 
         def read(self, size=1):
-            if self._link is None:
+            if self._armlab_link is None:
                 return super().read(size)
-            link, timeout, out = self._open_link(), Timeout(self._timeout), bytearray()
+            link, timeout, out = self._armlab_open(), Timeout(self._timeout), bytearray()
             while len(out) < size:
                 try:
                     chunk = link.recv(size - len(out))
@@ -175,30 +203,37 @@ def make_serial(Base):
                 except (OSError, ValueError) as e:
                     if out:
                         break                           # these first; the next read says it
-                    if self._link is None:
+                    if self._armlab_link is None:
                         raise PortNotOpenError() from None
                     raise SerialException("%s (%s)" % (GONE, e)) from None
                 if timeout.expired():
                     break
+                left, gap = timeout.time_left(), self._inter_byte_timeout
+                if out and gap is not None and (left is None or gap < left):
+                    left = gap
                 try:
-                    ready = select.select([link, self._wake[0]], [], [], timeout.time_left())[0]
+                    ready = select.select([link, self._armlab_wake[0]], [], [], left)[0]
                 except (OSError, ValueError):           # closed by another thread
                     raise PortNotOpenError() from None
-                if self._wake[0] in ready:
-                    self._wake[0].recv(64)
+                if self._armlab_wake[0] in ready:
+                    if self._armlab_link is None:       # closed by another thread
+                        raise PortNotOpenError()
+                    self._armlab_wake[0].recv(64)
                     break
+                if not ready and out and left is gap:
+                    break                               # inter_byte_timeout
             return bytes(out)
 
         def cancel_read(self):
-            if self._link is None:
+            if self._armlab_link is None:
                 return super().cancel_read()
-            self._wake[1].send(b"x")
+            self._armlab_wake[1].send(b"x")
 
         def reset_input_buffer(self):
-            if self._link is None:
+            if self._armlab_link is None:
                 return super().reset_input_buffer()
             try:
-                while self._link.recv(65536):
+                while self._armlab_link.recv(65536):
                     pass
             except BlockingIOError:
                 return
@@ -208,22 +243,28 @@ def make_serial(Base):
 
         # ------------------------------------------------------------------ writing
         def write(self, data):
-            if self._link is None:
+            if self._armlab_link is None:
                 return super().write(data)
-            self._open_link()
+            self._armlab_open()
             data = to_bytes(data)
             for i in range(0, len(data), 0xFFFF):
-                self._frame(b"D", data[i:i + 0xFFFF], self._write_timeout)
+                self._armlab_frame(b"D", data[i:i + 0xFFFF], self._write_timeout)
+            # A real port's write() takes as long as the line does. Without that a program that only
+            # writes would be seconds ahead of the arm.
+            now = time.perf_counter()
+            self._armlab_free = max(self._armlab_free, now) + len(data) * 10.0 / self._baudrate
+            if self._armlab_free - now > 0.001:
+                time.sleep(self._armlab_free - now)
             return len(data)
 
-        def _frame(self, kind, payload, timeout):
+        def _armlab_frame(self, kind, payload, timeout):
             frame = memoryview(kind + len(payload).to_bytes(2, "big") + payload)
             end = None if timeout is None else time.monotonic() + max(timeout, 0.05)
-            with self._write_lock:
+            with self._armlab_lock:
                 begun = False
                 while frame:
                     try:
-                        frame = frame[self._link.send(frame):]
+                        frame = frame[self._armlab_link.send(frame):]
                         begun = True
                         continue
                     except BlockingIOError:
@@ -235,61 +276,61 @@ def make_serial(Base):
                         if begun:                       # half a frame would garble all that follows
                             self.close()
                         raise SerialTimeoutException("Write timeout")
-                    select.select([], [self._link], [], left)
+                    select.select([], [self._armlab_link], [], left)
 
         def flush(self):
-            if self._link is None:
+            if self._armlab_link is None:
                 return super().flush()                  # ours is sent when write() returns
 
         def reset_output_buffer(self):
-            if self._link is None:
+            if self._armlab_link is None:
                 return super().reset_output_buffer()
 
         def cancel_write(self):
-            if self._link is None:
+            if self._armlab_link is None:
                 return super().cancel_write()
 
         @property
         def out_waiting(self):
-            return super().out_waiting if self._link is None else 0
+            return super().out_waiting if self._armlab_link is None else 0
 
         # ------------------------------------------------------------------ lines an arm does not use
         def _update_break_state(self):
-            if self._link is None:
+            if self._armlab_link is None:
                 return super()._update_break_state()
 
         def _update_rts_state(self):
-            if self._link is None:
+            if self._armlab_link is None:
                 return super()._update_rts_state()
 
         def _update_dtr_state(self):
-            if self._link is None:
+            if self._armlab_link is None:
                 return super()._update_dtr_state()
 
         @property
         def cts(self):
-            return super().cts if self._link is None else False
+            return super().cts if self._armlab_link is None else False
 
         @property
         def dsr(self):
-            return super().dsr if self._link is None else False
+            return super().dsr if self._armlab_link is None else False
 
         @property
         def ri(self):
-            return super().ri if self._link is None else False
+            return super().ri if self._armlab_link is None else False
 
         @property
         def cd(self):
-            return super().cd if self._link is None else False
+            return super().cd if self._armlab_link is None else False
 
         def fileno(self):
-            return super().fileno() if self._link is None or os.name == "nt" else self._link.fileno()
+            return super().fileno() if self._armlab_link is None or os.name == "nt" else self._armlab_link.fileno()
 
     def ignored(name):
         real = getattr(Base, name)
 
         def call(self, *args, **kwargs):
-            if self._link is None:
+            if self._armlab_link is None:
                 return real(self, *args, **kwargs)
         call.__name__ = name
         return call

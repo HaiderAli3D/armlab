@@ -7,7 +7,7 @@ from pathlib import Path
 
 import serial
 
-from ._serial import NAMES, NOT_RUNNING, available
+from ._serial import NAMES, status
 
 JOINTS = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper")
 MIN_LIMIT, MAX_LIMIT, HOMING_OFFSET = 9, 11, 31          # 2-byte motor registers
@@ -62,8 +62,8 @@ def main():
     cal.add_argument("--folder", type=Path, help="where to write it (default: LeRobot's own folder)")
     args = ap.parse_args()
     if args.what is None:
-        ports = available()
-        print("Ready: port " + " and ".join(ports) if ports else "No virtual arm. " + NOT_RUNNING)
+        ports, why_not = status()
+        print("Ready: port " + " and ".join(ports) if ports else why_not)
         return 0 if ports else 1
     path = (args.folder or lerobot_folder()) / (args.id + ".json")
     if path.exists():

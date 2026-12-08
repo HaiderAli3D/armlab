@@ -13,6 +13,7 @@ import asyncio
 import json
 import os
 import secrets
+import select
 import socket
 import threading
 import time
@@ -27,8 +28,12 @@ PAIR_OF = {name: pid for pid, name in NAMES.items()}
 MAGIC = "ARMLAB-PORT/1"
 HELLO_MAX, HELLO_S = 200, 1.0      # a connection says what it wants at once, or is closed
 OPEN_S = 15.0                      # the arm may be busy (a watcher pass)
-SEND_S = 1.0                       # a program that does not read its replies is cut off
-PACE_S = 0.002                     # how far a program may run ahead of the line speed
+IO_S = 1.0
+QUEUE = 4096                       # bytes a program can be ahead of the arm (socket buffer)
+UNREAD = 65536                     # bytes of replies kept for a program that does not read them
+PACE_S = 0.002                     # work this long at most, then let the others run
+LINE_MAX = 1_000_000               # the fastest the motors can be
+FILE_S = 1.0                       # how often the port file is looked after
 TICK_S = 0.01
 MAX_CONNECTIONS = 16
 
@@ -73,11 +78,11 @@ class Link(Session):
         self.given_up = False          # nobody waits for this open any more
 
     def hang_up(self) -> None:
-        for step in (lambda: self.sock.shutdown(socket.SHUT_RDWR), self.sock.close):
-            try:
-                step()
-            except OSError:
-                pass
+        """The program sees an unplugged cable. (Its own thread closes the socket.)"""
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
 
 
 class VirtualPort:
@@ -90,6 +95,9 @@ class VirtualPort:
         self.secret = secrets.token_hex(16)
         self.tcp: int | None = None
         self.names: list[str] = []
+        self.paused: list[str] = []      # of these: programs are kept out (Disconnect program)
+        self._file_lock = threading.Lock()
+        self._file_error: str | None = None
         self._sock: socket.socket | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._buses: set[ProgramBus] = set()
@@ -101,9 +109,11 @@ class VirtualPort:
     def start(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
         self._sock = bind((0,))
+        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, QUEUE)     # accepted ones inherit it
         self.tcp = self._sock.getsockname()[1]
-        self._write_file()
-        for target, name in ((self._accept, "port-accept"), (self._tick, "port-tick")):
+        self._keep_file()
+        for target, name in ((self._accept, "port-accept"), (self._tick, "port-tick"),
+                             (self._file_loop, "port-file")):
             threading.Thread(target=target, name=name, daemon=True).start()
 
     def stop(self) -> None:
@@ -115,18 +125,20 @@ class VirtualPort:
         for bus in list(self._buses):
             self.cut(bus)
         self._buses.clear()
-        try:
-            if json.loads(self.path.read_text("utf-8")).get("secret") == self.secret:
-                self.path.unlink()
-        except (OSError, ValueError, AttributeError):
-            pass
+        with self._file_lock:
+            if (self._read_file() or {}).get("secret") == self.secret:
+                try:
+                    self.path.unlink()
+                except OSError:
+                    pass
 
-    def offer(self, names: list[str]) -> None:
-        """The ports programs can see and open now."""
-        if names != self.names:
-            self.names = list(names)
+    def offer(self, names: list[str], paused: list[str]) -> None:
+        """The ports of the virtual followers. Those in `paused` are listed, but refuse programs: if
+        they were gone, a program that looks for an arm would find a real one instead."""
+        if (names, paused) != (self.names, self.paused):
+            self.names, self.paused = list(names), list(paused)
             if self.tcp is not None and not self._stopped:
-                self._write_file()
+                self._keep_file(mine=bool(names))
 
     def watch(self, bus: ProgramBus) -> None:
         self._buses.add(bus)
@@ -143,16 +155,50 @@ class VirtualPort:
         if isinstance(link, Link):
             link.hang_up()
 
-    def _write_file(self) -> None:
+    # -- the file through which programs find us
+    def _read_file(self) -> dict | None:
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump({"tcp": self.tcp, "secret": self.secret, "ports": self.names}, f)
-            os.replace(tmp, self.path)
-        except OSError as e:
-            print(f"[armlab] programs cannot find the virtual arm ({self.path}): {e}")
+            info = json.loads(self.path.read_text("utf-8"))
+            return info if isinstance(info, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    def _keep_file(self, mine: bool = False) -> None:
+        """Make the file say what is true. `mine`: the user has just chosen Virtual here. Otherwise
+        another running ArmLab that offers an arm keeps it."""
+        with self._file_lock:
+            want = {"tcp": self.tcp, "secret": self.secret, "ports": self.names, "paused": self.paused}
+            have = self._read_file()
+            if have == want or self._stopped:
+                return
+            if not mine and have and have.get("secret") != self.secret and have.get("ports") \
+                    and self._answers(have.get("tcp")):
+                return
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(want, f)
+                os.replace(tmp, self.path)         # fails while a program reads it: _file_loop tries again
+                self._file_error = None
+            except OSError as e:
+                if str(e) != self._file_error:
+                    self._file_error = str(e)
+                    print(f"[armlab] programs cannot find the virtual arm yet: {e}")
+
+    @staticmethod
+    def _answers(tcp) -> bool:
+        try:
+            socket.create_connection(("127.0.0.1", int(tcp)), timeout=0.3).close()
+            return True
+        except (OSError, ValueError, TypeError, OverflowError):
+            return False
+
+    def _file_loop(self) -> None:
+        while not self._stopped:
+            time.sleep(FILE_S)
+            self._keep_file()
 
     # -- threads
     def _tick(self) -> None:
@@ -226,7 +272,7 @@ class VirtualPort:
             if line[:len(want)] != want[:len(line)]:
                 return None
         parts = line[len(want):].decode("ascii", "replace").split()
-        sock.settimeout(SEND_S)
+        sock.settimeout(IO_S)
         if parts == ["LIST"]:
             return "LIST", None, 0
         if len(parts) == 3 and parts[0] == "OPEN" and parts[1] in PAIR_OF and parts[2].isdigit():
@@ -275,14 +321,30 @@ class VirtualPort:
     def _serve(self, sock: socket.socket, bus: ProgramBus, link: Link) -> None:
         """Frames from the program: b"D" + length (2 bytes, big endian) + bytes for the motors, or
         b"B" + 0x0004 + baud rate. To the program: the motors' bytes as they are."""
-        buf, line_free = bytearray(), 0.0
-        while True:
+        buf, out = bytearray(), bytearray()
+        pace = Pace(link)
+        listening = True                            # False: it has closed, but its last writes count
+
+        def reply(answer: bytes) -> None:
+            """Never waits. Like a real port's buffer, a full one loses what comes next."""
+            nonlocal listening
+            if len(out) + len(answer) <= UNREAD:
+                out.extend(answer)
             try:
-                data = sock.recv(256)               # small: a flood waits in the program, not here
-            except socket.timeout:
+                while listening and out and select.select([], [sock], [], 0)[1]:
+                    del out[:sock.send(out)]
+            except (OSError, ValueError):
+                listening = False
+
+        while True:
+            select.select([sock], [sock] if out and listening else [], [], IO_S)
+            reply(b"")
+            if not select.select([sock], [], [], 0)[0]:
                 continue
+            data = sock.recv(256)
             if not data:
                 return
+            pace.start()
             buf += data
             while len(buf) >= 3:
                 kind, n = buf[:1], int.from_bytes(buf[1:3], "big")
@@ -295,17 +357,37 @@ class VirtualPort:
                 if kind == b"B":
                     link.baud = int.from_bytes(payload, "big")
                     continue
-                replied = 0
+                used = 0
                 for body in link.packets(payload):
                     answer = bus.wire_packet(link, body)
                     if answer is None:
                         return
                     if answer:
-                        sock.sendall(answer)
-                        replied += len(answer)
-                # The line is as fast as a real one. Without this a program that only writes could
-                # keep this process, and a real arm in it, from running.
-                now = time.perf_counter()
-                line_free = max(line_free, now) + (n + replied) * 10.0 / max(link.baud, 1200)
-                if line_free - now > PACE_S:
-                    time.sleep(min(line_free - now, 1.0))
+                        reply(answer)
+                    used += len(body) + 3
+                    pace.spend(len(body) + 3 + len(answer))
+                pace.spend(max(0, n - used))        # bytes that were no packet
+
+
+class Pace:
+    """The line is as fast as a real one, and a program gets at most half of the processor time.
+    Otherwise one that only writes could keep this process, and a real arm in it, from running."""
+
+    def __init__(self, link: Link):
+        self.link = link
+        self.free = 0.0                             # when the line is free again
+        self.since = 0.0                            # working without a break since
+
+    def start(self) -> None:
+        self.since = time.perf_counter()
+
+    def spend(self, n: int) -> None:
+        now = time.perf_counter()
+        baud = min(max(self.link.baud, 1200), LINE_MAX)
+        # A sleep that took too long is made up for: the program counts on the full line speed.
+        self.free = max(self.free, now - 0.02) + n * 10.0 / baud
+        worked = now - self.since
+        wait = max(self.free - now, worked if worked > PACE_S else 0.0)
+        if wait > PACE_S:
+            time.sleep(min(wait, 1.0))
+            self.since = time.perf_counter()

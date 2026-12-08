@@ -497,16 +497,17 @@ Another Python program on this computer can drive a **virtual follower** as if i
 - Event `program`, data `{"driving": bool}`.
 
 ### The port (`server/virtual_port.py` <-> `armlab_port/_serial.py`)
-- TCP on 127.0.0.1 only, any free port. `~/.armlab/port.json` (`ARMLAB_PORT_FILE`): `{"tcp", "secret", "ports": ["ARMLAB"]}`, removed at shutdown by the ArmLab that wrote it.
+- TCP on 127.0.0.1 only, any free port. `~/.armlab/port.json` (`ARMLAB_PORT_FILE`): `{"tcp", "secret", "ports": ["ARMLAB"], "paused": []}`, removed at shutdown by the ArmLab that wrote it and checked every second (a write fails while a program reads the file; another running ArmLab that offers an arm keeps it). Ports in `paused` refuse programs (`allowed: false`) but stay listed: otherwise a program that looks for an arm by USB ID would find a real one instead, right after the user stopped it.
 - The program first sends one line, `ARMLAB-PORT/1 <secret> LIST` or `ARMLAB-PORT/1 <secret> OPEN <port name> <baud>`, at most 200 bytes within 1 s. The answer is `OK [names]` or `NO <reason>`, with a newline. Anything else is closed without an answer, from the first wrong byte on.
-- After `OPEN`: to ArmLab frames `"D" <length, 2 bytes big endian> <bytes>` or `"B" 0x0004 <baud, 4 bytes>`; to the program the motors' bytes as they are. A closed connection is an unplugged cable.
-- Packets cost their time on the line at the program's baud rate, so a program that floods the port cannot hold up a real arm in the same process. A program that does not read its replies for 1 s is cut off.
+- After `OPEN`: to ArmLab frames `"D" <length, 2 bytes big endian> <bytes>` or `"B" 0x0004 <baud, 4 bytes>`; to the program the motors' bytes as they are. A closed connection is an unplugged cable. A program that closes sends everything first and waits until ArmLab hangs up; by then the port is free again.
+- Both ends keep to the speed of the line: `write()` in the program takes as long as on a real port, small socket buffers (4 KB) keep it from running ahead of the arm, and the server also gives up the processor at least half of the time (`Pace`), so a program that floods the port does not hold up a real arm in the same process. Replies that a program does not read are dropped when 64 KB are waiting.
 
 ### `server/program_bus.py`: `class ProgramBus(SimBus)`
 - `wire_packet(session, body)` answers PING (also broadcast), READ, WRITE, REG_WRITE, ACTION, SYNC_READ and SYNC_WRITE. `bus.session` is the only gate and is checked under `bus.lock` for every packet: ending a session means setting it to None under the lock, then closing the socket.
 - `bus.lock` covers register access only. Never hold it while sending, sleeping, waiting for an `Arm` command or taking `Arm._lock`.
 - Only here, as on a real arm: Torque_Enable 128, goals outside the soft range (the limit registers still count), EEPROM values while Lock is 1.
-- An acknowledged write is acted on before the next packet. Writes without a reply follow the 1 ms rule of `SimBus`.
+- An acknowledged write is acted on before the next packet. Motion packets without a reply follow the 1 ms rule of `SimBus`; packets without motion registers do not count there.
+- A goal written while the torque is off counts when it comes on, however long that takes; without one the joint stays put. Not measured on a real motor.
 - While a program has the arm, Acceleration shapes the motion (100 steps/s^2 per unit), the gripper has its measured speed, and limp joints 2-4 (torque 0) sink to the rest pose. Operating modes other than 0 keep still.
 
 ## Pairs (two leaders + two followers)

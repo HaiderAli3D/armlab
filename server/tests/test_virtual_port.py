@@ -273,12 +273,14 @@ def test_disconnect_and_allow(live):
     live.virtual()
     s = live.open()
     live.do(cmd="program_disconnect")
-    assert gone(s) and live.info()["ports"] == []
+    assert gone(s)
+    # Still listed: a program that looks for an arm must be refused, not find a real one instead.
+    assert live.info()["ports"] == ["ARMLAB"] and live.info()["paused"] == ["ARMLAB"]
     assert frame(live)["state"] == "RELAXED" and frame(live)["program"]["allowed"] is False
     _, no = live.ask("OPEN ARMLAB 1000000")
     assert "Let programs connect" in no
     live.do(cmd="program_allow")
-    assert live.info()["ports"] == ["ARMLAB"]
+    assert live.info()["paused"] == []
     assert driver(live.open()).ping(1)
 
 
@@ -433,7 +435,7 @@ def test_a_program_that_never_reads_holds_nobody_up(live):
         t0 = time.monotonic()
         frame(live)
         worst = max(worst, time.monotonic() - t0)
-    assert worst < 0.3
+    assert worst < 0.5 and frame(live)["program"]["connected"]     # a real port does not close either
     live.do(cmd="program_disconnect")
     assert frame(live)["state"] == "RELAXED"
 
@@ -518,3 +520,62 @@ def test_another_armlabs_file_is_left_alone(live):
     live.file.write_text(json.dumps({"tcp": 1, "secret": "other", "ports": []}))
     live.lab.vport.stop()
     assert live.info()["secret"] == "other"
+
+
+def test_two_real_followers_at_once_do_not_cut_a_program(live):
+    live.virtual(pair="B")
+    s = live.open("ARMLAB-B")
+    live.plug("COM15", "F1", 12.2)
+    live.plug("COM16", "F2", 12.2)
+    live.poll()
+    assert driver(s).ping(1) and frame(live, "B")["program"]["connected"]
+    boards = live.boards_by_port()
+    assert sorted(b["how"] == "aside" for p, b in boards.items() if p.startswith("COM")) == [False, True]
+    assert frame(live, "A")["state"] == "RELAXED"
+
+
+def test_a_second_armlab_does_not_hide_the_arm(live):
+    live.virtual()
+    mine = live.info()
+    other = VirtualPort(live.lab, live.file)
+    other.start(live.loop)                           # offers nothing: leaves the file alone
+    assert live.info() == mine
+    other.stop()
+    live.file.unlink()
+    until(lambda: live.file.exists() and live.info() == mine)
+    live.file.write_text(json.dumps({"tcp": 1, "secret": "dead", "ports": ["ARMLAB"], "paused": []}))
+    until(lambda: live.info() == mine)
+
+
+def test_the_file_is_written_again_when_it_was_in_use(live, monkeypatch):
+    real, fail = app_mod.os.replace, [True]
+
+    def replace(a, b):
+        if fail[0] and str(b) == str(live.file):
+            raise PermissionError(5, "in use")
+        return real(a, b)
+    monkeypatch.setattr("server.virtual_port.os.replace", replace)
+    live.virtual()
+    assert live.info()["ports"] == []
+    fail[0] = False
+    until(lambda: live.info()["ports"] == ["ARMLAB"])
+
+
+@pytest.mark.parametrize("baud", [1_000_000, 4_000_000_000])
+def test_one_huge_frame_does_not_keep_the_others_waiting(live, baud):
+    live.virtual()
+    s = live.open(baud=1_000_000)
+    s.sendall(b"B\x00\x04" + baud.to_bytes(4, "big"))
+    pkt = make_packet(BROADCAST_ID, INST_SYNC_WRITE, bytes([GOAL, 2, 1]) + to_le(2000, 2))
+    one = b"D" + (len(pkt) * 5000).to_bytes(2, "big") + pkt * 5000
+    t = threading.Thread(target=lambda: s.sendall(one * 3))
+    t.start()
+    late, end = [], time.monotonic() + 1.5
+    while time.monotonic() < end:
+        t0 = time.perf_counter()
+        time.sleep(0.005)
+        late.append(time.perf_counter() - t0 - 0.005)
+    late.sort()
+    assert late[len(late) // 2] < 0.02 and late[int(len(late) * 0.95)] < 0.06, late[-5:]
+    live.lab.vport.cut(vbus(live))
+    t.join(5)

@@ -225,7 +225,9 @@ export function createUI(ctx) {
     void flash.offsetWidth; // restart the CSS animation
     flash.classList.add('go');
     ctx.sound?.bonk();
-    if (programDrives(lastState)) toast('FREEZE does not stop your program. Use Disconnect program.', 'info', { key: 'program' });
+    const driven = (lastState?.arms || []).filter((a) => a.program).map((a) => a.pair);
+    if (driven.includes(ctx.pair)) toast('FREEZE does not stop your program. Use Disconnect program.', 'info', { key: 'program' });
+    else if (driven.length) toast(`FREEZE does not stop the program on arm ${driven[0]}. Select that arm, then Disconnect program.`, 'info', { key: 'program' });
   }
   $('freezeBtn').addEventListener('click', () => {
     ctx.keys?.stopAllJog?.();

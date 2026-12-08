@@ -1760,8 +1760,9 @@ class ArmLab:
     # motors, and nothing of the program can ever meet a bus that the controller gets instead.
     def _offer_ports(self) -> None:
         if self.vport is not None:
-            self.vport.offer([PORT_NAMES[pid] for pid, p in self.pairs.items()
-                              if p.programs_ok and self._is_virtual("follower", pid)])
+            here = [pid for pid in PAIRS if self._is_virtual("follower", pid)]
+            self.vport.offer([PORT_NAMES[pid] for pid in here],
+                             [PORT_NAMES[pid] for pid in here if not self.pairs[pid].programs_ok])
 
     def _virtual_cal_path(self, pid: str) -> Path:
         return CAL_DIR / "virtual" / f"follower_{pid.lower()}.json"
@@ -2218,15 +2219,19 @@ class ArmLab:
             if not self._wanted(role):
                 continue
             cands = [b for b in present if b["claim"] == role and not b["attached"]]
-            if role == "follower":
-                cands = [b for b in cands if not self._leave_to_programs(b)]
             for b in cands:                 # 1. the pair each board was in last time
                 pref = self.board_pairs.get(b["key"])
+                if role == "follower" and self._leave_to_programs(b):
+                    changed = True
+                    continue
                 if pref in PAIRS and self._open_to_real(role, pref):
                     await self._place(b, role, pref)
                     changed = True
             for b in cands:                 # 2. the first free pair (A, then B), remembered
-                if b["attached"]:
+                if b["attached"] or b["aside"]:
+                    continue
+                if role == "follower" and self._leave_to_programs(b):    # the others took the free pair
+                    changed = True
                     continue
                 free = next((pid for pid in PAIRS if self._open_to_real(role, pid)), None)
                 if free is None:
@@ -2247,7 +2252,8 @@ class ArmLab:
 
     def _leave_to_programs(self, b: dict) -> bool:
         """A real follower that would replace a virtual one while a program drives that: it is set
-        aside. The program carries on, and can open the real arm's port, which ArmLab leaves alone."""
+        aside. The program carries on, and can open the real arm's port, which ArmLab leaves alone.
+        Asked for each board just before it is placed: where it goes depends on the ones before it."""
         pid = self.board_pairs.get(b["key"])
         if pid not in PAIRS or not self._open_to_real("follower", pid):
             pid = next((x for x in PAIRS if self._open_to_real("follower", x)), None)

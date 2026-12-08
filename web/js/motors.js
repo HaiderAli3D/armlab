@@ -15,6 +15,7 @@
 // Shell contract: ctx.motors = { showArm(arm) }; ctx.twin.highlightJoint(i | null).
 
 import { isVirtual } from './arms.js';
+import { followerGone } from './program.js';
 import { h, icon, esc, applyJointVars } from './icons.js';
 import { hasLeader, leaderOf } from './leader.js';
 
@@ -69,7 +70,7 @@ export default function init(ctx) {
   const session = (s = st()) => s.motors_setup || null;
   const armState = (a, s = st()) => (a === 'leader' ? leaderOf(s).state : s.state);
   // The arm's board is plugged in (follower "ABSENT" / leader "ABSENT" or "NONE" = not).
-  const armPresent = (a, s = st()) => (a === 'leader' ? hasLeader(s) : s.state !== 'ABSENT');
+  const armPresent = (a, s = st()) => (a === 'leader' ? hasLeader(s) : !followerGone(s));
   const stateSummary = (a, s = st()) => (a === 'leader' ? leaderOf(s).setup_summary : s.setup_summary) || null;
   const isSim = () => !!(ctx.store.hello?.sim || st().sim);
   const tabOpen = () => ctx.ui.tab === 'motors';

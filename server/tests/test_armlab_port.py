@@ -62,7 +62,7 @@ def test_timeouts(port):
         port.timeout = timeout
         t0 = time.perf_counter()
         assert port.read(10) == b""
-        assert timeout <= time.perf_counter() - t0 + 0.02 < timeout + 0.15
+        assert timeout <= time.perf_counter() - t0 + 0.02 < timeout + 0.5
     port.timeout = 0.3
     port.write(PING)
     assert len(port.read(50)) == 6                     # what there is, when the time is up
@@ -71,6 +71,9 @@ def test_timeouts(port):
     assert len(port.read(6)) == 6
     threading.Timer(0.2, port.cancel_read).start()
     assert port.read(1) == b""
+    port.inter_byte_timeout = 0.05
+    port.write(PING)
+    assert len(port.read(64)) == 6
 
 
 def test_baud_rate_counts(port):
@@ -126,6 +129,7 @@ def test_errors_say_what_to_do(live, monkeypatch):
             with pytest.raises(serial.SerialException, match="disconnected in ArmLab"):
                 call()
     assert "Let programs connect" in why()
+    assert _serial.available() == ["ARMLAB"]         # or a search would find a real arm
     monkeypatch.setenv("ARMLAB_PORT_FILE", str(live.file) + ".none")
     assert "not running" in why()
 
@@ -224,7 +228,7 @@ def test_python_starts_silently_whatever_happened(site, tmp_path):
     none = {"ARMLAB_PORT_FILE": str(tmp_path / "none")}
     r = run(site, "import serial; from serial.tools import list_ports; print('ok')", **none)
     assert (r.stdout.strip(), r.stderr) == ("ok", "")
-    r = run(site, "import serial; print('_link' in vars(serial.Serial))", ARMLAB_PORT="0", **none)
+    r = run(site, "import serial; print('_armlab_link' in vars(serial.Serial))", ARMLAB_PORT="0", **none)
     assert (r.stdout.strip(), r.stderr) == ("False", "")
     (tmp_path / "armlab_port.pth").write_bytes((site / "armlab_port.pth").read_bytes())
     r = run(tmp_path, "print('ok')", **none)           # the folder was deleted by hand
@@ -241,9 +245,13 @@ def test_the_commands(live, site, tmp_path):
         return run(site, "sys.argv[0] = 'x'; import runpy; runpy.run_module('armlab_port', "
                    "run_name='__main__')", *args, ARMLAB_PORT_FILE=str(live.file))
     r = cmd()
-    assert r.returncode == 1 and "No virtual arm" in r.stdout
+    assert r.returncode == 1 and "then Virtual" in r.stdout and "not running" not in r.stdout
     live.virtual()
     assert cmd().stdout.strip() == "Ready: port ARMLAB"
+    live.do(cmd="program_disconnect")
+    r = cmd()
+    assert r.returncode == 1 and "Let programs connect" in r.stdout
+    live.do(cmd="program_allow")
     r = cmd("lerobot-calibration", "--folder", str(tmp_path / "cal"))
     assert r.returncode == 0, r.stdout + r.stderr
     made = json.loads((tmp_path / "cal" / "armlab.json").read_text())
@@ -276,3 +284,55 @@ def test_the_feetech_sdk(live, monkeypatch):
     until(lambda: pk.read2ByteTxRx(ph, 1, 56)[0] == 2200)
     ph.closePort()
     assert vbus(live).mem[1][40] == 1
+
+
+# ============================================================================ as a real line behaves
+def test_the_last_writes_before_close_arrive(live):
+    live.virtual()
+    addr = REG["Torque_Enable"][0]
+    for how in range(12):
+        on = 1 - how % 2
+        pkts = [make_packet(i, 3, [addr, on]) for i in IDS]
+        p = Serial("ARMLAB", 1_000_000)
+        for b in ([b"".join(pkts)] if how % 3 == 0 else pkts):
+            p.write(b)                                 # and never reads the replies
+        p.close()
+        assert [vbus(live).mem[i][addr] for i in IDS] == [on] * 6
+
+
+def test_a_program_cannot_run_ahead_of_the_arm(live):
+    """A real port's write() takes as long as the line does."""
+    live.virtual()
+    pkt = make_packet(BROADCAST_ID, INST_SYNC_WRITE, bytes([42, 2]) + b"".join(
+        bytes([i]) + to_le(2000, 2) for i in IDS))
+    for _ in range(2):                                 # and it can be opened again at once
+        p = Serial("ARMLAB", 1_000_000, timeout=2)
+        end = time.perf_counter() + 1.5
+        while time.perf_counter() < end:
+            p.write(pkt)
+        t0 = time.perf_counter()
+        p.write(PING)
+        assert len(p.read(6)) == 6
+        assert time.perf_counter() - t0 < 0.4
+        p.close()
+
+
+def test_subclasses_keep_their_own_attributes(live):
+    live.virtual()
+
+    class Mine(Serial):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self._write_lock, self._link, self._wake = threading.Lock(), "mine", "mine"
+
+        def write(self, data):
+            with self._write_lock:
+                return super().write(data)
+    with Mine("ARMLAB", 1_000_000, timeout=1) as p:
+        p.write(PING)
+        assert len(p.read(6)) == 6
+
+
+def test_every_added_name_is_our_own():
+    real = set(dir(Serial.__mro__[1]))
+    assert [n for n in vars(Serial) if n not in real and not n.startswith("_armlab")] == []

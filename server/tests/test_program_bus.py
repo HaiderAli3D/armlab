@@ -324,3 +324,29 @@ def test_it_stops_at_the_goal_without_running_past_it(accel):
         r.bus.step(0.0043)
         far = max(far, r.bus._present(1))
     assert far <= 2600.5 and r.read(1, "Present_Position") == 2600
+
+
+@pytest.mark.parametrize("wait", [0, 0.05, 1])
+@pytest.mark.parametrize("acked", [True, False])
+def test_a_goal_set_while_limp_counts_when_the_motors_come_on(wait, acked):
+    """However long that takes: never a matter of milliseconds."""
+    r = Rig()
+    r.write(1, "Goal_Position", 2400) if acked else goal(r, 1, 2400)
+    r.run(wait)
+    assert r.read(1, "Present_Position") == SEED[1][0]
+    r.write(1, "Torque_Enable", 1)
+    r.run(3)
+    assert r.read(1, "Present_Position") == 2400
+    r.write(1, "Torque_Enable", 0)
+    r.run(0.1)
+    r.write(1, "Torque_Enable", 1)               # no new goal: it stays put
+    r.run(1)
+    assert r.read(1, "Present_Position") == 2400
+
+
+def test_an_unrelated_write_does_not_cancel_a_goal(rig):
+    rig.write(1, "Torque_Enable", 1)
+    goal(rig, 1, 2400)
+    rig.write(1, "P_Coefficient", 16)
+    rig.run(3)
+    assert rig.read(1, "Present_Position") == 2400

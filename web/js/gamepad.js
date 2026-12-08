@@ -72,7 +72,7 @@ export default function init(ctx) {
   }
 
   function onButtons(pad) {
-    if (edge(pad, B.B)) ctx.ws.send({ cmd: 'freeze', all: true });   // always, also behind a dialog
+    if (edge(pad, B.B)) { ctx.ws.send({ cmd: 'freeze', all: true }); ctx.ui.flashFreeze?.(); }   // always, also behind a dialog
     if (ctx.ui.modalOpen) { prevButtons = pad.buttons.map((b) => b.pressed); return; }
     if (edge(pad, B.A)) ctx.tricksApi?.playSelected?.();
     if (edge(pad, B.Y)) {
