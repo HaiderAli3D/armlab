@@ -10,7 +10,8 @@
 // new one; the server reports the download progress, and an error when the user stayed.
 //
 // The dialog covers the whole page, FREEZE button included (Space / Esc still freeze), so it
-// waits until no arm is moving and no other dialog is open before it appears.
+// waits until no arm is moving and no other dialog is open before it appears. While it is open,
+// the server starts no idle animation by itself (holdIdle).
 //
 // "Check for updates" in the sidebar (and in the desktop app's Help menu) asks GitHub right away.
 // While an update is waiting, for example after "Later", that button says "Update ready".
@@ -25,6 +26,7 @@ const later = $('updateLater');
 const checkBtn = $('updateCheck');
 const SNOOZE_KEY = 'armlab.updateSnoozed';
 const RECHECK_MS = 30 * 60 * 1000;
+const HOLD_IDLE_MS = 10000;     // server/app.py UPDATE_HOLD_S must stay well above this
 const BUSY_STATES = ['MOVING', 'PLAYING', 'TELEOP', 'TEACH', 'CALIBRATING', 'MOTOR_SETUP'];
 const STATE_WAIT_MS = 15000;    // a page that never hears from the arms can still be updated
 let latest = null;      // the version on offer
@@ -46,12 +48,17 @@ function armsBusy() {
 
 const badMoment = () => window.armlab?.ui?.modalOpen || inField() || armsBusy();
 
+function holdIdle() {
+  if (dialog && !dialog.hidden) fetch('/api/update/open', { method: 'POST' }).catch(() => {});
+}
+
 function open() {
   clearTimeout(waiting);
   if (!dialog.hidden) return;
   if (badMoment()) { waiting = setTimeout(open, 1500); return; }
   focusBefore = document.activeElement;
   dialog.hidden = false;
+  holdIdle();
   document.querySelector('.app')?.setAttribute('inert', '');
   card.focus();         // not the button: a stray Enter must not start the update
 }
@@ -130,15 +137,17 @@ btn?.addEventListener('click', async () => {
   card.focus();
   title.textContent = 'Updating ArmLab...';
   msg.textContent = desktop ? 'Downloading.' : 'Downloading. An installer window opens, then ArmLab restarts and this page reloads by itself.';
+  let hint = 'Check the internet connection and try again.';
   try {
     const post = fetch('/api/update', { method: 'POST' });
     if (desktop) setTimeout(followDesktop, 300);
     const r = await post;
     const res = await r.json().catch(() => ({}));
+    if (r.status === 409) hint = 'Press Space to stop it, then try again.';
     if (!r.ok || !res.ok) throw new Error(res.error || 'Update failed.');
     if (!desktop) waitAndReload();
   } catch (e) {
-    failed(`${e.message} Check the internet connection and try again.`);
+    failed(`${e.message} ${hint}`);
   }
 });
 
@@ -187,3 +196,4 @@ tick();
 // The server's first check may still be running when the page loads.
 setTimeout(tick, 8000);
 setInterval(tick, RECHECK_MS);
+setInterval(holdIdle, HOLD_IDLE_MS);
