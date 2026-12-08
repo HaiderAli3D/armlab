@@ -310,3 +310,17 @@ def test_logs_do_not_grow_for_ever(rig):
     for _ in range(12000):
         rig.write(1, "Torque_Limit", 500)
     assert len(rig.bus.write_log) <= 5000
+
+
+@pytest.mark.parametrize("accel", [1, 20, 254])
+def test_it_stops_at_the_goal_without_running_past_it(accel):
+    r = Rig()
+    r.write(1, "Maximum_Acceleration", 254)
+    r.write(1, "Acceleration", accel)
+    r.write(1, "Torque_Enable", 1)
+    goal(r, 1, 2600)
+    far = 0
+    for _ in range(3000):
+        r.bus.step(0.0043)
+        far = max(far, r.bus._present(1))
+    assert far <= 2600.5 and r.read(1, "Present_Position") == 2600

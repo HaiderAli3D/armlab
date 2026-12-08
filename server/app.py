@@ -52,6 +52,7 @@ from server.virtual_port import NAMES as PORT_NAMES, Refused, VirtualPort, progr
 
 CONFIG_PATH = DATA_DIR / "config.json"
 WEB_DIR = RESOURCE_DIR / "web"
+PORT_WHEEL = next((f"/port/{p.name}" for p in (WEB_DIR / "port").glob("*.whl")), None)   # armlab_port
 TRICKS_DIR = RESOURCE_DIR / "tricks"             # builtin.json
 USER_TRICKS_DIR = DATA_DIR / "tricks" / "user"
 CAL_DIR = DATA_DIR / "calibration"
@@ -858,6 +859,7 @@ class ArmLab:
         return {"type": "hello", "version": self.updater.version, "config": self.cfg, "tricks": self.tricks,
                 "calibration": self.calibration, "sim": self.sim, "port": self.port,
                 "virtual": self._is_virtual("follower"), "program": self.program_frame(),
+                "port_wheel": PORT_WHEEL,
                 "follower": {"port": self.port, "usb_serial": self.follower_info.get("usb_serial")},
                 "leader": {"port": ld.port if ld else None,
                            "usb_serial": linfo.get("usb_serial") if ld else None,

@@ -78,7 +78,13 @@ class Live(Rig):
         return s
 
     def close(self):
-        self.on_loop(self.lab.shutdown())
+        async def stop():
+            await self.lab.shutdown()
+            rest = asyncio.all_tasks() - {asyncio.current_task()}
+            for t in rest:
+                t.cancel()
+            await asyncio.gather(*rest, return_exceptions=True)
+        self.on_loop(stop())
         self.loop.call_soon_threadsafe(self.loop.stop)
         super().close()
 

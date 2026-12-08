@@ -206,7 +206,8 @@ class ProgramBus(SimBus):
         d = max(0.0, min(4095.0, use["goal"])) - cur
         acc = max(1, use["accel"] or 254) * ACCEL_UNIT
         top = min(use["speed"] or FAST_STEPS_PER_S, self.speed_override.get(sid, FAST_STEPS_PER_S))
-        want = math.copysign(min(top, math.sqrt(2 * acc * abs(d))), d)
+        half = acc * dt / 2                # the fastest from which steps of dt still stop at the goal
+        want = math.copysign(min(top, math.sqrt(half * half + 2 * acc * abs(d)) - half), d)
         v += max(-acc * dt, min(acc * dt, want - v))
         move = v * dt
         if abs(v) <= 2 * acc * dt and abs(move) >= abs(d) - 0.01:     # there, and slow enough to stop
