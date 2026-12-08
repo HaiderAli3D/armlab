@@ -7,6 +7,10 @@ Model (good enough for UI work and tests, not a physics engine):
   * Torque_Enable=1: position tracks Goal_Position (clamped to Min/Max_Position_Limit like the
     firmware) at Goal_Speed steps/s (0 = "max", ~3000 steps/s). Torque 0 or 2: stays put,
     and `push(id, raw)` simulates moving the joint by hand.
+  * Acceleration, Goal_Position and Goal_Speed are STORED at once but only ACTED ON at the next
+    control tick (1 ms or more after the last one), and only those of the last packet: see
+    _control_tick. Packets less than 1 ms apart always share a tick here (on the arm: usually).
+    in_use(id) tells what the motor acts on. Acceleration does not shape the simulated motion.
   * Temperature ~30 C, voltage 12.2 V (volt=5.0 for the simulated leader). Load = speed part +
     what it takes to hold the arm up against gravity (joints 2-4, torque on; see GRAVITY), and the
     current that goes with it. Both can be overridden for tests.
@@ -27,8 +31,8 @@ from __future__ import annotations
 import math
 import time
 
-from .feetech import (BAUD_CODES, BROADCAST_ID, CODE_BAUDS, REG, check_write,
-                      checksum, decode_sm, encode_sm, to_le)
+from .feetech import (BAUD_CODES, BROADCAST_ID, CODE_BAUDS, REG, TORQUE_ENABLE_ADDR as TORQUE_ADDR,
+                      check_write, checksum, decode_sm, encode_sm, to_le)
 
 # id: (present_pos, min, max, homing_offset_raw)  -- measured on the workshop arm
 SEED = {
@@ -48,6 +52,9 @@ LEADER_SEED = {
 }
 
 FAST_STEPS_PER_S = 3000.0   # what Goal_Speed=0 means in the sim
+CONTROL_TICK_S = 0.001
+MOTION_REGS = ("Acceleration", "Goal_Position", "Goal_Speed")
+FACTORY_MAX_ACCEL = 50
 EEPROM_END = 40
 DRIFT_PERIODS = {1: 9.0, 2: 7.0, 3: 6.0, 4: 8.0, 5: 11.0, 6: 10.0}   # s, per servo
 DRIFT_AMP_FRAC = 0.25            # of the calibrated span, each side of the middle
@@ -83,14 +90,18 @@ class SimBus:
         self.timeout = timeout
         self.realtime = realtime
         self._open = False
-        self._last = time.monotonic()
+        self._last = time.perf_counter()
         self.mem: dict[int, bytearray] = {}
         self._enc: dict[int, float] = {}      # absolute encoder angle in steps (float)
         self._vel: dict[int, float] = {}      # steps/s of the last step
+        self._written: dict[int, set[str]] = {}   # motion registers in the last packet, not used yet
+        self._use: dict[int, dict] = {}       # what the motor acts on (see in_use)
+        self._since_tick = 0.0
         # test / demo knobs
         self.load_override: dict[int, float] = {}   # id -> load % (signed)
         self._hold: dict[int, float] = {}           # id -> load % against gravity, set by step()
         self.temp_override: dict[int, int] = {}     # id -> deg C
+        self.speed_override: dict[int, float] = {}  # id -> steps/s: a motor that can't go faster
         self.offline: set[int] = set()              # ids that do not answer
         self.fail = False                           # True -> every call raises OSError
         self.damping_supported = True               # False -> Torque_Enable=2 reads back 0
@@ -122,12 +133,15 @@ class SimBus:
             self._set(sid, "Homing_Offset", off)
             self._set(sid, "Overload_Torque", 80)
             self._set(sid, "Torque_Limit", 1000)
+            self._set(sid, "Maximum_Acceleration", FACTORY_MAX_ACCEL)
             self._set(sid, "Lock", 1)
             self._set(sid, "Present_Voltage", self.volt_raw)
             self._set(sid, "Present_Temperature", 30)
             self._enc[sid] = float((pos + decode_sm(off, 11)) % 4096)
             self._vel[sid] = 0.0
             self._set(sid, "Goal_Position", pos)
+            self._written[sid] = set()
+            self._use[sid] = {"accel": FACTORY_MAX_ACCEL, "goal": pos, "speed": 0}
             if fresh:
                 self._set(sid, "ID", 1)
             if ids and sid in ids:
@@ -205,22 +219,56 @@ class SimBus:
         self._enc[sid] = (self._enc[sid] + move) % 4096
         return move / dt
 
+    def _control_tick(self, sid: int) -> None:
+        """What the firmware does about once a millisecond: act on the motion registers of the
+        last packet. An earlier packet in the same tick stays stored but is never acted on
+        (measured on a real arm; so is the cap written back into Acceleration)."""
+        new, use = self._written[sid], self._use[sid]
+        if self.mem[sid][TORQUE_ADDR] != 1:
+            use["goal"] = None                     # switched on without a new goal: stays put
+        if not new:
+            return
+        self._written[sid] = set()
+        if "Acceleration" in new:
+            acc, cap = self._get(sid, "Acceleration"), self._get(sid, "Maximum_Acceleration")
+            if cap and acc > cap:
+                acc = cap
+                self._set(sid, "Acceleration", acc)
+            use["accel"] = acc or cap
+        if "Goal_Speed" in new:
+            use["speed"] = abs(decode_sm(self._get(sid, "Goal_Speed"), 15))
+        if "Goal_Position" in new:
+            goal = decode_sm(self._get(sid, "Goal_Position"), 15)
+            mn, mx = self._limits(sid)
+            use["goal"] = min(max(goal, mn), mx) if mx > mn else goal   # like the firmware
+
+    def in_use(self, sid: int) -> dict:
+        """What the motor acts on: {"accel", "goal", "speed"} (the registers only show what was
+        stored). goal None: wherever it is."""
+        return dict(self._use[sid])
+
     def step(self, dt: float) -> None:
         if dt > 0:
             self._t += dt
+        self._since_tick += dt
+        tick = self._since_tick >= CONTROL_TICK_S
+        if tick:
+            self._since_tick = 0.0
         if self.drift and dt > 0 and not self.drift_hold:
             self._drift_t += dt
         for sid in self.mem:
-            torque = self._get(sid, "Torque_Enable")
+            if tick:
+                self._control_tick(sid)
+            torque = self.mem[sid][TORQUE_ADDR]
             v = 0.0
             if torque == 1 and dt > 0:
-                goal = decode_sm(self._get(sid, "Goal_Position"), 15)
-                mn, mx = self._limits(sid)
-                if mx > mn:                        # firmware clamps the goal to the limits
-                    goal = min(max(goal, mn), mx)
-                spd = abs(decode_sm(self._get(sid, "Goal_Speed"), 15)) or FAST_STEPS_PER_S
+                use = self._use[sid]
+                spd = min(use["speed"] or FAST_STEPS_PER_S,
+                          self.speed_override.get(sid, FAST_STEPS_PER_S))
                 cur = self._present(sid)
-                d = goal - cur
+                if use["goal"] is None:
+                    use["goal"] = cur
+                d = use["goal"] - cur
                 stepmax = spd * dt
                 move = max(-stepmax, min(stepmax, d))
                 self._enc[sid] = (self._enc[sid] + move) % 4096
@@ -248,7 +296,7 @@ class SimBus:
             raise OSError("simulated serial failure")
         if not self._open:
             raise OSError("sim bus not open")
-        now = time.monotonic()
+        now = time.perf_counter()
         dt, self._last = now - self._last, now
         if self.realtime:
             self.step(min(dt, 0.2))
@@ -264,7 +312,7 @@ class SimBus:
         if self.fail:
             raise OSError("simulated serial failure")
         self._open = True
-        self._last = time.monotonic()
+        self._last = time.perf_counter()
 
     def close(self) -> None:
         self._open = False
@@ -378,8 +426,18 @@ class SimBus:
             return "garbled", self._garble(pk), None
         return "ok", pk[0], int.from_bytes(pk[0][5:-1], "little")
 
+    def _log(self, sid, addr, value, size):
+        """One write_log entry per packet, or per register for a block of several registers."""
+        regs = sorted(r for r in REG.values() if addr <= r[0] and r[0] + r[1] <= addr + size)
+        if len(regs) < 2:
+            regs = [(addr, size)]
+        for a, n in regs:
+            part = (int(value) >> (8 * (a - addr))) & ((1 << (8 * n)) - 1)
+            self.write_log.append((sid, a, part, n))
+
     def _store(self, sid, addr, value, size):
-        self.write_log.append((sid, addr, int(value), size))
+        self._log(sid, addr, value, size)
+        self._written[sid] = {n for n in MOTION_REGS if addr <= _a(n) < addr + size}
         m = self.mem[sid]
         if addr < EEPROM_END and m[REG["Lock"][0]] != 0:
             self.eeprom_violations.append((sid, addr, int(value)))

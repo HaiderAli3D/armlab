@@ -82,6 +82,9 @@ SHARED_CMDS = {"set_board_role", "sim_usb", "save_trick", "delete_trick", "reche
 # still accepted while ArmLab is closing (a jog only when it stops one)
 CLOSING_CMDS = {"freeze", "stop", "teleop_stop"}
 CLOSING = "ArmLab is closing"
+# An open update dialog holds auto-idle off this long at a time. It reports every 10 s, but a
+# browser runs the timers of a hidden page only once a minute.
+UPDATE_HOLD_S = 75.0
 RESTORING = "A calibration is being restored"
 # commands that end an idle animation (the user took over)
 TAKEOVER_CMDS = {"set_target", "freeze", "relax", "arm", "pose", "play", "stop", "teleop_start",
@@ -305,6 +308,7 @@ class ArmLab:
                 self.pairs[pid]._ms_saved = ms.load_saved(p_dir)
         self.cfg = cfg
         self.sim = sim
+        self.update_open_until = 0.0         # auto-idle waits: the update dialog is on screen
         # who may open the control socket (see origin_allowed); main() narrows it to our port
         self.origin_hosts: set[str] = set(LOOPBACK)
         self.origin_port: int | None = None
@@ -1322,6 +1326,10 @@ class ArmLab:
             except (ArmError, TimeoutError, OSError):
                 pass
 
+    def hold_auto_idle(self) -> None:
+        """The update dialog is on screen and covers FREEZE: no arm starts to idle behind it."""
+        self.update_open_until = time.monotonic() + UPDATE_HOLD_S
+
     async def _idle_next(self, st: dict) -> None:
         """Shuffle: the idle trick ended (or auto-idle fires): play another one."""
         try:
@@ -1378,6 +1386,8 @@ class ArmLab:
             # the timer counts quiet HOLDING time only: an arm coming back from a fault, a
             # re-plug, a trick or teleop waits the whole delay again
             self.last_active = time.monotonic()
+            return
+        if time.monotonic() < self.update_open_until:
             return
         after = self._idle_after_s()
         if after > 0 and self._idle_tricks() and time.monotonic() - self.last_active >= after:
@@ -2667,6 +2677,14 @@ def create_app(lab: ArmLab) -> FastAPI:
             return JSONResponse({"error": "forbidden"}, status_code=403)
         return JSONResponse(await asyncio.to_thread(lab.updater.check))
 
+    @app.post("/api/update/open")
+    async def api_update_open(request: Request):
+        if not origin_allowed(request.headers.get("origin"), lab.origin_hosts,
+                              lab.origin_port, lab.origin_extra):
+            return JSONResponse({"error": "forbidden"}, status_code=403)
+        lab.hold_auto_idle()
+        return JSONResponse({"ok": True})
+
     @app.post("/api/update")
     async def api_update_apply(request: Request):
         # Only the ArmLab page itself may make ArmLab reinstall itself: an Origin is required
@@ -2675,6 +2693,10 @@ def create_app(lab: ArmLab) -> FastAPI:
         if not origin or not origin_allowed(origin, lab.origin_hosts, lab.origin_port,
                                             lab.origin_extra):
             return JSONResponse({"error": "forbidden"}, status_code=403)
+        for pid in PAIRS:                    # idling is not a reason to refuse, a trick is
+            with lab._as(pid):
+                await lab._idle_takeover()
+        lab.hold_auto_idle()
         if any(a.get("teleop") or a.get("playing") for a in lab.arms_frame()):
             return JSONResponse({"ok": False, "error": "Stop the arm first (a trick or the "
                                  "leader is moving it)."}, status_code=409)
