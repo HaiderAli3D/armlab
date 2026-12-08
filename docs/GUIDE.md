@@ -74,7 +74,7 @@ one hand, press **RELAX**, close ArmLab and unplug the power.
 | **Left** | The six modes. Below them: sound, the large show layout, and keyboard help |
 | **Middle** | The live 3D view of your arm |
 | **Right** | The **Speed** slider and one card for each joint |
-| **Bottom** | The controls of the mode you chose. Drag its top edge to resize it |
+| **Bottom** | The controls of the mode you chose |
 
 **Joint cards.** Drag a bar to move that joint. The white marker is where the joint is, the ring is where it
 is going, and the striped ends are outside its safe range. **OUT OF RANGE** means the joint is past its safe
@@ -83,6 +83,10 @@ range, which is normal for a folded arm. It moves back in when the motors switch
 **3D view.** Drag empty space to turn the view, use the mouse wheel to zoom, and click the cube button to
 reset it. The view turns slowly by itself when you leave it alone. The eye-shaped button switches that off.
 The crosshair button shows or hides the blue ball at the gripper.
+
+**Resize the panels.** Drag the small handle between a panel and the 3D view. ArmLab remembers the sizes.
+Double-click a handle to undo that one, or click the panels button (next to the cube, it appears once you have
+resized something) to undo all of them.
 
 **On a projector.** Press **F11** for full screen (Mac: the green button). Press **`** (the key left of 1 on
 many keyboards) for the show layout, which makes the important things bigger and hides small details.
@@ -269,6 +273,7 @@ The motors are not on the arm yet.
 **Good to know**
 
 - Click the small **?** button on a part for an explanation. Most include the equation.
+- Make a part bigger by dragging the line between it and the next one. The left and bottom panels have handles too.
 - **Home**, **Ready** and **Rest** here move the real arm, as they do in Drive.
 - The IK settings also change the blue ball you drag. Click **Reset** when you are finished.
 - Torque and power are estimates (torque to about 30 %), because the motors have no torque sensor.

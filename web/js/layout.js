@@ -83,7 +83,10 @@ export function edge(grip, { key, name, axis, grow, size, snap = (px) => px }) {
   };
   drag(grip, axis, {
     start() { from = size(); lo = limit('min', 0); hi = limit('max', Infinity); },
-    move(d) { apply(snap(Math.round(clamp(from + grow * d, lo, hi)))); },
+    move(d) {
+      const px = snap(Math.round(clamp(from + grow * d, lo, hi)));
+      if (want != null || px !== from) apply(px);     // pulling at an edge that cannot move is no choice of size
+    },
     // What the user asked for, not the size on screen: a tab's own minimum (Motors) must not leak
     // into the other tabs.
     end() { save(key, want); },

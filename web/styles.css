@@ -1162,6 +1162,7 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; }
   box-shadow: var(--mat-edge), inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), var(--shadow-3);
 }
 .grip-side { left: calc(var(--pad) + var(--side-size) - 2px); top: var(--c-top); bottom: var(--pad); width: calc(var(--pad) + 4px); }
+@media (max-width: 1010px) { .grip-side { display: none; } }   /* only the compact sidebar fits (--side-max) */
 .grip-rail { right: calc(var(--pad) + var(--rail-size) - 2px); top: var(--c-top); bottom: var(--pad); width: calc(var(--pad) + 4px); }
 /* the dock's handle sits just inside its top edge, over the title strip */
 .dock-grip { left: 48px; right: 48px; top: calc(var(--pad) * -1); height: calc(var(--pad) + 12px); }
