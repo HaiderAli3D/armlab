@@ -517,10 +517,18 @@ export function createTwin(container, config) {
     camera.updateProjectionMatrix();
   }
   // Dragging the dock, show layout or a window resize change the open area: re-fit the home
-  // view unless the user has moved the camera (or the idle orbit is running).
+  // view unless the user has moved the camera. While the idle orbit runs only the distance changes:
+  // the view keeps its angle and goes on turning.
   const ro = new ResizeObserver(() => {
     resize();
-    if (!userMoved && !controls.autoRotate) frameHome();
+    if (userMoved) return;
+    const orbit = controls.autoRotate, was = camera.position.clone().sub(controls.target);
+    frameHome();
+    if (!orbit) return;
+    const off = camera.position.clone().sub(controls.target);
+    off.applyAxisAngle(camera.up, Math.atan2(was.x, was.z) - Math.atan2(off.x, off.z));
+    camera.position.copy(controls.target).add(off);
+    controls.autoRotate = true;
   });
   ro.observe(container);
   if (focusEl) ro.observe(focusEl);

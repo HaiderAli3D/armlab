@@ -162,10 +162,11 @@ export default async function init(ctx) {
 
   // One explanation at a time, on a sheet over the 3D view ("?" on the instruments, and Specs).
   const sheetTitle = h('h2'), sheetBody = h('div.m-mth-sheetbody');
-  const sheet = h('section.m-mth.m-mth-sheet', { hidden: true }, h('div.m-mth-sheethead', {}, sheetTitle, h('button.arms-x', { type: 'button', 'aria-label': 'Close', onclick: () => closeSheet() }, '\u00d7')), sheetBody);
+  const sheet = h('section.m-mth.m-mth-sheet', { hidden: true, role: 'dialog', tabindex: '-1' }, h('div.m-mth-sheethead', {}, sheetTitle, h('button.arms-x', { type: 'button', 'aria-label': 'Close', onclick: () => closeSheet() }, '\u00d7')), sheetBody);
   app.append(sheet);
   let opener = null;
   function closeSheet() {
+    if (sheet.contains(document.activeElement)) opener?.focus();
     sheet.hidden = true;
     opener?.setAttribute('aria-expanded', 'false');
     opener = null;
@@ -182,7 +183,9 @@ export default async function init(ctx) {
     sheetBody.scrollTop = 0;
     sheet.classList.toggle('is-wide', wide);
     sheet.hidden = false;
+    sheet.focus();
   };
+  ctx.keys.onKey('escape', () => closeSheet());      // Esc has already frozen the arm, as everywhere
 
   let lastPaint = 0, raf = 0;
   function paint() {
@@ -271,8 +274,12 @@ export default async function init(ctx) {
   }
 
   // ---------------- events ----------------
+  let wasBad = false;
   ctx.store.on('state', (st) => {
     lastFrame = performance.now();
+    const bad = st.state === 'FAULT' || st.state === 'DISCONNECTED' || !!st.alerts?.length;
+    if (bad && !wasBad) closeSheet();         // a fault has just begun: its banner must be seen
+    wasBad = bad;
     if (st.t !== lastT) {
       const dt = lastT == null ? 0 : st.t - lastT;
       lastT = st.t;

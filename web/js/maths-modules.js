@@ -137,7 +137,7 @@ export function strips(m, rail, head) {
         r.load.style.transform = `translateX(${(100 * clamp01(base / full)).toFixed(2)}%) scaleX(${clamp01(Math.min(need - base, full - base) / full).toFixed(4)})`;
         scaleX(r.meas, (x?.torque || 0) / full);
         const w = d.on && !x ? { word: 'No signal', level: 'warn', tip: 'This motor is not answering.' } : strainWord(d.share[i]);
-        put(r.strain, `${Math.round(Math.min(9.99, d.share[i]) * 100)} % ${w.word}`);
+        put(r.strain, `${Math.round(Math.min(9.99, d.share[i]) * 100)} % ${d.limp && x ? 'needed' : w.word}`);
         r.strain.dataset.level = w.level;
         r.strain.title = d.limp ? `${w.tip} The motors are off: this is what they would need.` : w.tip;
         put(r.nm, `${fmt(need)} / ${fmt(x?.torque)} N·m`);
@@ -183,6 +183,7 @@ function dial(label, unitText, zones = []) {
       el.dataset.level = level;
     },
     setMark(u) {
+      if (!(u > 0)) { mark.remove(); return; }
       const [x1, y1] = at(clamp01(u), 31), [x2, y2] = at(clamp01(u), 43);
       setAttrs(mark, { x1, y1, x2, y2 });
       if (!mark.parentNode) s.append(mark);
@@ -199,8 +200,8 @@ export function gauges(m) {
       const w = d.arm?.watts;
       power.set(w == null ? null : w / m.powerTop, fmt(w, 1), w == null ? 'no readings' : `of ${m.powerTop} W`);
       const k = d.share.reduce((b, v, i) => (v > d.share[b] ? i : b), 0), s = d.share[k];
-      strain.set(s, String(Math.round(Math.min(9.99, s) * 100)), s < 0.05 ? 'all resting' : m.name(k), strainWord(s).level);
-      free.set(d.man.pct / 100, String(Math.round(d.man.pct)), FREEDOM.find(([p]) => d.man.pct >= p)[1], d.man.sv[2] < NEAR_SINGULAR ? 'warn' : '');
+      strain.set(s, String(Math.round(Math.min(9.99, s) * 100)), d.limp ? 'if it were on' : s < 0.05 ? 'all resting' : m.name(k), strainWord(s).level);
+      free.set(d.man.pct / 100, String(Math.round(d.man.pct)), FREEDOM.find(([p]) => d.man.pct >= p)[1], d.man.pct < 10 ? 'warn' : '');
       free.setMark(m.best / 100);
       const p = d.f.tip.p, o = d.f.joints[1].p, r = Math.hypot(p[0] - o[0], p[1] - o[1], p[2] - o[2]);
       reach.set(r / MAX_REACH, String(Math.round(r * 1000)), `of ${Math.round(MAX_REACH * 1000)} mm`, r > 0.97 * MAX_REACH ? 'warn' : '');
@@ -244,7 +245,7 @@ function jacobian(m) {
       if (sel === 5) { put(say, `${m.name(5)} opens the jaw; the tip stays.`); return; }
       const v = [0, 1, 2].map((r) => d.J[r][sel]), mm = Math.hypot(...v) * DEG * 1000;
       const k = [0, 1, 2].reduce((b, r) => (Math.abs(v[r]) > Math.abs(v[b]) ? r : b), 0);
-      put(say, mm < 0.3 ? `1° of ${m.name(sel)} only tilts the tip.` : `1° of ${m.name(sel)} moves the tip ${fmt(mm, 1)} mm, mostly ${MOVES[k][v[k] < 0 ? 1 : 0]}.`);
+      put(say, mm < 0.3 ? `1° of ${m.name(sel)} only tilts the tip.` : `1° of ${m.name(sel)}: tip ${fmt(mm, 1)} mm, mostly ${MOVES[k][v[k] < 0 ? 1 : 0]}.`);
     },
   };
 }
@@ -277,6 +278,7 @@ function freedom(m) {
       const { sv, cond: c } = d.man, names = nameAxes(d.man, d.f);
       dirs.forEach((r, k) => { put(r.name, names[k]); scaleX(r.bar, sv[k] / 0.53); put(r.v, fmt(sv[k])); });
       put(cond, c > 1000 ? 'over 1000' : fmt(c, 1));
+      el.title = `Condition number ${cond.textContent}`;
       el.classList.toggle('is-tight', sv[2] < NEAR_SINGULAR);
     },
   };
@@ -305,6 +307,7 @@ function tip(m) {
     render(d) {
       xyz.forEach((r, k) => put(r.v, fmt(d.f.tip.p[k] * 1000, 1)));
       put(points, compass(d.point));
+      points.title = `Heading ${fmt(d.point.heading / DEG, 1)}°, elevation ${fmt(d.point.elevation / DEG, 1)}°, twist ${fmt(d.point.twist / DEG, 1)}°`;
       put(speed, `${d.tipSpeed == null ? NONE : Math.round(d.tipSpeed * 1000)} mm/s`);
     },
   };
@@ -604,14 +607,15 @@ function ik(m) {
       near.disabled = far.disabled = !!d.st?.cal || !twin.limits;
       const s = m.ik;
       clear.disabled = !s;
-      xEnd.hidden = !!s?.base;            // the sentence needs the room, and names the steps
+      xEnd.hidden = !!s;                  // the sentence needs the room, and names the steps
       if (!s) put(result, '');
       else {
         const { trace, err } = s.result, n = trace.length - 1;
         const sh = d.f.joints[1].p, away = Math.hypot(...s.target.map((v, k) => v - sh[k]));
         const best = Math.min(...trace.map((t) => t.err)) * 1000;
-        let t = err * 1000 < pr.tolMm ? `Found in ${n} step${n === 1 ? '' : 's'}.` : away > MAX_REACH ? `Out of reach, ${Math.round(best)} mm short.` : `Ran out of steps, ${fmt(err * 1000, 1)} mm away.`;
-        if (s.base) t += s.base.err * 1000 < IK_DEFAULTS.tolMm ? ` Default: ${s.base.trace.length - 1}.` : ' Default fails too.';
+        const ok = err * 1000 < pr.tolMm;
+        let t = ok ? `Found in ${n} step${n === 1 ? '' : 's'}.` : away > MAX_REACH ? `Out of reach, ${Math.round(best)} mm short.` : `Ran out of steps, ${fmt(err * 1000, 1)} mm away.`;
+        if (s.base) t += s.base.err * 1000 < IK_DEFAULTS.tolMm ? ` Default: ${s.base.trace.length - 1}.` : ok ? ' Default fails.' : ' Default fails too.';
         put(result, t);
       }
       draw();
@@ -626,13 +630,11 @@ function specs(m) {
   const mm = (a, b) => `${Math.round(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * 1000)} mm`;
   const kg = (n) => `${Math.round(links[n].mass * 1000)} g`;
   const val = (v, unitText = '') => (v == null ? NONE : `${v}${unitText}`);
-  const pc = m.ctx.store.state?.speed_pct;
   const part = (title, note, rows) => h('section', {}, h('h4', {}, title),
     h('dl.m-mth-dl', {}, ...rows.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, h('span.m-mth-v', {}, v))])), h('p', {}, note));
   return [h('div.m-mth-spec3', {},
     part('Control loop', 'From ArmLab’s settings file (config.json).', [
       ['Control loop', val(c.loop_hz, ' Hz')], ['Screen updates', val(c.broadcast_hz, ' Hz')], ['Leader arm read', val(c.leader?.loop_hz, ' Hz')],
-      ['Speed now', pc == null || !c.max_joint_speed_dps ? NONE : `${pc} %, ${Math.round(c.max_joint_speed_dps * pc / 100)} °/s`],
       ['Top joint speed', val(c.max_joint_speed_dps, ' °/s')], ['Top gripper speed', val(c.max_gripper_speed_pps, ' %/s')],
       ['Acceleration', servo.accel ? `${Math.round(servo.accel * 100 * 360 / SERVO.TICKS)} °/s²` : NONE],
       ['Soft limit margin', val(c.soft_margin_frac == null ? null : Math.round(c.soft_margin_frac * 100), ' %')],

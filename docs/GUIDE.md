@@ -184,7 +184,8 @@ picking a pose or playing a trick arms a relaxed arm by itself.
   which writes `calibration/lerobot_so101_follower.json`. The **Re-calibrate** button opens
   the re-calibration wizard (see section 8).
 - **Motors:** check and number the servos (see section 8b).
-- **Maths:** a control panel around the arm. Everything is on screen at once and live:
+- **Maths:** a control panel around the arm. Everything is on screen at once and live (in a small
+  window the left panel scrolls and a few secondary numbers move to tooltips):
   - **Motor channels** (the joint cards on the right): drag a bar to move the joint, and see the torque
     it needs, what it measures, its strain, power, current and temperature.
   - **Dials** over the 3D view: power, hardest-working motor, freedom to move and reach.

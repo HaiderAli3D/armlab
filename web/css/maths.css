@@ -13,15 +13,19 @@ body[data-tab="maths"] {
   --dock-h: clamp(204px, 26.5vh, 292px);
   --dock-size: var(--dock-h);                                          /* a dragged dock height is for the other tabs */
   --f-left: calc(var(--c-left) + var(--lab-l) + var(--pad));           /* the camera centres on what is left */
+  --dial: clamp(84px, 12.5vh, 150px);                                  /* width of a dial */
+  --dials: calc(var(--dial) * .8 + 50px);                              /* height of the row of dials */
 }
 body[data-tab="maths"].dock-sized { --dock-size: var(--dock-h); }
 body.show[data-tab="maths"] { --dock-h: clamp(204px, 28vh, 310px); --rail-w: clamp(300px, 23vw, 440px); }
-body[data-tab="maths"] .twin-focus { left: calc(var(--f-left) + 60px); right: calc(var(--f-right) + 60px); }   /* the arm sits between the dials */
+/* The dials stand in a row over the arm; in a short window two on each side. The arm is framed clear of them. */
+@media (min-height: 700px) { body[data-tab="maths"] :is(.twin-focus, .banner, .absent-note, .offline) { top: calc(var(--f-top) + var(--dials)); } }
+@media (max-height: 699px) { body[data-tab="maths"] .twin-focus { left: calc(var(--f-left) + var(--dial) + 24px); right: calc(var(--f-right) + var(--dial) + 24px); } }
 body[data-tab="maths"] .viewbar { left: var(--f-left); }
 body[data-tab="maths"] :is(.dock-head, .dock-grip, .hud-legend, .insp-hint) { display: none; }
 body.multi-arm[data-tab="maths"] .stage-hud { display: none; }      /* the arm picker needs the room */
 body[data-tab="maths"] .panels { border-radius: var(--r-panel); }
-body[data-tab="maths"] .panel { padding: 0; overflow: hidden; -webkit-mask-image: none; mask-image: none; }
+body[data-tab="maths"] .panel { padding: 0; overflow: auto hidden; -webkit-mask-image: none; mask-image: none; }
 body:not([data-tab="maths"]) :is(.m-mth-left, .m-mth-hud, .m-mth-sheet, .jc-mth, .jc-strain, .jc-key, .insp-head .m-mth-q) { display: none; }
 
 .m-mth {
@@ -29,8 +33,8 @@ body:not([data-tab="maths"]) :is(.m-mth-left, .m-mth-hud, .m-mth-sheet, .jc-mth,
   --fs: 12px; --fs-cap: 10.5px;
   min-height: 0; font-size: var(--fs); line-height: 16px;
 }
-.m-mth-left { top: var(--c-top); left: var(--c-left); width: var(--lab-l); bottom: calc(var(--dock-size) + var(--pad) * 2); z-index: 4; display: flex; flex-direction: column; overflow: hidden; container: lab / size; animation: fade var(--t-slow) var(--ease); }
-.m-mth-deck { height: 100%; display: grid; grid-template-columns: minmax(166px, 160fr) minmax(0, 220fr) minmax(0, 205fr) minmax(0, 385fr); container: deck / size; }
+.m-mth-left { top: var(--c-top); left: var(--c-left); width: var(--lab-l); bottom: calc(var(--dock-size) + var(--pad) * 2); z-index: 4; display: flex; flex-direction: column; overflow: hidden auto; scrollbar-width: thin; container: lab / size; animation: fade var(--t-slow) var(--ease); }
+.m-mth-deck { height: 100%; min-width: 830px; display: grid; grid-template-columns: minmax(166px, 160fr) minmax(0, 220fr) minmax(0, 205fr) minmax(0, 385fr); container: deck / size; }
 .m-mth :is(p, h2, h3, h4, dl, dd) { margin: 0; }
 .m-mth-v { font-family: var(--f-mono); font-variant-numeric: tabular-nums; white-space: pre; user-select: text; }
 
@@ -71,13 +75,17 @@ body:not([data-tab="maths"]) :is(.m-mth-left, .m-mth-hud, .m-mth-sheet, .jc-mth,
 .m-mth-ylab.is-log { width: 42px; }
 .m-mth-xlab { flex: none; display: flex; align-items: baseline; gap: 8px; padding-top: 4px; }
 .m-mth-xlab > span { margin-left: auto; color: var(--muted); font-size: var(--fs-cap); white-space: nowrap; }
-.m-mth-line { min-height: 16px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-mth-line { min-height: 16px; font-weight: 550; }
 .m-mth-tip { position: absolute; top: 5px; transform: translateX(-50%); padding: 2px 8px; border-radius: 999px; background: var(--panel-solid-2); color: var(--text); font-size: 11.5px; line-height: 15px; white-space: nowrap; pointer-events: none; }
 
 /* ---------------------------------------------------------------- dials over the scene */
-.m-mth-hud { position: absolute; left: calc(var(--f-left) + 10px); right: calc(var(--f-right) + 10px); top: var(--f-top); bottom: var(--f-bottom); display: flex; justify-content: space-between; pointer-events: none; animation: fade var(--t-slow) var(--ease); }
-.m-mth-hud > div { display: flex; flex-direction: column; justify-content: center; gap: clamp(6px, 3vh, 40px); }
-.m-mth-dial { position: relative; background: radial-gradient(closest-side, rgba(20,21,25,.72) 40%, transparent); width: clamp(88px, 13.5vh, 150px); display: flex; flex-direction: column; align-items: center; text-align: center; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+.m-mth-hud { position: absolute; left: calc(var(--f-left) + 16px); right: calc(var(--f-right) + 16px); top: calc(var(--f-top) + 8px); display: flex; justify-content: space-evenly; pointer-events: none; animation: fade var(--t-slow) var(--ease); }
+.m-mth-hud > div { display: contents; }
+@media (max-height: 699px) {
+  .m-mth-hud { top: var(--f-top); bottom: var(--f-bottom); justify-content: space-between; }
+  .m-mth-hud > div { display: flex; flex-direction: column; justify-content: center; gap: 22px; }
+}
+.m-mth-dial { position: relative; background: radial-gradient(closest-side, rgba(20,21,25,.72) 40%, transparent); width: var(--dial); display: flex; flex-direction: column; align-items: center; text-align: center; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
 .m-mth-dial svg { display: block; width: 100%; aspect-ratio: 100 / 80; overflow: visible; }
 .m-mth-dial path { fill: none; }
 .m-mth-dial .bed { stroke: rgba(255,255,255,.10); stroke-width: 6; }
@@ -89,7 +97,7 @@ body:not([data-tab="maths"]) :is(.m-mth-left, .m-mth-hud, .m-mth-sheet, .jc-mth,
 .m-mth-dial .mark { stroke: var(--accent-hover); stroke-width: 2; stroke-linecap: round; }
 .m-mth-dial[data-level="warn"] { --lit: var(--amber); }
 .m-mth-dial[data-level="crit"] { --lit: var(--red); }
-.m-mth-dialv { position: absolute; left: 0; right: 0; top: calc(clamp(88px, 13.5vh, 150px) * .33); }
+.m-mth-dialv { position: absolute; left: 0; right: 0; top: calc(var(--dial) * .31); }
 .m-mth-dialv b { font: 500 clamp(19px, 3vh, 32px)/1 var(--f-mono); font-variant-numeric: tabular-nums; letter-spacing: -.04em; }
 .m-mth-dialv i { display: block; margin-top: 2px; color: var(--muted); font: 450 var(--fs-cap)/1 var(--f-ui); }
 .m-mth-dialn { margin-top: -6px; font-weight: 600; font-size: 12px; white-space: nowrap; }
@@ -100,7 +108,10 @@ body[data-tab="maths"] .jcard { justify-content: center; gap: 3px; min-height: 9
 body[data-tab="maths"] .jc-val { font-size: clamp(19px, 2.6vh, 30px); }
 body[data-tab="maths"] .jcard :is(.bar-scale, .jc-meta, .jc-lead) { display: none !important; }
 body[data-tab="maths"] .jc-bar { padding: 2px 0 1px; }
-body[data-tab="maths"].follower-absent .rail > * { opacity: .75; filter: none; }      /* the sums still run */
+/* No follower: the sums still run, so the cards stay readable and scroll; only the bars are off. */
+body[data-tab="maths"].follower-absent .rail { pointer-events: auto; }
+body[data-tab="maths"].follower-absent .rail > * { opacity: .75; filter: none; }
+body[data-tab="maths"].follower-absent .jc-bar { pointer-events: none; }
 .jc-strain { margin-left: auto; font: 550 12px/1 var(--f-ui); font-variant-numeric: tabular-nums; color: var(--text-2); white-space: nowrap; }
 :is(.jc-strain, .m-mth .m-mth-verdict)[data-level="warn"] { color: color-mix(in srgb, var(--amber) 80%, #fff); }
 :is(.jc-strain, .m-mth .m-mth-verdict)[data-level="crit"] { color: color-mix(in srgb, var(--red) 55%, #fff); font-weight: 650; }
@@ -226,25 +237,29 @@ body[data-tab="maths"].follower-absent .rail > * { opacity: .75; filter: none; }
   background: var(--mat-pop); -webkit-backdrop-filter: var(--mat-blur-pop); backdrop-filter: var(--mat-blur-pop); box-shadow: var(--mat-edge), var(--shadow-3);
   animation: materialize var(--t-spring) var(--spring) backwards;
 }
+.m-mth-sheet:focus { outline: none; }
+/* the Stop button and the banners stay in reach */
+body:has(#playbar:not([hidden])) .m-mth-sheet { bottom: calc(var(--f-bottom) + 62px); max-height: calc(100vh - var(--c-top) - var(--f-bottom) - 68px); }
+body:has(#banner:not([hidden])) .m-mth-sheet { max-height: calc(100vh - var(--f-top) - var(--f-bottom) - 78px); }
 .m-mth-sheet.is-wide { left: var(--c-left); right: var(--c-right); width: auto; transform: none; transform-origin: 50% 100%; }
 .m-mth-sheethead { flex: none; display: flex; align-items: center; margin-bottom: 4px; }
 .m-mth-sheethead h2 { font: 650 16px/1.2 var(--f-ui); letter-spacing: var(--track-head); }
 .m-mth-sheethead .arms-x { font-size: 18px; }
 .m-mth-sheetbody { min-height: 0; overflow: auto; padding-right: 10px; color: var(--text-2); font-size: 13.5px; line-height: 19px; }
-.m-mth-sheetbody > * + * { margin-top: 8px; }
+.m-mth .m-mth-sheetbody > * + * { margin-top: 8px; }
 .m-mth-sheetbody > p:first-child { color: var(--text); font-weight: 550; }
 .m-mth-spec3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; font-size: 12.5px; line-height: 17px; }
-.m-mth-spec3 h4 { margin-bottom: 4px; color: var(--text); font: 650 13px/1.3 var(--f-ui); }
+.m-mth .m-mth-spec3 h4 { margin-bottom: 4px; color: var(--text); font: 650 13px/1.3 var(--f-ui); }
 .m-mth-spec3 .m-mth-dl > * { padding: 2px 0; border-top: 1px solid var(--line); }
 .m-mth-spec3 .m-mth-dl dd { margin-left: -10px; padding-left: 10px; }
-.m-mth-spec3 p { margin-top: 8px; color: var(--muted); }
+.m-mth .m-mth-spec3 p { margin-top: 8px; color: var(--muted); }
 
 /* ---------------------------------------------------------------- sizes */
-@container lab (max-height: 530px) { .m-mth-mod { padding-block: 5px 6px; } .is-angles { display: none; } .m-mth-mat td { height: 17px; } }
-@container lab (max-height: 500px) { .is-free .m-mth-dl { display: none; } }
-@container lab (max-height: 460px) { .is-mat { display: none; } }
+@container lab (max-height: 545px) { .m-mth-mod { padding-block: 5px 6px; } .m-mth-mat td { height: 17px; } }
+@container lab (min-height: 461px) and (max-height: 545px) { .is-angles { display: none; } }
+@container lab (min-height: 461px) and (max-height: 500px) { .is-free .m-mth-dl { display: none; } }
 @container lab (max-height: 375px) { .m-mth-dir { height: 16px; } .m-mth-jac { border-spacing: 2px 1px; } .m-mth-jac thead th { height: 18px; } }
-@container lab (min-height: 560px) {
+@container lab (min-height: 645px) {
   .m-mth-mod { padding: 11px 14px 12px; }
   .m-mth-dir { height: 24px; }
   .m-mth-mat td { height: 23px; }
@@ -276,6 +291,19 @@ body[data-tab="maths"].follower-absent .rail > * { opacity: .75; filter: none; }
   body.show[data-tab="maths"] .jc-num { width: 18px; height: 18px; font-size: 11px; }
   body.show[data-tab="maths"] .bar-track { height: 8px; }
 }
+/* a laptop browser with its bars: name and value share a row, so all six motors stay in view */
+@media (max-height: 760px) {
+  body[data-tab="maths"] .jcard { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; align-items: center; gap: 2px 8px; min-height: 64px; padding-block: 3px; }
+  body[data-tab="maths"] .jcard :is(.jc-keys, .jc-tgt) { display: none; }
+  body[data-tab="maths"] .jc-main { gap: 8px; }
+  body[data-tab="maths"] .jc-val { font-size: 15px; }
+  body[data-tab="maths"] .jc-strain { font-size: 11px; }
+  body[data-tab="maths"] :is(.jc-bar, .jc-mth) { grid-column: 1 / -1; }
+  body[data-tab="maths"] .rail { gap: 4px; }
+  .m-mth-track { height: 9px; }
+  .m-mth-track i:is(.own, .load) { height: 5px; }
+  .m-mth-track i.meas { height: 3px; }
+}
 /* room in the joint cards: angle in radians and speed as well */
 @media (min-height: 980px) { .jc-nums.is-more { display: flex; } .jc-nums { font-size: 11px; line-height: 15px; } .jc-mth { gap: 4px; } }
 
@@ -287,6 +315,8 @@ body[data-tab="maths"].follower-absent .rail > * { opacity: .75; filter: none; }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .m-mth-sheet { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .m-mth-dial { background: var(--mat-thick); border-radius: 8px; box-shadow: 0 0 0 7px var(--mat-thick), 0 0 0 8px var(--line-2); }   /* a solid tile; the spread is its margin */
+
 }
 @media (forced-colors: active) {
   :is(.m-mth-chip, .m-mth-q, .m-mth-textbtn, .m-mth-sw i, .m-mth-track, .m-mth-bar, .m-mth-plot, .m-mth-sheet) { border: 1px solid CanvasText; }
