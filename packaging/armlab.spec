@@ -43,5 +43,6 @@ if MAC:
                      "LSMinimumSystemVersion": "13.3",
                      "LSApplicationCategoryType": "public.app-category.education",
                      "NSHighResolutionCapable": True,
+                     "NSCameraUsageDescription": "ArmLab shows the camera mounted on your arm.",
                      "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
                  })

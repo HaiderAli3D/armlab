@@ -1411,3 +1411,31 @@ body.show .dock-title::after { display: none; }
   .sidebar .tab[aria-selected="true"], .sidebar .tool-btns .icon-btn.update-check.on { border: 2px solid Highlight; }
   .grip::after { forced-color-adjust: none; background: CanvasText; }
 }
+
+/* Webcam view (webcam.js): floating card over the stage, moved by its header, resized at the corner. */
+.webcam {
+  position: absolute; z-index: 6; display: flex; flex-direction: column; overflow: hidden;
+  border-radius: var(--r-pop); background: var(--panel-solid); box-shadow: var(--mat-edge), var(--shadow-2);
+  container: cam / inline-size;
+}
+.webcam[hidden] { display: none; }
+.webcam.is-dragging { user-select: none; }
+.cam-head { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 4px 0 10px; cursor: grab; touch-action: none; flex: none; }
+.webcam.is-dragging .cam-head { cursor: grabbing; }
+.cam-title { font: 600 12.5px/1 var(--f-ui); color: var(--text-2); white-space: nowrap; }
+.cam-pick { flex: 1 1 auto; min-width: 0; height: 24px; border-radius: var(--r-sm); border: 1px solid var(--line-2); background: var(--bg-2); color: var(--text); font: 12px var(--f-ui); }
+.cam-pick[hidden] { display: none; }
+.cam-head .icon-btn { width: 26px; height: 26px; margin-left: auto; color: var(--text-2); flex: none; }
+.cam-head .cam-pick:not([hidden]) ~ .cam-mirror { margin-left: 0; }
+.cam-head .cam-x { margin-left: 0; }
+.cam-head .icon-btn svg { width: 15px; height: 15px; }
+.cam-head .icon-btn[aria-pressed="true"] { color: var(--accent-hover); background: var(--accent-soft); }
+.cam-body { position: relative; aspect-ratio: var(--cam-ratio, 16 / 9); background: #000; }
+.cam-video { display: block; width: 100%; height: 100%; object-fit: contain; }
+.cam-video[hidden] { display: none; }
+.webcam.is-mirror .cam-video { transform: scaleX(-1); }
+.cam-msg { position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; text-align: center; font-size: 12.5px; line-height: 1.4; color: var(--text-2); }
+.cam-msg[hidden] { display: none; }
+.cam-grip { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; touch-action: none;
+  background: linear-gradient(135deg, transparent 50%, rgba(255,255,255,.35) 50% 58%, transparent 58% 70%, rgba(255,255,255,.35) 70% 78%, transparent 78%); }
+@container cam (max-width: 240px) { .cam-title { display: none; } }

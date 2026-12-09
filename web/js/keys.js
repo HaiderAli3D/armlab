@@ -171,6 +171,7 @@ export function createKeys(ctx) {
       case 'tab': ev.preventDefault(); ctx.ui?.cycleTab?.(ev.shiftKey ? -1 : 1); break;
       case '`': ctx.ui?.toggleShow?.(); break;
       case 'o': ctx.ui?.toggleTeleop?.(); break;
+      case 'w': ctx.webcam?.toggle?.(); break;
       case 'm': {
         const m = ctx.sound.toggleMute();
         ctx.ui?.toast?.(m ? 'Sound off' : 'Sound on', 'info');
