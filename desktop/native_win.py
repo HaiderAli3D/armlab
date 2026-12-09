@@ -212,6 +212,18 @@ class Native:
             threading.Thread(target=self.d.engine_dead, daemon=True).start()
             return
         sender.CoreWebView2.ProcessFailed += self._on_page_failed
+        sender.CoreWebView2.PermissionRequested += self._on_permission
+
+    def _on_permission(self, _sender, args) -> None:
+        """The webcam card (web/js/webcam.js): allow the camera for ArmLab's own page only, without
+        WebView2's prompt (which a pywebview window may not show)."""
+        try:
+            from Microsoft.Web.WebView2.Core import CoreWebView2PermissionState
+            uri = str(args.Uri)
+            if str(args.PermissionKind) == "Camera" and uri.startswith(("http://127.0.0.1", "http://localhost")):
+                args.State = CoreWebView2PermissionState.Allow
+        except Exception as err:          # never break the window over a permission
+            print(f"[desktop] camera permission: {err}")
 
     def _on_page_failed(self, _sender, args) -> None:
         kind = str(args.ProcessFailedKind)
