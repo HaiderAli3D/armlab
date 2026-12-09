@@ -13,6 +13,7 @@ import { createUI } from './ui.js';
 import { createTwin, createNullTwin } from './twin.js';
 import initJoints, { rawToUser } from './joints.js';
 import { createArmsPopover, isVirtual } from './arms.js';
+import { initWebcam } from './webcam.js';
 import { PROGRAM_TEXT, followerGone, programDrives } from './program.js';
 
 // Fallback used until (or if never) the server's hello frame arrives. Mirrors config.json.
@@ -194,6 +195,7 @@ async function boot() {
   store.on('state', (st) => ctx.ui.render(st));
 
   // ---------------- modules ----------------
+  try { ctx.webcam = initWebcam(ctx); } catch (err) { console.error(err); }
   try { initJoints(ctx); } catch (err) { console.error(err); ctx.ui.toast('Joint panel failed to start', 'error'); }
   for (const name of MODES) {
     try {

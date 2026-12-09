@@ -152,6 +152,7 @@
         <button class="icon-btn" id="leaderTwinBtn" title="Show / hide the leader arm in 3D" aria-pressed="true" hidden><svg><use href="#i-leader"/></svg></button>
         <button class="icon-btn" id="ikBtn" title="IK handle on/off (drag the sphere at the gripper; Shift = up/down)" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
         <button class="icon-btn" id="orbitBtn" title="Idle auto-orbit on/off" aria-pressed="true"><svg><use href="#i-orbit"/></svg></button>
+        <button class="icon-btn" id="camBtn" title="Webcam on/off (W)" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="M16 10.5l5-3v9l-5-3z"/></svg></button>
         <button class="icon-btn" id="viewBtn" title="Reset camera"><svg><use href="#i-view"/></svg></button>
         <button class="icon-btn" id="sizesBtn" title="Put all panels back to their default sizes" aria-label="Reset panel sizes" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M15 4v16M3 14h12"/></svg></button>
       </div>
@@ -189,6 +190,7 @@
 
       <!-- Recording a movement (js/record.js): what starts it, then the saved movement -->
       <div class="reccard" id="recCard" hidden></div>
+      <div class="webcam" id="webcam" hidden></div>
       <span class="vis-hidden" id="recStatus" role="status"></span>
     </main>
 
@@ -296,6 +298,7 @@
             <li><kbd>Tab</kbd><span>next tab</span></li>
             <li><kbd>O</kbd><span>leader drives on / off</span></li>
             <li><kbd>C</kbd><span>record a movement / stop</span></li>
+            <li><kbd>W</kbd><span>webcam on / off</span></li>
             <li><kbd>P</kbd><span>play</span></li>
             <li><kbd>K</kbd><span>add keyframe (Teach / leader)</span></li>
             <li><kbd>L</kbd><span>loop (Teach)</span></li>
