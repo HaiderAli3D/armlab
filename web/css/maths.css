@@ -285,6 +285,7 @@ body:has(.grip-lab.is-held) .m-mth-left { box-shadow: var(--mat-edge), inset 0 0
 }
 .m-mth-sheet:focus { outline: none; }
 /* the Stop button and the banners stay in reach */
+body:has(#recCard:not([hidden])) .m-mth-sheet { bottom: calc(var(--f-bottom) + 112px); max-height: calc(100vh - var(--c-top) - var(--f-bottom) - 118px); }
 body:has(#playbar:not([hidden])) .m-mth-sheet { bottom: calc(var(--f-bottom) + 62px); max-height: calc(100vh - var(--c-top) - var(--f-bottom) - 68px); }
 body:has(#banner:not([hidden])) .m-mth-sheet { max-height: calc(100vh - var(--f-top) - var(--f-bottom) - 78px); }
 .m-mth-sheet.is-wide { left: var(--c-left); right: var(--c-right); width: auto; transform: none; transform-origin: 50% 100%; }

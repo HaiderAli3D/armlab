@@ -312,6 +312,7 @@ export function createUI(ctx) {
   // [dot kind, friendly word] for one entry of state.arms
   function armStatus(a, boards) {
     if (!a.present) return ['off', boards > 0 ? 'No follower' : 'Not plugged in'];
+    if (a.rec) return ['rec', a.rec === 'recording' ? 'Recording' : 'Ready to record'];
     if (a.program) return ['busy', 'Program driving'];
     if (a.teleop) return ['busy', 'Leader driving'];
     if (a.idle) return ['busy', 'Idling'];
@@ -435,7 +436,7 @@ export function createUI(ctx) {
     leaderBtn.classList.toggle('on', on);
     leaderBtn.classList.toggle('catchup', on && st.teleop?.phase === 'catchup');
     leaderBtn.classList.toggle('stale', on && !!st.teleop?.stale);
-    leaderBtn.classList.toggle('rec', on && !!st.teleop?.recording);
+    leaderBtn.classList.toggle('rec', on && st.rec?.phase === 'recording');
     leaderBtn.setAttribute('aria-pressed', String(on));
     const blocked = !on && (l.state !== 'LIVE' || ['CALIBRATING', 'FAULT', 'DISCONNECTED', 'NEEDS_SETUP', 'MOTOR_SETUP', 'ABSENT'].includes(st.state));
     leaderBtn.disabled = blocked;
@@ -589,8 +590,10 @@ export function createUI(ctx) {
     const pb = $('playbar');
     if (st.playing) {
       pb.hidden = false;
-      const idleT = st.idle ? (ctx.store?.tricks || []).find((t) => t.id === st.playing.name) : null;
-      $('playName').textContent = st.idle ? `Idling · ${idleT?.name || st.playing.name}` : (st.playing.name || 'Trick');
+      const p = st.playing;
+      const what = p.title || p.name || 'Trick';
+      $('playName').textContent = st.idle ? `Idling · ${what}`
+        : p.phase === 'lead' || p.phase === 'settle' ? `To the start · ${what}` : p.phase && p.loop ? `Repeating · ${what}` : what;
       $('playFill').style.width = `${Math.round((st.playing.progress || 0) * 100)}%`;
     } else pb.hidden = true;
 

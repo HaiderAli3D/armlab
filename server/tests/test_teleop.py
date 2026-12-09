@@ -1,4 +1,4 @@
-"""TELEOP (leader drives), recording and linear playback (PROTOCOL.md "Leader arm")."""
+"""TELEOP (leader drives) and linear playback (PROTOCOL.md "Leader arm")."""
 import copy
 import json
 from pathlib import Path
@@ -213,81 +213,17 @@ def test_teleop_refusals(rig):
     assert arm.teleop_stop() == {} and arm.teleop_stop() == {}
 
 
-def test_record_requires_teleop_and_returns_linear_keyframes(rig):
-    fbus, lbus, arm, ld, clock, run, _ = rig
-    with pytest.raises(ArmError):
-        arm.record_start()
-    with pytest.raises(ArmError):
-        arm.record_stop()
-    arm.teleop_start(ld)
-    run(4.0)
-    arm.record_start()
-    for k, v in enumerate((10, 20, 30, 20, 10)):
-        lbus.push(1, lraw(ld, 0, v))
-        run(0.4)
-    s = arm.snapshot()["teleop"]
-    assert s["recording"] and s["frames"] == pytest.approx(20, abs=1)
-    assert s["rec_s"] == pytest.approx(2.0, abs=0.15)
-    arm.teleop_stop()                     # buffer kept after teleop ends
-    rec = arm.record_stop()
-    assert rec["interp"] == "linear" and rec["frames"] == len(rec["keyframes"])
-    assert rec["frames"] == pytest.approx(20, abs=1)
-    assert all(kf["t"] == 0.1 and len(kf["pose"]) == 5 for kf in rec["keyframes"])
-    assert rec["duration"] == round(rec["frames"] * 0.1, 2)
-    assert max(kf["pose"][0] for kf in rec["keyframes"]) > 25
-    # it is a valid trick and plays back on the follower with linear interpolation
-    t = validate_trick({"name": "rec", "keyframes": rec["keyframes"], "interp": rec["interp"],
-                        "source": "leader"})
-    assert t["interp"] == "linear" and t["source"] == "leader"
-    arm.play(t["keyframes"], "rec", interp="linear")
-    assert arm.player.interp == "linear"
-    run(rec["duration"] + 2.0)
-    s = arm.snapshot()
-    assert s["state"] == "HOLDING"
-    assert arm.to_user(0, arm.cmd[0]) == pytest.approx(rec["keyframes"][-1]["pose"][0], abs=0.5)
-
-
-def test_recording_full_stops_by_itself(rig, monkeypatch):
-    import server.arm as arm_mod
-    monkeypatch.setattr(arm_mod, "MAX_REC_FRAMES", 5)
-    fbus, lbus, arm, ld, clock, run, _ = rig
-    arm.teleop_start(ld)
-    run(4.0)                              # catch-up done: only following is recorded
-    assert arm.tele_phase == "follow"
-    arm.record_start()
-    arm.drain_events()
-    run(1.0)
-    assert not arm.recording and len(arm.rec_buf) == 5 and arm.snapshot()["state"] == "TELEOP"
-    ev = [e for e in arm.drain_events() if e["kind"] == "teleop"]
-    assert ev and ev[0]["data"] == {"active": True, "reason": "full"}
-
-
 def test_arm_never_touches_leader_bus(rig):
     fbus, lbus, arm, ld, clock, run, _ = rig
     n = len(lbus.write_log)
     arm.teleop_start(ld)
     run(3.0)
-    arm.record_start()
     run(1.0)
-    arm.record_stop()
     arm.freeze()
     run(0.2)
     new = lbus.write_log[n:]
     assert new == []
     assert all((a, v) == (REG["Torque_Enable"][0], 0) for _s, a, v, _z in lbus.write_log)
-
-
-def test_catchup_glide_is_not_recorded(rig):
-    """Record from HOLDING: the slow glide toward the leader is not part of the take."""
-    fbus, lbus, arm, ld, clock, run, _ = rig
-    arm.teleop_start(ld)
-    arm.record_start()
-    assert arm.tele_phase == "catchup"
-    while arm.tele_phase == "catchup":
-        assert arm.recording and arm.rec_buf == []
-        run(0.02)
-    run(0.5)
-    assert 4 <= len(arm.rec_buf) <= 6 and arm.snapshot()["teleop"]["recording"]
 
 
 # ------------------------------------------------------------------ Player linear interp

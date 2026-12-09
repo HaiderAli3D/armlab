@@ -658,3 +658,19 @@ def test_the_line_keeps_its_speed_when_sleeps_take_too_long(monkeypatch, too_lon
     for _ in range(10_000):                                   # 260 kB: 2.6 s on the line
         pace.spend(26)
     assert 2.6 - MAKE_UP_S - 0.05 < now[0] - 100 < 2.65
+
+
+def test_a_program_that_takes_the_arm_ends_a_recording_which_is_kept(live, tmp_path, monkeypatch):
+    monkeypatch.setattr(app_mod, "USER_TRICKS_DIR", tmp_path / "user")
+    live.virtual()
+    arm = live.lab.pairs["A"].arm
+    until(lambda: arm.state == "RELAXED")
+    live.do(cmd="rec_start")
+    live.do(cmd="set_target", pose=[40, None, None, None, None, None])
+    until(lambda: (arm.snapshot()["rec"] or {}).get("phase") == "recording")
+    s = live.open()
+    until(lambda: list((tmp_path / "user").glob("movement_*.json")))
+    assert arm.rec is None
+    with pytest.raises(ArmError, match="program is driving"):
+        live.do(cmd="rec_start")
+    s.close()

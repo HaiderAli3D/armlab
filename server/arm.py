@@ -26,6 +26,7 @@ from concurrent.futures import Future
 from typing import Callable, Protocol
 
 from .feetech import REG, decode_sm, encode_sm
+from .recorder import Recorder
 
 STEPS_PER_DEG = 4096.0 / 360.0
 GRIPPER = 5
@@ -62,7 +63,6 @@ GRIP_SYNC_STALL_S = 0.6        # behind but not moving this long: it is blocked 
 GRIP_SYNC_SMOOTH_S = 0.08      # the clock rate changes smoothly (no jerk on the other joints)
 SERVO_STALE_CYCLES = 3         # a servo silent this many cycles: its reading is marked unknown
 NO_REPLY_FAULT_CYCLES = 15     # ~0.3 s with a servo (or all of them) not answering -> FAULT
-MAX_REC_FRAMES = 3000          # recording from the leader: 5 min at 10 Hz
 EEPROM_CONFIG = {              # applied to every servo on connect (only if different)
     "Return_Delay_Time": 0,
     "P_Coefficient": 16,
@@ -93,6 +93,18 @@ class PlayerLike(Protocol):
     def sample(self, dt: float) -> tuple[list[float | None] | None, float]: ...
 
 
+class Take:
+    """A finished recording that is not saved yet. ``frames``: see Recorder."""
+
+    def __init__(self, frames, reason: str, cal: list):
+        self.frames, self.reason, self.cal = frames, reason, cal
+
+    def rows(self) -> list[tuple]:
+        """[(seconds from the start, 5 joint degrees, grip %), ...]"""
+        t0 = self.frames[0][0]
+        return [(round(t - t0, 5), *pose) for t, pose in self.frames]
+
+
 class ArmError(Exception):
     """A command was refused (wrong state, invalid input). Message is UI-friendly."""
 
@@ -120,12 +132,14 @@ SLEEP_GAP_S = 1.0    # a control cycle this late while moving: stop instead of c
 
 
 class Arm:
-    def __init__(self, bus, config: dict, clock: Callable[[], float] = time.monotonic,
+    def __init__(self, bus, config: dict, clock: Callable[[], float] = time.perf_counter,
                  player_factory: Callable[..., PlayerLike] | None = None):
         self.bus = bus
         self.cfg = config
+        # perf_counter: time.monotonic moves in ~15.6 ms steps on Windows before Python 3.13, far
+        # too coarse for 20 ms cycles. Compare these times only with each other.
         self.clock = clock
-        self._gap_clock = awake_clock if clock is time.monotonic else clock
+        self._gap_clock = awake_clock if clock is time.perf_counter else clock
         self._last_awake: float | None = None
         self._player_factory = player_factory
         joints = config["joints"]
@@ -193,15 +207,16 @@ class Arm:
         self._t0 = clock()
         self._events: deque = deque(maxlen=200)
         self.on_event: Callable[[dict], None] | None = None   # called from the loop thread
-        # teleop (leader drives) + recording
+        # recording a movement (PROTOCOL.md "Recorded movements")
+        self.rec: Recorder | None = None
+        self._rec_cal: list = []
+        self._takes: list[Take] = []      # finished, waiting for the app to save them
+        # teleop (leader drives)
         self.leader = None                # Leader object while in TELEOP (read via frame() only)
         self.tele_phase = "catchup"
         self.tele_stale = False
         self.tele_err: float | None = None
         self._tele_stale_since: float | None = None
-        self.recording = False
-        self.rec_buf: list[list[float]] = []
-        self._rec_last: float | None = None
         # hot-plug (set by app.py; tests leave them off)
         self.auto_retry = False           # FAULT: reconnect by itself every RETRY_S
         self.expect_role: str | None = None   # "follower": check motor voltage before writing
@@ -426,8 +441,14 @@ class Arm:
             self._do_play(keyframes, name, interp, loop, gentle)
         self._submit(go)
 
+    def play_recording(self, rows, name: str, loop: bool = False) -> None:
+        """Repeat a recorded movement exactly (tricks.TrackPlayer): in its own time, whatever
+        speed_pct says. Only the move to its start follows speed_pct. loop: until stopped."""
+        self._submit(lambda: self._start_play(lambda: self._make_track(rows, loop), name, loop))
+
     def stop_play(self) -> None:
-        self._submit(lambda: self._do_freeze(None, quiet=True, tele_reason="stop"), keep=True)
+        self._submit(lambda: self._do_freeze(None, quiet=True, tele_reason="stop", keep_take=True),
+                     keep=True)
 
     # ---- teleop (PROTOCOL.md "Leader arm")
     def teleop_start(self, leader) -> dict:
@@ -442,27 +463,77 @@ class Arm:
             return {}
         return self._submit(go, keep=True)
 
-    def record_start(self) -> None:
+    # ---- recording (PROTOCOL.md "Recorded movements")
+    def rec_start(self) -> dict:
+        """Record whatever moves the arm, from its first movement on. Powers nothing. Pressed
+        again: no restart."""
         def go():
-            if self.state != "TELEOP":
-                raise ArmError("Start teleop first")
-            self.rec_buf = []
-            self._rec_last = None
-            self.recording = True
-        self._submit(go)
-
-    def record_stop(self) -> dict:
-        def go():
-            self.recording = False
-            buf = list(self.rec_buf)
-            if not buf:
-                raise ArmError("Nothing recorded")
-            t = round(1.0 / self._record_hz(), 3)
-            kfs = [{"pose": [round(v, 1) for v in p[:5]], "grip": round(p[5], 1), "t": t}
-                   for p in buf]
-            return {"keyframes": kfs, "interp": "linear",
-                    "duration": round(len(kfs) * t, 2), "frames": len(kfs)}
+            if self.rec is None:
+                if self.state == "ABSENT":
+                    raise ArmError(self.absent_why)
+                if self.state in SETUP_STATES:
+                    raise ArmError(NUMBER_FIRST)
+                if self.state in ("CALIBRATING", "FAULT", "DISCONNECTED"):
+                    raise ArmError(f"Can't record while {self.state.lower()}")
+                self._check_block()
+                if self.state == "PLAYING":
+                    raise ArmError("Stop the movement first")
+                self.rec = Recorder()
+            return {"phase": self.rec.phase}
         return self._submit(go)
+
+    def rec_stop(self, only_waiting: bool = False) -> dict:
+        """End the take (it goes to takes()), or cancel one that has not started moving yet."""
+        def go():
+            if self.rec is None or (only_waiting and self.rec.phase != "waiting"):
+                return {"saving": False}
+            return {"saving": self._rec_end("user")}
+        return self._submit(go, keep=True)
+
+    def takes(self) -> list[Take]:
+        with self._lock:
+            return list(self._takes)
+
+    def take_done(self, take: Take) -> None:
+        with self._lock:
+            self._takes.remove(take)
+
+    def _rec_end(self, reason: str) -> bool:
+        r, self.rec = self.rec, None
+        if r is None or r.phase != "recording":
+            return False
+        with self._lock:
+            self._takes.append(Take(r.frames, reason, self._rec_cal))
+        return True
+
+    def _rec_step(self, now: float) -> None:
+        """Once per cycle, after the goals were sent."""
+        r = self.rec
+        if r is None:
+            return
+        if self.state in ("FAULT", "DISCONNECTED", "ABSENT", "CALIBRATING") + SETUP_STATES:
+            self._rec_end("lost")
+            return
+        if self.torque_on:
+            goals = self.goal_sent
+        elif all(v is not None for v in self.raw):     # limp: where arming would hold it
+            goals = [int(round(self.clamp_raw(k, v))) for k, v in enumerate(self.raw)]
+        else:
+            return
+        # User units now: the limits they depend on are gone once the board is unplugged.
+        pose = [round(self.to_user(k, g), 2) for k, g in enumerate(goals)]
+        if r.phase == "waiting" and not self.torque_on:
+            r.rest(now, goals, self.raw, pose)
+        elif r.phase == "waiting" and (self.state == "PLAYING" or (
+                self.state == "TELEOP" and self.tele_phase != "follow")):
+            r.hold(now, goals, self.raw, pose)
+        else:
+            was = r.phase
+            r.step(now, goals, self.raw, pose, self._easing)
+            if r.phase != was:
+                self._rec_cal = [[*self.lim[k], self.offset[k]] for k in range(N)]
+            if r.full:
+                self._rec_end("full")
 
     def switch_bus(self, bus, powered: bool = False) -> None:
         """swap_arms: let go of the current board (relax) and connect to another one.
@@ -746,13 +817,6 @@ class Arm:
     def torque_on(self) -> bool:
         return self.state in ("HOLDING", "MOVING", "PLAYING", "TELEOP")
 
-    def _record_hz(self) -> float:
-        try:
-            hz = float(self.cfg.get("record_hz", 10) or 10)
-        except (TypeError, ValueError):
-            hz = 10.0
-        return hz if math.isfinite(hz) and hz > 0 else 10.0
-
     def _leader_cfg(self) -> dict:
         lc = self.cfg.get("leader")
         return lc if isinstance(lc, dict) else {}
@@ -888,6 +952,7 @@ class Arm:
     # ============================================================================ command bodies
     def _do_connect(self) -> None:
         self._last_try = self.clock()
+        self._rec_end("lost")
         with self._lock:
             self.jog_vel = [0.0] * N
         if getattr(type(self.bus), "absent", False):
@@ -1059,16 +1124,14 @@ class Arm:
         self.tele_stale = False
         self.tele_err = None
         self._tele_stale_since = None
-        self.recording = False
         self.state = "TELEOP"
         self._emit("teleop", "Leader drives", {"active": True, "reason": None})
         return {"phase": "catchup", "armed": armed}
 
     def _end_teleop(self, reason: str) -> None:
-        """Leave TELEOP (no-op otherwise). The recording stops; its buffer is kept."""
+        """Leave TELEOP (no-op otherwise)."""
         if self.state != "TELEOP":
             return
-        self.recording = False
         self.leader = None
         self.tele_err = None
         self.tele_stale = False
@@ -1093,7 +1156,10 @@ class Arm:
         if any(g is not None for g in self.goal):
             self.state = "MOVING"
 
-    def _do_freeze(self, reason: str | None, quiet: bool = False, tele_reason: str = "freeze") -> None:
+    def _do_freeze(self, reason: str | None, quiet: bool = False, tele_reason: str = "freeze",
+                   keep_take: bool = False) -> None:
+        if not keep_take:
+            self._rec_end("freeze")      # before the goals jump to where the arm is
         self._end_teleop(tele_reason)
         was_playing = self.player is not None
         self._cancel_motion()
@@ -1118,6 +1184,8 @@ class Arm:
             if state == "RELAXED":
                 return
             raise ArmError(NUMBER_FIRST)
+        if self.rec is not None and self.rec.phase == "recording":   # (waiting: pose it first)
+            self._rec_end("relax")
         self._end_teleop("calibrate" if state == "CALIBRATING" else "relax")
         self._cancel_motion()
         self.rearm_preview = None
@@ -1184,6 +1252,8 @@ class Arm:
             self._do_relax(state=self.state if self.state in ("RELAXED", "TEACH") else "RELAXED")
             raise ArmError(f"Servo(s) {failed} did not accept torque-on; arm left relaxed")
         self.cmd = [float(g) for g in goals]
+        if self.rec is not None and self.rec.phase == "waiting":
+            self.rec.armed(goals, self.raw, [round(self.to_user(k, g), 2) for k, g in enumerate(goals)])
         self.goal = [None] * N
         self.rearm_preview = None
         self.alerts = []
@@ -1200,11 +1270,14 @@ class Arm:
             raise ArmError("Trick has no keyframes")
         if interp not in ("cosine", "linear"):
             raise ValueError(f"unknown interp {interp!r}")
+        self._start_play(lambda: self._make_player(keyframes, interp, loop, gentle), name, loop)
+
+    def _start_play(self, make: Callable, name: str, loop: bool) -> None:
         self._check_block()
         self._end_teleop("move")
         self._require_torque("play")
         self._drop_lead()              # the trick starts from where the joints really are
-        player = self._make_player(keyframes, interp, loop, gentle)
+        player = make()
         self._cancel_motion()
         self.player = player
         self.play_name = name
@@ -1235,6 +1308,15 @@ class Arm:
                          interp=interp, lead_in_dps=lead_in, **extra)
         return player
 
+    def _make_track(self, rows, loop: bool):
+        from .tricks import TrackPlayer
+        start = [round(self.to_user(k, self.cmd[k]), 3) for k in range(N)]
+        self._play_speed = min(100.0, self.speed_pct)
+        return TrackPlayer(rows, start, self.speed_pct, loop=loop,
+                           max_dps=float(self.cfg.get("max_joint_speed_dps", 240)),
+                           max_grip_pps=float(self.cfg.get("max_gripper_speed_pps", 300)),
+                           lead_in_dps=float(self.cfg.get("lead_in_dps", 150)))
+
     # ============================================================================ the cycle
     def tick(self) -> None:
         """One control cycle (the loop thread calls this; tests may call it directly)."""
@@ -1246,6 +1328,8 @@ class Arm:
                  and awake - self._last_awake - self._job_s > SLEEP_GAP_S)
         self._last_awake = awake
         self._last_cycle = now
+        if slept:
+            self._rec_end("sleep")
         if slept and self.state in ("MOVING", "PLAYING", "TELEOP"):
             # The laptop slept (or the program hung): never carry on moving by surprise.
             self._run_cmd(self._freeze_after_gap, None)
@@ -1265,6 +1349,7 @@ class Arm:
                     self._write_goals()
             except OSError as e:
                 self._fault(e)
+        self._rec_step(now)
         self._publish()
 
     def _freeze_after_gap(self) -> None:
@@ -1284,7 +1369,7 @@ class Arm:
         if jogging and jog_age > timeout:
             # Jog watchdog: a held key whose release got lost stops quietly (no banner/toast).
             if self.torque_on:
-                self._do_freeze(None, quiet=True)
+                self._do_freeze(None, quiet=True, keep_take=True)
             else:
                 with self._lock:
                     self.jog_vel = [0.0] * N
@@ -1348,8 +1433,12 @@ class Arm:
               and self.clock() - self._easing_since < PLAY_WAIT_S):
             pass                 # the trick starts once the joints are back in their range
         elif self.state == "PLAYING" and self.player is not None:
-            rate = self._grip_sync(dt)
-            if self._play_loop:               # endless: a new speed setting applies at once
+            # A recording (TrackPlayer) is repeated as it was: while it holds or repeats its rows
+            # nothing here changes their timing. Only the move to its start follows the speed.
+            phase = self.player.phase if getattr(self.player, "exact", False) else None
+            rate = self._grip_sync(dt) if phase in (None, "lead", "settle") else 1.0
+            if phase == "lead" or (phase is None and self._play_loop):
+                # a new speed setting applies at once (endless tricks, the move to the start)
                 rate *= min(1.0, scale) * 100.0 / self._play_speed
             pose, prog = self.player.sample(dt * rate)
             if pose is None:
@@ -1359,12 +1448,13 @@ class Arm:
                 self._emit("trick_done", f"{name} done", {"name": name})
             else:
                 self.play_progress = float(prog)
-                floor = float(self.cfg.get("gripper_min_pct_tricks", 15))
+                floor = 0.0 if phase else float(self.cfg.get("gripper_min_pct_tricks", 15))
+                net = PLAY_SPEED_CAP * (scale if phase in (None, "lead") else 1.0)
                 for k in range(N):
                     if k < len(pose) and pose[k] is not None:
                         u = max(float(pose[k]), floor) if k == GRIPPER else float(pose[k])
                         self._toward(k, self.clamp_raw(k, self.to_raw(k, u)),
-                                     self.max_rate(k) * scale * PLAY_SPEED_CAP, dt)
+                                     self.max_rate(k) * net, dt)
         elif any(v != 0.0 for v in jog):
             self.goal = [None] * N
             self.state = "MOVING"
@@ -1437,23 +1527,6 @@ class Arm:
             errs = [abs(self.to_user(k, self.raw[k]) - self.to_user(k, target[k]))
                     for k in range(GRIPPER) if self.raw[k] is not None]
             self.tele_err = round(max(errs), 1) if len(errs) == GRIPPER else None
-        # Record only what the user performs: the catch-up glide toward the leader is not part
-        # of the take (PROTOCOL.md "Recording").
-        if self.recording and self.tele_phase == "follow":
-            self._record_sample(now)
-
-    def _record_sample(self, now: float) -> None:
-        hz = self._record_hz()
-        if self._rec_last is not None and now - self._rec_last < 1.0 / hz - 0.5 / self.loop_hz:
-            return
-        p = self.pose()
-        if any(v is None for v in p):
-            return
-        self._rec_last = now
-        self.rec_buf.append([float(v) for v in p])
-        if len(self.rec_buf) >= MAX_REC_FRAMES:
-            self.recording = False
-            self._emit("teleop", "Recording full", {"active": True, "reason": "full"})
 
     def _write_goals(self) -> None:
         self._send_goals([int(round(self.clamp_raw(k, self.cmd[k]))) for k in range(N)])
@@ -1525,7 +1598,7 @@ class Arm:
             "sim": bool(getattr(self.bus, "is_sim", False)),
             "joints": joints,
             "playing": ({"name": self.play_name, "progress": round(self.play_progress, 3),
-                         "loop": self._play_loop}
+                         "loop": self._play_loop, "phase": getattr(self.player, "phase", None)}
                         if self.state == "PLAYING" else None),
             "alerts": list(self.alerts),
             "rearm_preview": copy.deepcopy(self.rearm_preview),
@@ -1533,10 +1606,9 @@ class Arm:
             "fault": self.fault_msg if self.state == "FAULT" else None,
             "setup_summary": copy.deepcopy(self.setup_summary) if self.state == "NEEDS_SETUP" else None,
             "teleop": ({"phase": self.tele_phase, "stale": self.tele_stale,
-                        "err_deg": None if self.tele_stale else self.tele_err,
-                        "recording": self.recording, "frames": len(self.rec_buf),
-                        "rec_s": round(len(self.rec_buf) / self._record_hz(), 1)}
+                        "err_deg": None if self.tele_stale else self.tele_err}
                        if self.state == "TELEOP" else None),
+            "rec": {"phase": self.rec.phase, "t": round(self.rec.duration, 1)} if self.rec else None,
         }
         with self._lock:
             self._snap = snap

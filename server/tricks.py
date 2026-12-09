@@ -6,6 +6,10 @@ meaning "keep the previous value". ``t`` is the time from the previous keyframe 
 
 Built-in tricks live in ``tricks/builtin.json`` (a list); user tricks are one file each in
 ``tricks/user/<id>.json``.
+
+A recorded movement ("kind": "recording", PROTOCOL.md "Recorded movements") is a user trick with
+``frames`` (rows ``[t, 5 joint degrees, grip %]``, one per control cycle) instead of keyframes. The
+library list holds it without its rows, which are many: ``load_tricks`` hands those out separately.
 """
 
 from __future__ import annotations
@@ -17,6 +21,8 @@ import os
 import re
 from pathlib import Path
 
+from .recorder import MAX_FRAMES, MAX_S
+
 N_JOINTS = 5            # arm joints in a keyframe pose (gripper is separate)
 LEAD_IN_DPS = 90.0      # max speed of the lead-in from the current pose to the first keyframe
 LEAD_IN_MIN_S = 0.3     # minimum lead-in duration
@@ -24,6 +30,8 @@ MIN_SEG_S = 0.05        # guard against zero/negative segment durations
 MAX_KEYFRAMES = 3000    # 5 min of leader recording at 10 Hz
 INTERPS = ("cosine", "linear")
 SOURCES = ("leader", "teach")
+PREVIEW_POINTS = 64     # of a recording, in the library list (tile and ghost)
+SETTLE_S = 0.3          # a recording waits this long at its start (and, repeating, at its end)
 _RESERVED = re.compile(r"con|prn|aux|nul|com\d|lpt\d")
 _ID_RE = re.compile(r"[^a-z0-9_-]+")
 
@@ -49,6 +57,8 @@ def validate_trick(trick: dict) -> dict:
     """Validate and normalise a trick dict. Raises ValueError with a readable message."""
     if not isinstance(trick, dict):
         raise ValueError("trick must be an object")
+    if trick.get("kind") == "recording":
+        return _validate_recording(trick)
     kfs = trick.get("keyframes")
     if not isinstance(kfs, list) or not kfs:
         raise ValueError("trick needs at least one keyframe")
@@ -103,19 +113,73 @@ def validate_trick(trick: dict) -> dict:
     return out_trick
 
 
-def load_tricks(tricks_dir, user_dir=None) -> list[dict]:
+def _validate_recording(d: dict) -> dict:
+    """The part of validate_trick for "kind": "recording"."""
+    frames = d.get("frames")
+    if not isinstance(frames, list) or not 2 <= len(frames) <= MAX_FRAMES:
+        raise ValueError(f"a recording needs 2 to {MAX_FRAMES} rows")
+    rows, prev = [], -1.0
+    for i, r in enumerate(frames):
+        if not isinstance(r, (list, tuple)) or len(r) != N_JOINTS + 2:
+            raise ValueError(f"row {i} must have {N_JOINTS + 2} values")
+        try:
+            row = tuple(float(v) for v in r)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"row {i} must be numbers") from None
+        # (written so that NaN fails too)
+        if not (prev < row[0] <= MAX_S + 1 and all(abs(v) <= 400 for v in row[1:])):
+            raise ValueError(f"row {i} is out of range")
+        prev = row[0]
+        rows.append(row[:-1] + (min(100.0, max(0.0, row[-1])),))
+    if rows[0][0] != 0:
+        raise ValueError("a recording starts at time 0")
+    name = str(d.get("name") or d.get("id") or "Movement")[:60]
+    cal = d.get("cal")
+    try:
+        cal = [[int(v) for v in c] for c in cal]
+        cal = cal if len(cal) == N_JOINTS + 1 and all(len(c) == 3 for c in cal) else None
+    except (TypeError, ValueError, OverflowError):
+        cal = None
+    return {"kind": "recording", "id": slugify(d.get("id") or name), "name": name,
+            "icon": str(d.get("icon") or "film")[:32], "desc": str(d.get("desc") or "")[:200],
+            "builtin": False, "created": str(d.get("created") or "")[:32],
+            "duration": round(rows[-1][0], 2), "cal": cal,
+            "serial": str(d["serial"])[:64] if d.get("serial") else None, "frames": rows}
+
+
+def is_recording(trick: dict) -> bool:
+    return trick.get("kind") == "recording"
+
+
+def library_entry(trick: dict) -> dict:
+    """What the library list (and so every page) gets: a recording without its rows, but with a
+    short ``preview`` in keyframe form."""
+    if not is_recording(trick):
+        return trick
+    rows = trick["frames"]
+    n = min(PREVIEW_POINTS, len(rows))
+    pts = [rows[round(i * (len(rows) - 1) / (n - 1))] for i in range(n)]
+    out = {k: v for k, v in trick.items() if k != "frames"}
+    out["preview"] = [{"pose": [round(v, 1) for v in p[1:6]], "grip": round(p[6], 1),
+                       "t": round(p[0] - q[0], 3)} for q, p in zip([pts[0]] + pts, pts)]
+    return out
+
+
+def _builtins(tricks_dir) -> list[dict]:
+    bp = _builtin_path(tricks_dir)
+    if not bp.exists():
+        return []
+    return [dict(t, builtin=True) for t in json.loads(bp.read_text(encoding="utf-8"))]
+
+
+def load_tricks(tricks_dir, user_dir=None, frames: dict | None = None) -> list[dict]:
     """Built-in tricks first (file order), then user tricks sorted by name. ``user_dir``: where
-    the user's own are, when not in ``tricks_dir``/user (the desktop app).
+    the user's own are, when not in ``tricks_dir``/user (the desktop app). ``frames``: filled with
+    id -> rows of every recording.
 
     A broken user file is skipped (printed) rather than taking the app down.
     """
-    tricks: list[dict] = []
-    bp = _builtin_path(tricks_dir)
-    if bp.exists():
-        for t in json.loads(bp.read_text(encoding="utf-8")):
-            t = dict(t)
-            t["builtin"] = True
-            tricks.append(t)
+    tricks = _builtins(tricks_dir)
     builtin_ids = {t["id"] for t in tricks}
     user = []
     ud = Path(user_dir) if user_dir else _user_dir(tricks_dir)
@@ -129,9 +193,27 @@ def load_tricks(tricks_dir, user_dir=None) -> list[dict]:
             t["builtin"] = False
             if t["id"] in builtin_ids:  # never shadow a builtin
                 continue
-            user.append(t)
+            if frames is not None and is_recording(t):
+                frames[t["id"]] = t["frames"]
+            user.append(library_entry(t))
     user.sort(key=lambda t: t["name"].lower())
     return tricks + user
+
+
+def without_trick(tricks: list[dict], tid: str) -> list[dict]:
+    return [t for t in tricks if t.get("builtin") or t["id"] != tid]
+
+
+def with_trick(tricks: list[dict], trick: dict) -> list[dict]:
+    """The library list with this user trick added or replaced (same order as load_tricks)."""
+    rest = without_trick(tricks, trick["id"])
+    user = [t for t in rest if not t.get("builtin")] + [trick]
+    return [t for t in rest if t.get("builtin")] + sorted(user, key=lambda t: t["name"].lower())
+
+
+def next_movement_name(tricks: list[dict]) -> str:
+    used = [int(m[1]) for t in tricks if (m := re.fullmatch(r"Movement (\d{1,6})", t["name"]))]
+    return f"Movement {max(used, default=0) + 1}"
 
 
 def free_id(tid: str, tricks: list[dict]) -> str:
@@ -150,14 +232,28 @@ def save_trick(tricks_dir, trick: dict, user_dir=None) -> dict:
     """
     t = validate_trick(trick)
     t["builtin"] = False
-    t["id"] = free_id(t["id"], load_tricks(tricks_dir))
+    t["id"] = free_id(t["id"], _builtins(tricks_dir))
     ud = Path(user_dir) if user_dir else _user_dir(tricks_dir)
     ud.mkdir(parents=True, exist_ok=True)
     path = ud / f"{t['id']}.json"
     tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(t, indent=2), encoding="utf-8")
+    write_trick(tmp, t)
     os.replace(tmp, path)  # atomic on the same volume
     return t
+
+
+def write_trick(path, trick: dict) -> None:
+    """One trick as a file. A recording is written row by row: encoding 15000 rows in one go would
+    keep the control loops waiting (it holds the interpreter lock)."""
+    if not is_recording(trick):
+        Path(path).write_text(json.dumps(trick, indent=2), encoding="utf-8")
+        return
+    head = json.dumps({k: v for k, v in trick.items() if k != "frames"}, indent=1)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(head.rstrip()[:-1].rstrip() + ',\n "frames": [')
+        for i, row in enumerate(trick["frames"]):
+            f.write((",\n" if i else "\n") + json.dumps(row, separators=(",", ":")))
+        f.write("\n]}\n")
 
 
 def delete_trick(tricks_dir, trick_id: str, user_dir=None) -> bool:
@@ -333,3 +429,60 @@ class Player:
         self.t = min(self.duration, self.t + max(0.0, float(dt)))
         progress = self.t / self.duration if self.duration > 0 else 1.0
         return self.pose_at(self.t), progress
+
+
+class TrackPlayer:
+    """Repeats a recording exactly: the same goals with the same timing. Same use as Player.
+
+    Phases: "lead" (a speed-limited move to the first row), "settle" (there until the joints have
+    arrived), "track" (the rows, in recorded time), and with ``loop`` "end" (the last row, so the
+    arm finishes its last move) and then "lead" again, until something stops it.
+
+    Arm gives the track phase no speed scaling, no gripper floor and no gripper sync. The soft range
+    and the top joint speed still apply there. ``rows``: [(t, 5 joint degrees, grip %), ...].
+    """
+    exact = True
+
+    def __init__(self, rows, start_pose, speed_pct=100, loop: bool = False, **limits):
+        self._rows = rows
+        self.loop = bool(loop)
+        self._speed, self._limits = speed_pct, limits
+        self._lead_from(start_pose)
+
+    def _lead_from(self, start) -> None:
+        first = self._rows[0]
+        self._lead = Player([{"pose": list(first[1:6]), "grip": first[6], "t": 0}], start,
+                            self._speed, 0.0, **self._limits)
+        self.phase = "lead"
+        self._wait = self._t = 0.0
+        self._i = 0
+
+    def sample(self, dt: float):
+        rows = self._rows
+        if self.phase == "lead":
+            pose, _ = self._lead.sample(dt)
+            if pose is not None:
+                return pose, 0.0
+            self.phase = "settle"
+        if self.phase == "settle":
+            if self._wait < SETTLE_S:
+                self._wait += dt
+                return list(rows[0][1:]), 0.0
+            self.phase = "track"             # this cycle is already part of it
+        end = rows[-1][0]
+        if self.phase == "track":
+            if self._t < end:
+                self._t = min(end, self._t + dt)
+                while self._i < len(rows) - 2 and rows[self._i + 1][0] <= self._t:
+                    self._i += 1
+                a, b = rows[self._i], rows[self._i + 1]
+                u = (self._t - a[0]) / (b[0] - a[0])
+                return [a[j] + (b[j] - a[j]) * u for j in range(1, N_JOINTS + 2)], self._t / end
+            if not self.loop:
+                return None, 1.0
+            self.phase, self._wait = "end", 0.0
+        if self._wait < SETTLE_S:
+            self._wait += dt
+            return list(rows[-1][1:]), 1.0
+        self._lead_from(list(rows[-1][1:]))
+        return self.sample(dt)

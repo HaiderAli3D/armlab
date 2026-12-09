@@ -2,14 +2,15 @@
 // edit per-frame durations, reorder/delete, play back (optionally looping) and save
 // the result as a user trick.
 //
-// With a leader arm: "Record from leader" captures the follower's motion while the leader
-// drives it (record_start / record_stop, 10 Hz). A recording is ONE filmstrip item
-// {rec: true, keyframes, duration, frames}; it plays (and saves) with interp "linear".
+// A filmstrip item may also be a whole leader recording, {rec: true, keyframes, duration, frames}:
+// drafts from before the Record button (record.js) can hold some. They still play (and save) with
+// interp "linear".
 // K also adds a keyframe while the leader drives (TELEOP).
 
 import { h, applyJointVars, icon } from './icons.js';
 import { ensureArmed, sleep } from './tricks.js';
-import { hasLeader, isTeleop, leaderLive } from './leader.js';
+import { hasLeader } from './leader.js';
+import { jointLines } from './record.js';
 
 const DRAFT_KEY = 'armlab.teach.draft';   // per-viewer convenience: survive a reload
 const DEG_PER_TICK = 360 / 4096;
@@ -23,14 +24,9 @@ export default function init(ctx) {
   root.classList.add('m-teach');
 
   let frames = loadDraft();     // [{pose:[5 deg], grip:%, t:s} | {rec:true, keyframes, duration, frames}]
-  let recBusy = false;          // record_start / record_stop in flight
-  let wasRecording = false;
-  let leaderShown = false;      // empty-strip hint mentions the leader only when one exists
   let loop = false;
   let lastK = 0;
   let stopGhost = null;      // stop fn of the hover ghost preview
-  let armSeq = 0;            // bumped when another arm is selected (stale replies check it)
-  let myPair = ctx.pair;     // the arm the live state above belongs to
 
   // --- layout ---------------------------------------------------------------
   const banner = h('div.m-banner.m-banner-warn', { role: 'status' },
@@ -53,24 +49,18 @@ export default function init(ctx) {
   // while a text/number field has focus.
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveTrick(); });
 
-  // Record from leader (shown only when a leader arm exists)
-  const recBtn = h('button.m-btn.m-btn-rec', { onclick: toggleRecord, title: 'Record the motion while the leader drives (starts Leader drives if needed)' },
-    h('span.m-rec-dot'), h('span.m-rec-label', {}, 'Record from leader'));
-  const recTime = h('span.m-rec-time');
-  const recGroup = h('div.m-tc-group.m-tc-rec', { hidden: true }, recBtn, recTime);
-
   const info = h('span.m-muted.m-tc-info');
   const strip = h('div.m-strip', { 'aria-label': 'Keyframes' });
+  const recHint = h('p.m-muted.m-tc-hint', {}, 'To record a movement while you make it, press ', h('b', {}, 'Record'), ' above the 3D view.');
 
   root.append(
     banner,
     h('div.m-tc-bar', {},
       h('div.m-tc-group', {}, startBtn, addBtn),
-      recGroup,
       h('div.m-tc-group', {}, playBtn, stopBtn, loopBtn, clearBtn),
       h('div.m-tc-group.m-tc-save', {}, nameIn, saveBtn)),
     h('div.m-tc-head', {}, h('h3.m-sec', { html: `${icon('film', 16)} Filmstrip` }), info),
-    strip);
+    strip, recHint);
 
   // --- helpers --------------------------------------------------------------
   function saveDraft() { try { localStorage.setItem(DRAFT_KEY, JSON.stringify(frames)); } catch { /* ignore */ } }
@@ -126,12 +116,10 @@ export default function init(ctx) {
     if (nRec) parts.push(`${nRec} recording${nRec === 1 ? '' : 's'}`);
     info.textContent = n ? `${parts.join(' + ')} · ${total().toFixed(1)} s at 100% speed${nRec ? ' · smooth (linear) playback' : ''}` : '';
     if (!n) {
-      const lead = hasLeader(ctx.store.state);
       strip.replaceChildren(h('div.m-strip-empty', {},
         h('span', { html: icon('film', 28) }),
         h('div', {}, h('b', {}, 'No keyframes yet.'), ' Click ', h('b', {}, 'Start teaching'),
-          ', pose the arm by hand, then press ', h('kbd', {}, 'K'), ' for each pose.',
-          lead ? h('span', {}, ' Or click ', h('b', {}, 'Record from leader'), ' and move the leader arm.') : null)));
+          ', pose the arm by hand, then press ', h('kbd', {}, 'K'), ' for each pose.')));
     } else {
       strip.replaceChildren(...frames.map((f, idx) => {
         if (isRec(f)) return recTile(f, idx, n);
@@ -167,23 +155,7 @@ export default function init(ctx) {
   /** One filmstrip item for a whole leader recording: sparkline of the 6 joints over time. */
   function recTile(f, idx, n) {
     const kfs = f.keyframes;
-    const W = 220; const H = 64;
-    const step = Math.max(1, Math.ceil(kfs.length / 220));
-    const lines = [0, 1, 2, 3, 4, 5].map((i) => {
-      const pts = [];
-      for (let k = 0; k < kfs.length; k += step) {
-        const kf = kfs[k];
-        const v = i === 5 ? kf.grip : kf.pose?.[i];
-        if (typeof v !== 'number') continue;
-        const frac = i === 5 ? v / 50 - 1 : Math.max(-1, Math.min(1, v / halfSpan(i)));
-        const x = kfs.length > 1 ? (k / (kfs.length - 1)) * W : W / 2;
-        pts.push(`${x.toFixed(1)},${(H / 2 - frac * (H / 2 - 4)).toFixed(1)}`);
-      }
-      return `<polyline points="${pts.join(' ')}" fill="none" stroke="var(--j${i + 1})" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" opacity=".9"/>`;
-    }).join('');
-    const spark = h('div.m-rec-spark', {
-      html: `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" width="100%" height="100%"><line x1="0" y1="${H / 2}" x2="${W}" y2="${H / 2}" stroke="currentColor" stroke-width="1" opacity=".25"/>${lines}</svg>`,
-    });
+    const spark = h('div.m-rec-spark', { html: jointLines(kfs, halfSpan) });
     return h('div.m-frame.m-frame-rec', { dataset: { i: idx }, onmouseenter: () => ghost(f), onmouseleave: unghost },
       h('div.m-frame-top', {}, h('span.m-rec-badge', {}, h('span.m-rec-dot'), 'REC'),
         h('div.m-frame-ctl', {},
@@ -271,53 +243,6 @@ export default function init(ctx) {
   function toggleLoop() { loop = !loop; syncLoop(); }
   function syncLoop() { loopBtn.setAttribute('aria-pressed', String(loop)); loopBtn.classList.toggle('is-on', loop); }
 
-  // --- record from leader ----------------------------------------------------
-  async function toggleRecord() {
-    if (recBusy) return;
-    const s = ctx.store.state;
-    if (s?.teleop?.recording) { await fetchRecording(); return; }
-    if (!leaderLive(s)) { ctx.ui.toast('The leader arm is not ready', 'warn'); return; }
-    recBusy = true; syncRec(s);
-    unghost();
-    const seq = armSeq;
-    try {
-      await ctx.ws.request({ cmd: 'record_start' });
-      if (seq === armSeq) wasRecording = true;   // (not when the arm was switched meanwhile)
-      ctx.sound?.blip?.(true);
-    } catch (err) { ctx.ui.toast(`Could not record: ${err?.message || err}`, 'error'); } finally { recBusy = false; syncRec(ctx.store.state); }
-  }
-
-  /** record_stop: also used when recording ended by itself (FREEZE, full...), to keep the take.
-   *  `pair` names the arm to ask when it is no longer the selected one (arm switch). */
-  async function fetchRecording(quiet = false, pair = null) {
-    if (recBusy) return;
-    recBusy = true; syncRec(ctx.store.state);
-    try {
-      const r = await ctx.ws.request(pair ? { cmd: 'record_stop', pair } : { cmd: 'record_stop' });
-      const kfs = Array.isArray(r?.keyframes) ? r.keyframes.filter((k) => Array.isArray(k.pose)) : [];
-      if (kfs.length < 2) { if (!quiet) ctx.ui.toast('Nothing recorded: move the leader while recording', 'warn'); return; }
-      frames.push({ rec: true, keyframes: kfs, duration: Number(r.duration) || kfs.length * (kfs[0].t || 0.1), frames: r.frames ?? kfs.length, interp: r.interp || 'linear' });
-      saveDraft(); render();
-      ctx.sound?.chime?.();
-      strip.lastElementChild?.scrollIntoView?.({ behavior: 'smooth', inline: 'end', block: 'nearest' });
-      strip.lastElementChild?.classList.add('is-new');
-    } catch (err) {
-      if (!quiet) ctx.ui.toast(`Recording failed: ${err?.message || err}`, 'error');
-    } finally { recBusy = false; wasRecording = false; syncRec(ctx.store.state); }
-  }
-
-  function syncRec(s) {
-    const present = hasLeader(s) || isTeleop(s);
-    recGroup.hidden = !present;
-    if (!present) return;
-    const rec = !!s?.teleop?.recording;
-    recBtn.classList.toggle('is-on', rec);
-    recBtn.querySelector('.m-rec-label').textContent = rec ? 'Stop recording' : 'Record from leader';
-    recBtn.disabled = recBusy || (!rec && !leaderLive(s));
-    recTime.textContent = rec ? `${Number(s.teleop.rec_s || 0).toFixed(1)} s` : '';
-    recTime.hidden = !rec;
-  }
-
   async function saveTrick() {
     const name = nameIn.value.trim();
     const kfs = flatten();
@@ -374,14 +299,6 @@ export default function init(ctx) {
     startBtn.lastChild.textContent = s.state === 'TEACH' ? 'Teaching...' : 'Start teaching';
     addBtn.disabled = s.state !== 'TEACH' && s.state !== 'TELEOP';
     addBtn.title = s.state === 'TELEOP' ? 'Snapshot the follower pose while the leader drives (K)' : 'Snapshot the current pose (K)';
-    root.classList.toggle('is-recording', !!s.teleop?.recording);
-    // Recording ended without our Stop (FREEZE, relax, full...): keep the take.
-    const rec = !!s.teleop?.recording;
-    if (rec) wasRecording = true;
-    else if (wasRecording && !recBusy) fetchRecording(true);
-    syncRec(s);
-    const lp = hasLeader(s);
-    if (lp !== leaderShown) { leaderShown = lp; if (!frames.length) render(); }
 
     const p = s.playing;
     const playingTeach = !!p && p.name === 'teach';
@@ -399,27 +316,19 @@ export default function init(ctx) {
   });
 
   // Another arm was selected. The filmstrip (unsaved work) stays; everything that mirrors the
-  // old arm's live state is reset so nothing is sent to the new arm by mistake: a running
-  // leader recording is stopped on the OLD arm and kept as a take, looping ends, and the
-  // banner / buttons fall back to "not teaching" until the new arm's first frame.
-  ctx.store.on('pair', (p) => {
-    const prev = myPair;
-    myPair = p || ctx.pair;
-    armSeq += 1;
-    const recording = wasRecording;
-    wasRecording = false;
-    if (recording && prev && prev !== myPair) fetchRecording(true, prev);
+  // old arm's live state is reset so nothing is sent to the new arm by mistake: looping ends, and
+  // the banner / buttons fall back to "not teaching" until the new arm's first frame.
+  ctx.store.on('pair', () => {
     if (loop) { loop = false; syncLoop(); }
     unghost();
     banner.hidden = true;
-    root.classList.remove('is-teaching', 'is-recording');
+    root.classList.remove('is-teaching');
     startBtn.classList.remove('is-on');
     startBtn.lastChild.textContent = 'Start teaching';
     addBtn.disabled = true;
     playBtn.hidden = false;
     stopBtn.hidden = true;
     strip.querySelectorAll('.m-frame.is-cur').forEach((el) => el.classList.remove('is-cur'));
-    syncRec(null);
   });
 
   ctx.store.on('event', (ev) => {

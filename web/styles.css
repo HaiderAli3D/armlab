@@ -447,6 +447,8 @@ input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-of
 .banner > * { margin-block: auto; }      /* centred, but never cut off at the top */
 .banner > button { flex: none; }
 body:has(#playbar:not([hidden])) { --play-h: 66px; }
+body:has(#recCard:not([hidden])) { --play-h: 112px; }
+body:has(#recCard:not([hidden])):has(#playbar:not([hidden])) { --play-h: 166px; }
 .banner .ic { width: 22px; height: 22px; color: var(--red); }
 .banner[data-kind="alert"] { background: color-mix(in srgb, var(--amber) 13%, var(--mat-pop)); border-color: color-mix(in srgb, var(--amber) 60%, transparent); }
 .banner[data-kind="alert"] .ic { color: var(--amber); }
@@ -475,6 +477,55 @@ body:has(#playbar:not([hidden])) { --play-h: 66px; }
 
 
 /* view controls: a capsule segmented group at the right end of the viewport toolbar */
+/* Record a movement (js/record.js): the button in the viewport toolbar, the card over the dock */
+.rec-btn {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 30px; min-width: 104px; padding: 0 10px 0 12px;
+  border-radius: 999px; border: 1px solid color-mix(in srgb, var(--red) 55%, transparent); background: color-mix(in srgb, var(--red) 12%, var(--panel));
+  color: var(--text); font: 600 12.5px/1 var(--f-ui); white-space: nowrap; cursor: pointer;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.rec-btn:hover { background: color-mix(in srgb, var(--red) 24%, var(--panel)); }
+.rec-btn:active { transform: scale(.97); }
+.rec-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rec-btn kbd { margin: 0; }
+.rec-btn.is-blocked { opacity: .5; cursor: default; }
+.rec-ic { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--red); }
+.rec-btn[data-phase="waiting"] { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, var(--panel)); }
+.rec-btn[data-phase="waiting"] .rec-ic, .rec-ring { background: transparent; box-shadow: inset 0 0 0 2px var(--amber); animation: blink 1.2s var(--ease) infinite; }
+.rec-btn[data-phase="recording"] { border-color: transparent; background: var(--red-deep); color: #fff; }
+.rec-btn[data-phase="recording"]:hover { background: color-mix(in srgb, var(--red-deep) 85%, #fff); }
+.rec-btn[data-phase="recording"] .rec-ic { border-radius: 2px; background: #fff; }
+.rec-time { font: 600 12.5px/1 var(--f-mono); font-variant-numeric: tabular-nums; min-width: 6ch; text-align: right; }
+.rec-time:empty { display: none; }
+body.show .rec-btn { height: 34px; font-size: 14px; }
+
+.reccard {
+  position: absolute; left: var(--focus-cx); bottom: calc(var(--f-bottom) + var(--s2)); transform: translateX(-50%); transform-origin: 0 100%;
+  width: min(540px, calc(100vw - var(--f-left) - var(--f-right) - 16px)); padding: 10px 12px; border-radius: var(--r-pop);
+  background: var(--panel-solid); box-shadow: var(--mat-edge), var(--shadow-2); z-index: 5;
+  animation: materialize var(--t-spring) var(--spring) backwards;
+}
+.reccard[hidden] { display: none; }
+body:has(#playbar:not([hidden])) .reccard { bottom: calc(var(--f-bottom) + 62px); }
+.reccard .btn svg { display: block; }
+.reccard.is-wait { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent); }
+.rec-ring { flex: none; width: 14px; height: 14px; border-radius: 50%; }
+.rec-text { flex: 1 1 190px; min-width: 0; font-size: 12.5px; line-height: 1.35; color: var(--text-2); }
+.rec-text b { display: block; font: 600 14px/1.3 var(--f-ui); color: var(--text); }
+.rec-acts { display: flex; gap: 6px; margin-left: auto; }
+.rec-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rec-row + .rec-row { margin-top: 8px; }
+.rec-ok { display: grid; color: var(--green); }
+.rec-in { font-size: 13px; color: var(--text-2); white-space: nowrap; }
+.rec-link { padding: 0; border: 0; background: none; color: color-mix(in srgb, var(--accent) 60%, #fff); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.rec-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rec-name { flex: 1 1 120px; min-width: 0; height: 30px; padding: 0 10px; border-radius: var(--r-sm); border: 1px solid var(--line-2); background: var(--bg-2); color: var(--text); font: 600 14px/1 var(--f-ui); }
+.rec-meta { flex: 1 1 130px; min-width: 0; font-size: 12.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.reccard .rec-x { flex: none; width: 28px; height: 28px; }
+.vis-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+body:has(#recCard:not([hidden])) .toasts { bottom: calc(var(--f-bottom) + 112px); }
+body:has(#recCard:not([hidden])):has(#playbar:not([hidden])) .toasts { bottom: calc(var(--f-bottom) + 166px); }
+
 .view-btns { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--bg-2); box-shadow: inset 0 0 0 1px var(--line); flex: none; }
 .view-btns .icon-btn { width: 28px; height: 28px; border-radius: 999px; color: var(--text-2); }
 .view-btns .icon-btn svg { width: 16px; height: 16px; }
@@ -1026,6 +1077,7 @@ body.follower-absent .btn-arm { border-color: var(--line-2); color: var(--muted)
 .arm-tab[data-kind="busy"] .arm-tab-dot { animation: arm-tab-busy 1.4s var(--ease) infinite; }
 .arm-tab[data-kind="setup"] .arm-tab-dot { background: var(--amber); }
 .arm-tab[data-kind="fault"] .arm-tab-dot { background: var(--red); }
+.arm-tab[data-kind="rec"] .arm-tab-dot { border-radius: 2px; background: var(--red); }
 .arm-tab[data-kind="off"] b, .arm-tab[data-kind="off"] .arm-tab-word { opacity: .6; }
 @keyframes arm-tab-busy { 50% { opacity: .35; } }
 .arm-tabs-hint { font-size: 11.5px; font-weight: 500; color: var(--text-2); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1174,13 +1226,17 @@ body.show .dock .m-kbd-lab span:last-child { text-align: center; }
 /* two arms on a laptop: the legend gives way to the arm picker */
 @media (max-width: 1500px) { body.multi-arm .hud-legend { display: none; } }
 /* a narrow toolbar (Maths, with wide panels): the picker says less, so that every arm can be clicked */
-@container viewbar (max-width: 460px) { .arm-tab-word, .arm-tabs .arm-tabs-hint { display: none; } }
+@container viewbar (max-width: 620px) { .stage-hud { display: none; } }
+@container viewbar (max-width: 460px) { .arm-tab-word, .arm-tabs .arm-tabs-hint { display: none; } .rec-btn kbd { display: none; } }
 @container viewbar (max-width: 370px) {
   .arm-tab-arm { display: none; }
   .viewbar-spacer { display: none; }
   .view-btns { margin-left: auto; }
   .arm-tabs { flex: none; margin-left: -8px; padding-left: 0; border-left: 0; }
   .viewbar .arm-tab { padding: 0 8px; gap: 5px; }
+  .rec-btn { min-width: 0; padding: 0 9px; }
+  .rec-btn:not([data-phase="ready"]) .rec-txt { display: none; }       /* the icon and the time */
+  #orbitBtn, #sizesBtn { display: none; }
 }
 
 /* ---- inspector: arm properties over the joint cards ---- */
@@ -1213,9 +1269,9 @@ body.show .inspector .speed-out { font-size: 18px; }
 body[data-tab="drive"] .dock-title::before { content: "Drive"; }
 body[data-tab="drive"] .dock-title::after { content: "Poses, jog keys and fine steps"; }
 body[data-tab="tricks"] .dock-title::before { content: "Tricks"; }
-body[data-tab="tricks"] .dock-title::after { content: "Play a ready-made move"; }
+body[data-tab="tricks"] .dock-title::after { content: "Play your own movements and ready-made ones"; }
 body[data-tab="teach"] .dock-title::before { content: "Teach"; }
-body[data-tab="teach"] .dock-title::after { content: "Record keyframes, then play them back"; }
+body[data-tab="teach"] .dock-title::after { content: "Pose the arm by hand, then play the poses back"; }
 body[data-tab="calibrate"] .dock-title::before { content: "Calibrate"; }
 body[data-tab="calibrate"] .dock-title::after { content: "Joint ranges and zero offsets"; }
 body[data-tab="motors"] .dock-title::before { content: "Motors"; }
@@ -1281,7 +1337,7 @@ body.show .dock-title::after { display: none; }
   html, body { transition: none !important; }
   .btn:active, .icon-btn:active, .arm-tab:active, button.conn:active, .arms-sim-sw:active, .sidebar .tab:active { transform: none; }
   .toast { transform: none; transition: opacity var(--t-fast) linear !important; }
-  .modal, .arms-pop, .banner, .offline, .stage-loading, .playbar, .absent-note { animation: fade var(--t-fast) linear !important; }
+  .modal, .arms-pop, .banner, .offline, .stage-loading, .playbar, .reccard, .absent-note { animation: fade var(--t-fast) linear !important; }
   body:has(> .modal-backdrop:not([hidden])) .app { scale: none; }
   .arm-tab { transition: none; }
   .arm-tab[data-kind="busy"] .arm-tab-dot { animation: none; }
@@ -1328,8 +1384,9 @@ body.show .dock-title::after { display: none; }
   :focus-visible { outline-width: 3px; }
 }
 @media (forced-colors: active) {
-  .btn, .icon-btn, .tab, .arm-tab, .conn { border: 1px solid ButtonText; }
-  .topbar, .sidebar, .viewbar, .inspector, .dock, .lab, .modal, .arms-pop, .toast { border: 1px solid CanvasText; }
+  .btn, .icon-btn, .tab, .arm-tab, .rec-btn, .conn { border: 1px solid ButtonText; }
+  .rec-ic, .rec-ring { forced-color-adjust: none; }
+  .topbar, .sidebar, .viewbar, .inspector, .dock, .lab, .modal, .arms-pop, .toast, .reccard { border: 1px solid CanvasText; }
   .jcard::before, .state-led, .conn-dot { forced-color-adjust: none; }
   .sidebar .tab[aria-selected="true"], .sidebar .tool-btns .icon-btn.update-check.on { border: 2px solid Highlight; }
   .grip::after { forced-color-adjust: none; background: CanvasText; }

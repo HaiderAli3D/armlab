@@ -1,4 +1,4 @@
-"""App-level leader routing: hello/state fields, cal_* per arm, teleop/record commands, swap_arms.
+"""App-level leader routing: hello/state fields, cal_* per arm, teleop commands, swap_arms.
 Only simulated buses (never a real serial port)."""
 import asyncio
 import json
@@ -66,36 +66,19 @@ def test_hello_and_state_with_and_without_leader(tmp_path, monkeypatch):
                                         for i in range(1, 7)])
 
 
-def test_teleop_and_record_commands(tmp_path, monkeypatch):
+def test_teleop_commands_and_linear_play(tmp_path, monkeypatch):
     lab, arm, ld, fbus, lbus = make_lab(tmp_path, monkeypatch)
+    kfs = [{"pose": [i, 0, 0, 0, 0], "grip": 30, "t": 0.1} for i in range(5)]
 
     async def flow():
-        r = await lab.cmd_record_start({})
-        assert r == {"teleop_started": True}
+        await lab.cmd_teleop_start({})
         assert arm.snapshot()["state"] == "TELEOP"
-        # the catch-up glide is not recorded: run until following, then record a bit
-        n_follow = 0
-        for _ in range(2000):
-            fbus.step(0.02)
-            ld.tick()
-            arm.tick()
-            if arm.tele_phase == "catchup":
-                assert arm.rec_buf == []
-            else:
-                n_follow += 1
-                if n_follow >= 30:
-                    break
-            await asyncio.sleep(0.001)
-        assert n_follow >= 30
-        rec = await lab.cmd_record_stop({})
-        assert rec["frames"] >= 1 and rec["interp"] == "linear"
-        assert (await lab.cmd_record_start({}))["teleop_started"] is False
         await lab.cmd_teleop_stop({})
         assert arm.snapshot()["state"] == "HOLDING"
-        await lab.cmd_play({"keyframes": rec["keyframes"], "name": "rec", "interp": "linear"})
+        await lab.cmd_play({"keyframes": kfs, "name": "rec", "interp": "linear"})
         assert arm.player.interp == "linear"
         with pytest.raises(ValueError):
-            await lab.cmd_play({"keyframes": rec["keyframes"], "interp": "cubic"})
+            await lab.cmd_play({"keyframes": kfs, "interp": "cubic"})
     asyncio.run(flow())
 
 

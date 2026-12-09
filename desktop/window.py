@@ -386,9 +386,10 @@ class Desktop:
                 return
             t = filesio.read_trick(path)
             t["id"] = tr.free_id(t["id"], self.lab.tricks)
-            if any(x["id"] == t["id"] and not x.get("builtin") for x in self.lab.tricks):
-                if not self._confirm("Replace this trick?", "You already have a trick called "
-                                     f"\"{t['name']}\". Importing replaces it.", "Replace"):
+            old = next((x for x in self.lab.tricks if x["id"] == t["id"] and not x.get("builtin")), None)
+            if old:              # (it may have been renamed since)
+                if not self._confirm("Replace this trick?", "You already have this trick, called "
+                                     f"\"{old['name']}\". Importing replaces it.", "Replace"):
                     return
             self.server.call(self.lab.import_trick(t), 10)
 
@@ -403,7 +404,7 @@ class Desktop:
             t = next((t for t in tricks if t["id"] == tid), None)
             path = self._dialog(f"{t['id']}.json") if t else None
             if path:
-                path.write_text(json.dumps({**t, "builtin": False}, indent=2), encoding="utf-8")
+                tr.write_trick(path, {**self.lab.full_trick(t), "builtin": False})
                 self.toast(f"Saved {path.name}", "ok")
 
     def _pick_arm(self, title: str, text: str, ok: str) -> tuple[str, str] | None:

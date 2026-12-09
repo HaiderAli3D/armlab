@@ -361,3 +361,14 @@ def test_a_bad_user_trick_is_skipped(tmp_path, text):
     (tmp_path / "user" / "latin.json").write_bytes(b'{"name": "\xe9"}')
     tr.save_trick(tmp_path, {"name": "Good", "keyframes": [{"pose": None, "grip": 50, "t": 1}]})
     assert [t["id"] for t in tr.load_tricks(tmp_path)] == ["good"]
+
+
+def test_the_control_loop_uses_a_fine_clock():
+    """time.monotonic moves in ~15.6 ms steps on Windows before Python 3.13 (the published app is
+    built with 3.12): useless for 20 ms cycles. Sleep is still noticed with its own clock."""
+    import time
+
+    from server.sim import SimBus
+    arm = Arm(SimBus(realtime=False), {"joints": [{"id": i} for i in range(1, 7)]})
+    assert arm.clock is time.perf_counter
+    assert arm._gap_clock is awake_clock

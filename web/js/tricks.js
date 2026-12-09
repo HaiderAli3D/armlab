@@ -1,12 +1,13 @@
 // Tricks mode: grid of trick tiles with ghost preview on hover, click to play at once,
-// progress + Stop, and the "Yours" section for tricks saved from Teach mode.
+// progress + Stop, and the "Yours" section: recorded movements and tricks saved from Teach mode.
 //
 // Also exports shared helpers used by drive.js, teach.js, keys.js and gamepad.js:
 //   ensureArmed(ctx, why)  -> Promise<bool>   (silently arms a relaxed arm, no dialogs)
 //   livePose(state)        -> [6 user values] (pos of every joint)
-//   ctx.tricksApi          = { playSelected(), play(id), stop(), refresh(), list() }
+//   ctx.tricksApi          = { playSelected(), play(id, {loop}), remove(id), stop(), refresh(), list() }
 
 import { h, applyJointVars, icon, trickIcon, esc } from './icons.js';
+import { clock, jointLines, nameField } from './record.js';
 import { PROGRAM_TEXT, programDrives } from './program.js';
 
 // ---------------------------------------------------------------------------
@@ -68,6 +69,12 @@ async function waitFor(pred, ms) {
 }
 
 /** Seconds at 100% speed (sum of keyframe t). */
+const isRec = (trick) => trick.kind === 'recording';
+/** The Play button of a recording's tile stops it while it plays. */
+function setPlayLabel(tile, on) {
+  const b = tile.querySelector('.m-tk-play');
+  if (b && b.textContent !== (on ? 'Stop' : 'Play')) b.textContent = on ? 'Stop' : 'Play';
+}
 function baseDuration(trick) {
   return (trick.keyframes || []).reduce((s, k) => s + (Number(k.t) || 0), 0);
 }
@@ -114,8 +121,9 @@ export default function init(ctx) {
   const idleGrid = h('div.m-tk-grid.m-tk-idlegrid');
   const userHead = h('h3.m-sec', {}, 'Yours');
   const userGrid = h('div.m-tk-grid');
-  const userEmpty = h('p.m-muted.m-tk-empty', {}, 'Nothing yet. Teach the arm a move in the Teach tab and save it as a trick.');
-  root.append(h('div.m-tk-top', {}, hint, statusBar), builtinGrid, idleHead, idleGrid, userHead, userGrid, userEmpty);
+  const userEmpty = h('p.m-muted.m-tk-empty', {}, 'Nothing yet. Press Record above the 3D view and move the arm, or build a move from poses in Teach.');
+  const builtinHead = h('h3.m-sec', {}, 'Built in');
+  root.append(h('div.m-tk-top', {}, hint, statusBar), userHead, userGrid, userEmpty, builtinHead, builtinGrid, idleHead, idleGrid);
 
   // --- rendering ------------------------------------------------------------
   function speedPct() { return ctx.store.state?.speed_pct || ctx.config?.speed_default_pct || 100; }
@@ -152,6 +160,30 @@ export default function init(ctx) {
     return el;
   }
 
+  /** A recorded movement: its joints over time, and everything you can do with it in sight. */
+  function recTile(trick) {
+    const name = h('span.m-tk-name', {}, trick.name);
+    const el = h('div.m-tk-tile.m-tk-rec', {
+      dataset: { id: trick.id }, role: 'group', 'aria-label': trick.name,
+      onmouseenter: () => preview(trick), onmouseleave: endPreview,
+    },
+    h('button.m-tk-spark', { title: `Play "${trick.name}"`, 'aria-label': `Play ${trick.name}`, onclick: () => play(trick.id), html: jointLines(trick.preview || []) }),
+    h('div.m-tk-recname', {}, name,
+      h('button.m-icon-btn', { title: 'Rename', 'aria-label': `Rename ${trick.name}`, html: icon('pencil', 14), onclick: () => {
+        const field = nameField(ctx, trick, { onDone: () => render() });
+        name.replaceWith(field);
+        field.focus();
+        field.select();
+      } })),
+    h('div.m-tk-dur', { title: 'Plays as recorded: the Speed slider only changes the move to its start' }, `${clock(trick.duration)} · original speed`),
+    h('div.m-tk-acts', {},
+      h('button.m-btn.m-tk-play', { onclick: () => (el.classList.contains('is-playing') ? stop() : play(trick.id)) }, 'Play'),
+      h('button.m-btn.m-tk-again', { title: 'Play it again and again until you stop it', onclick: () => play(trick.id, { loop: true }) }, h('span', { html: icon('loop', 14) }), 'Repeat'),
+      h('button.m-icon-btn.m-danger-hover', { title: 'Delete', 'aria-label': `Delete ${trick.name}`, html: icon('trash', 15), onclick: () => remove(trick) })),
+    h('div.m-tk-tilebar'));
+    return el;
+  }
+
   const SHUFFLE = { id: '__shuffle', name: 'Shuffle', icon: 'loop', idle: true, keyframes: [],
     desc: 'One idle move after another, at random' };
 
@@ -172,14 +204,30 @@ export default function init(ctx) {
     h('div.m-tk-tilebar'));
   }
 
+  // Never replace the tiles under a pressed mouse button (the click that ends a rename would be
+  // lost with its button): that render comes right after the click.
+  let pressed = false;
+  let renderLater = false;
+  window.addEventListener('pointerdown', () => { pressed = true; }, true);
+  for (const type of ['pointerup', 'pointercancel']) {
+    window.addEventListener(type, () => {
+      pressed = false;
+      if (renderLater) { renderLater = false; setTimeout(render, 0); }
+    }, true);
+  }
+
   function render() {
+    if (pressed) { renderLater = true; return; }
+    if (root.contains(document.activeElement) && document.activeElement.matches('.rec-name')) return;   // renaming: after that
     const idles = tricks.filter((t) => t.idle);
     const builtin = tricks.filter((t) => t.builtin !== false && !t.idle);
-    const mine = tricks.filter((t) => t.builtin === false && !t.idle);
+    // recorded movements first, the newest in front
+    const mine = tricks.filter((t) => t.builtin === false && !t.idle)
+      .sort((a, b) => isRec(b) - isRec(a) || (isRec(a) ? String(b.created).localeCompare(String(a.created)) : 0));
     idleHead.hidden = idleGrid.hidden = idles.length === 0;
     idleGrid.replaceChildren(...(idles.length > 1 ? [SHUFFLE] : []).concat(idles).map(idleTile));
     builtinGrid.replaceChildren(...builtin.map(tile));
-    userGrid.replaceChildren(...mine.map(tile));
+    userGrid.replaceChildren(...mine.map((t) => (isRec(t) ? recTile(t) : tile(t))));
     userEmpty.hidden = mine.length > 0;
     if (!builtin.length) builtinGrid.append(h('p.m-muted', {}, 'No tricks loaded from the server.'));
     markSelected();
@@ -193,7 +241,7 @@ export default function init(ctx) {
     root.querySelectorAll('.m-tk-tile').forEach((el) => {
       const t = tricks.find((x) => x.id === el.dataset.id);
       const v = el.querySelector('.m-tk-durv');
-      if (t && v) v.textContent = durationLabel(t);
+      if (t && v && !isRec(t)) v.textContent = durationLabel(t);
     });
   }
 
@@ -203,6 +251,11 @@ export default function init(ctx) {
     endPreview();
     try {
       // previewKeyframes owns ghost visibility and hands it back on stop().
+      const p0 = isRec(trick) ? trick.preview?.[0] : null;
+      if (p0) {
+        stopPreview = ctx.twin?.previewKeyframes?.(trick.preview, [...p0.pose, p0.grip], { exact: true }) || null;
+        return;
+      }
       stopPreview = ctx.twin?.previewKeyframes?.(trick.keyframes || [], livePose(ctx.store.state),
         { loop: !!trick.idle, interp: trick.interp || 'cosine' }) || null;
     } catch (e) { console.warn('preview failed', e); }
@@ -212,7 +265,7 @@ export default function init(ctx) {
   }
 
   // --- play -----------------------------------------------------------------
-  async function play(id) {
+  async function play(id, { loop = false } = {}) {
     const trick = tricks.find((t) => t.id === id);
     if (!trick || busy) return;
     selectedId = id; markSelected();
@@ -223,7 +276,8 @@ export default function init(ctx) {
     try {
       // The server arms a relaxed arm by itself; ensureArmed just keeps the UI in step.
       if (!(await ensureArmed(ctx, `play "${trick.name}"`))) return;
-      await ctx.ws.request({ cmd: 'play', name: trick.id });
+      const r = await ctx.ws.request(loop ? { cmd: 'play', name: trick.id, loop } : { cmd: 'play', name: trick.id });
+      if (r?.note) ctx.ui.toast(r.note, 'warn');
     } catch (err) {
       ctx.ui.toast(`Could not play: ${err?.message || err}`, 'error');
     } finally {
@@ -270,7 +324,6 @@ export default function init(ctx) {
       tricks = tricks.filter((t) => t.id !== trick.id);
       render();
       refresh();
-      ctx.ui.toast(`Deleted "${trick.name}"`, 'info');
     } catch (err) { ctx.ui.toast(`Delete failed: ${err?.message || err}`, 'error'); }
   }
 
@@ -311,9 +364,10 @@ export default function init(ctx) {
         const on = t && el.dataset.id === t.id;
         el.classList.toggle('is-playing', !!on);
         if (on) el.style.setProperty('--prog', `${pct}%`);
+        setPlayLabel(el, !!on);
       });
     } else if (wasPlaying) {
-      root.querySelectorAll('.m-tk-tile.is-playing').forEach((el) => el.classList.remove('is-playing'));
+      root.querySelectorAll('.m-tk-tile.is-playing').forEach((el) => { el.classList.remove('is-playing'); setPlayLabel(el, false); });
     }
     wasPlaying = !!p;
     if (s.speed_pct !== lastSpeed) { lastSpeed = s.speed_pct; refreshDurations(); }
@@ -332,7 +386,7 @@ export default function init(ctx) {
     progFill.style.width = '0%';
     progName.textContent = '';
     root.querySelectorAll('.m-tk-tile.is-playing, .m-tk-tile.is-idling')
-      .forEach((el) => el.classList.remove('is-playing', 'is-idling'));
+      .forEach((el) => { el.classList.remove('is-playing', 'is-idling'); setPlayLabel(el, false); });
   });
 
   // A fresh hello (e.g. after a reconnect) carries the current tricks list.
@@ -341,7 +395,8 @@ export default function init(ctx) {
   });
 
   ctx.store.on('event', (ev) => {
-    if (ev.kind === 'saved') refresh();
+    if (ev.kind !== 'saved') return;
+    if (Array.isArray(ev.data?.tricks)) { tricks = ev.data.tricks; render(); } else refresh();
   });
 
   // Shared API for gamepad (A = play selected) and teach (refresh after save).
@@ -349,6 +404,7 @@ export default function init(ctx) {
     list: () => tricks.slice(),
     play,
     stop,
+    remove: (id) => { const t = tricks.find((x) => x.id === id); if (t) remove(t); },
     refresh,
     playSelected: () => play(selectedId || tricks[0]?.id),
     get selected() { return selectedId; },
