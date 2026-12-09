@@ -13,6 +13,7 @@
 
 import { leaderOf, hasLeader, isTeleop, teleopLabel, toggleTeleop } from './leader.js';
 import { followerAbsent, boardsOf, boardNeedsAttention, isVirtual } from './arms.js';
+import { PROGRAM_TEXT, disconnectProgram, followerGone, programDrives } from './program.js';
 
 const TABS = ['drive', 'tricks', 'teach', 'calibrate', 'motors', 'maths'];
 const TAB_KEY = 'armlab.tab';
@@ -23,7 +24,7 @@ const PICK_HINT_KEY = 'armlab.pickHint';
 const STATE_LABEL = {
   RELAXED: 'Relaxed', HOLDING: 'Holding', MOVING: 'Moving', PLAYING: 'Playing',
   TEACH: 'Teach', TELEOP: 'Teleop', CALIBRATING: 'Calibrating', FAULT: 'Fault', DISCONNECTED: 'No arm',
-  CONNECTING: 'Connecting', NEEDS_SETUP: 'Needs setup', MOTOR_SETUP: 'Motor setup', ABSENT: 'No follower',
+  CONNECTING: 'Connecting', NEEDS_SETUP: 'Needs setup', MOTOR_SETUP: 'Motor setup', ABSENT: 'No follower', PROGRAM: 'Program',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -171,6 +172,13 @@ export function createUI(ctx) {
       if (go) selectTab(go);
     });
     mount[t].prepend(el);
+    const prog = document.createElement('div');
+    prog.className = 'absent-empty program-empty';
+    prog.innerHTML = `<svg class="ic"><use href="#i-plug"/></svg><div><b>A program is driving the arm</b>`
+      + `<span>These controls are back when it closes its port.</span></div>`
+      + `<div class="absent-empty-actions"><button class="btn btn-small">Disconnect program</button></div>`;
+    prog.querySelector('button').addEventListener('click', () => disconnectProgram(ctx));
+    mount[t].prepend(prog);
   }
 
   // ---------------- show layout ----------------
@@ -217,6 +225,9 @@ export function createUI(ctx) {
     void flash.offsetWidth; // restart the CSS animation
     flash.classList.add('go');
     ctx.sound?.bonk();
+    const driven = (lastState?.arms || []).filter((a) => a.program).map((a) => a.pair);
+    if (driven.includes(ctx.pair)) toast('FREEZE does not stop your program. Use Disconnect program.', 'info', { key: 'program' });
+    else if (driven.length) toast(`FREEZE does not stop the program on arm ${driven[0]}. Select that arm, then Disconnect program.`, 'info', { key: 'program' });
   }
   $('freezeBtn').addEventListener('click', () => {
     ctx.keys?.stopAllJog?.();
@@ -302,6 +313,7 @@ export function createUI(ctx) {
   function armStatus(a, boards) {
     if (!a.present) return ['off', boards > 0 ? 'No follower' : 'Not plugged in'];
     if (a.rec) return ['rec', a.rec === 'recording' ? 'Recording' : 'Ready to record'];
+    if (a.program) return ['busy', 'Program driving'];
     if (a.teleop) return ['busy', 'Leader driving'];
     if (a.idle) return ['busy', 'Idling'];
     if (a.playing) return ['busy', 'Playing'];
@@ -495,7 +507,9 @@ export function createUI(ctx) {
     const who = `Follower${pairTag()}`;   // "Follower B" when there are two arms
     let mode; let label = sim && !virt ? `${who} (sim)` : who; let sub;
     const fGuess = s === 'FAULT' && guessedBoard(st, 'follower');
-    if (s === 'ABSENT') { mode = 'absent'; label = who; sub = 'not plugged in'; }
+    const prog = programDrives(st);
+    if (prog) { mode = 'sim'; sub = 'program driving'; }
+    else if (s === 'ABSENT') { mode = 'absent'; label = who; sub = 'not plugged in'; }
     else if (fGuess) { mode = 'absent'; label = `${who}?`; sub = 'no motor power'; }
     else if (s === 'FAULT' || s === 'DISCONNECTED') { mode = 'fault'; label = `${who} fault`; sub = 'click for details'; }
     else if (s === 'NEEDS_SETUP' || s === 'MOTOR_SETUP') { mode = 'setup'; sub = s === 'NEEDS_SETUP' ? 'motors need numbering' : 'motor setup'; }
@@ -504,15 +518,17 @@ export function createUI(ctx) {
     conn.classList.toggle('is-virtual', virt);
     $('connLabel').textContent = label;
     $('connPort').textContent = sub;
-    conn.title = s === 'ABSENT' ? 'No follower arm plugged in. It is found by itself when you plug it in. Click for the Arms list.'
+    conn.title = prog ? `${PROGRAM_TEXT} Click for the Arms list.`
+      : s === 'ABSENT' ? 'No follower arm plugged in. It is found by itself when you plug it in. Click for the Arms list.'
       : fGuess ? 'A board is plugged in but no motor answers: switch on the arm’s motor power. Click for the Arms list.'
       : virt ? 'Virtual follower. Click to use the real one.'
       : `Follower arm${st?.port ? ` ${st.port}` : ''}. Click for the Arms list.`;
-    const absent = s === 'ABSENT';
+    const absent = s === 'ABSENT' && !prog;
+    document.body.classList.toggle('program-drives', prog);
     document.body.classList.toggle('follower-absent', absent);
     $('absentNote').hidden = !absent;
-    armBtn.disabled = absent || !ctx.ws?.connected;
-    relaxBtn.disabled = absent;
+    armBtn.disabled = absent || prog || !ctx.ws?.connected;
+    relaxBtn.disabled = absent || prog;
     ctx.twin?.setFollowerDim?.(absent);
     // A board that needs a role decision (two followers, or no motor answered): amber edge.
     const attn = boardsOf(st).some(boardNeedsAttention);
@@ -536,7 +552,7 @@ export function createUI(ctx) {
   function render(st) {
     lastState = st;
     const cfg = ctx.config || {};
-    setStatePill(st.state || 'DISCONNECTED');
+    setStatePill(programDrives(st) ? 'PROGRAM' : st.state || 'DISCONNECTED');
     renderArmTabs(st);
     renderFollower(st);
 
@@ -547,7 +563,7 @@ export function createUI(ctx) {
     }
 
     // hottest servo (plain number, no warning colours) / worst load chips
-    const js = st.state === 'ABSENT' ? [] : (st.joints || []);   // no follower: no stale readings
+    const js = followerGone(st) ? [] : (st.joints || []);   // no follower: no stale readings
     let tMax = null; let lMax = null; let tJ = 0; let lJ = 0;
     js.forEach((j, i) => {
       if (j.temp != null && (tMax == null || j.temp > tMax)) { tMax = j.temp; tJ = i; }
@@ -563,7 +579,7 @@ export function createUI(ctx) {
     lc.title = lMax == null ? 'Highest load' : `Highest load: ${cfg.joints?.[lJ]?.nick || `joint ${lJ + 1}`}`;
 
     // ARM button reflects torque
-    const armed = !!st.torque && !st.motion_block;      // blocked: it waits for this very button
+    const armed = !!st.torque && !st.motion_block && !programDrives(st);      // blocked: it waits for this very button
     armBtn.classList.toggle('armed', armed);
     $('armLabel').textContent = armed ? 'ARMED' : 'ARM';
     armBtn.querySelector('use').setAttribute('href', armed ? '#i-check' : '#i-power');

@@ -251,6 +251,24 @@ class SimBus:
         stored). goal None: wherever it is."""
         return dict(self._use[sid])
 
+    def _track(self, sid: int, dt: float) -> float:
+        """Move a powered joint towards its goal; returns its velocity (steps/s)."""
+        use = self._use[sid]
+        spd = min(use["speed"] or FAST_STEPS_PER_S,
+                  self.speed_override.get(sid, FAST_STEPS_PER_S))
+        cur = self._present(sid)
+        if use["goal"] is None:
+            use["goal"] = cur
+        d = use["goal"] - cur
+        stepmax = spd * dt
+        move = max(-stepmax, min(stepmax, d))
+        self._enc[sid] = (self._enc[sid] + move) % 4096
+        return move / dt
+
+    def _limp(self, sid: int, dt: float) -> float:
+        """A joint without power stays where it is (ProgramBus lets it sink); returns its velocity."""
+        return 0.0
+
     def step(self, dt: float) -> None:
         if dt > 0:
             self._t += dt
@@ -266,17 +284,7 @@ class SimBus:
             torque = self.mem[sid][TORQUE_ADDR]
             v = 0.0
             if torque == 1 and dt > 0:
-                use = self._use[sid]
-                spd = min(use["speed"] or FAST_STEPS_PER_S,
-                          self.speed_override.get(sid, FAST_STEPS_PER_S))
-                cur = self._present(sid)
-                if use["goal"] is None:
-                    use["goal"] = cur
-                d = use["goal"] - cur
-                stepmax = spd * dt
-                move = max(-stepmax, min(stepmax, d))
-                self._enc[sid] = (self._enc[sid] + move) % 4096
-                v = move / dt
+                v = self._track(sid, dt)
             elif torque != 1 and dt > 0 and sid in self._hand:
                 d = self._hand[sid] - self._present(sid)    # inside 0..4095: never over the wrap
                 stepmax = HAND_STEPS_PER_S * dt
@@ -288,6 +296,8 @@ class SimBus:
             elif (self.drift and not self.drift_hold and dt > 0
                   and self._drift_t >= self._drift_pause.get(sid, -1.0)):
                 v = self._drift_step(sid, dt)
+            elif torque != 1 and dt > 0:
+                v = self._limp(sid, dt)
             w = self._wiggle.get(sid)
             if w is not None and dt > 0:
                 t0, base, amp, secs = w

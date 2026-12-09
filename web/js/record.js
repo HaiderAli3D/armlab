@@ -8,6 +8,7 @@
 
 import { h, icon } from './icons.js';
 import { isTeleop, leaderLive, toggleTeleop } from './leader.js';
+import { PROGRAM_TEXT, programDrives } from './program.js';
 
 /** 12.34 -> "0:12.3" */
 export function clock(secs) {
@@ -82,6 +83,7 @@ export default function init(ctx) {
   /** Why Record can't start now (null: it can). */
   function blocked(st) {
     if (!ctx.ws.connected || !st) return 'Not connected to the server';
+    if (programDrives(st)) return PROGRAM_TEXT;
     if (st.state === 'ABSENT') return 'Plug in the follower arm, or click Follower at the top and choose Virtual';
     if (st.state === 'FAULT' || st.state === 'DISCONNECTED') return 'The arm is not connected';
     if (st.state === 'NEEDS_SETUP' || st.state === 'MOTOR_SETUP') return 'Finish the motor setup first';

@@ -46,7 +46,7 @@ This is the single source of truth all ArmLab modules code against. If you need 
  "teleop":null, "leader":{...see "Leader arm"...}}
 ```
   - `pos`/`target` in user units; `load` in % (signed; the servo's PWM duty, not a torque); `current_ma` signed motor current; `vel` in deg/s (gripper: %/s), same sign as `pos`, null while the servo is silent; `warn` one of null|"load"|"range"|"comm" ("comm": the servo stopped answering; its `raw`/`pos` are null; a servo silent ~0.3 s faults the arm); `playing` = `{"name":..., "progress":0..1}` or null; `alerts` = list of short strings for the most recent safety stops (load, only when `load_autofreeze` is on). `temp` is informational only: there is no over-temperature handling (the servo firmware has its own ~70 C cutoff). `rearm_preview` is always null now (kept for compatibility). Extra fields: `damping`, `rearming` (a joint is being eased back into its range, invariant 2), `fault`.
-- `{"type":"event","kind":"freeze|relax|armed|fault|trick_done|limit|alarm|cal_step|saved|teleop|leader","msg":"...", "data":{...}}` (`teleop`/`leader`: see "Leader arm"; `cal_step` and `saved` from the wizard carry `data.arm`).
+- `{"type":"event","kind":"freeze|relax|armed|fault|trick_done|limit|alarm|cal_step|saved|teleop|leader|board|program","msg":"...", "data":{...}}` (`teleop`/`leader`: see "Leader arm"; `cal_step` and `saved` from the wizard carry `data.arm`).
 - `{"type":"reply","req":<id>,"ok":bool,"data":{...},"error":"..."}` for commands that carry `"req"`.
 
 ### Client -> server (`"req"` optional integer for a reply)
@@ -73,7 +73,7 @@ This is the single source of truth all ArmLab modules code against. If you need 
 Optional top-level fields (added for the leader): `"interp": "cosine" | "linear"` (default `"cosine"`) and `"source": "leader" | "teach" | null` (default null). `validate_trick` always outputs both keys (`interp` normalised, an unknown `interp` value -> ValueError; an unknown `source` -> null). `MAX_KEYFRAMES` is 3000. A recorded movement has `"kind": "recording"` and no keyframes: see "Recorded movements".
 
 ## Safety invariants (must hold; reviewers check these)
-1. Torque_Enable is only ever written 0, 1 or 2. Never 128.
+1. Torque_Enable is only ever written 0, 1 or 2. Never 128. (1, 3 and 6 do not apply to the packets of a program that has a virtual follower: `ProgramBus.wire_packet`, see "Programs".)
 2. Before torque is enabled, Goal_Position is written = present position clamped to the soft range, in one packet with the re-arm Goal_Speed/Acceleration (rearm_speed_dps, default 60 deg/s). Joints outside the soft range are eased back in at that speed; arming does not ask for confirmation. This is per joint: each one gets normal speed and acceleration once its measured position is within `REARM_SETTLE_TICKS` (40) of its soft range (a joint that was in range: at once), never by time, so a joint that was blocked does not swing in at full speed when it comes free. It takes commands meanwhile, but its commanded position stays within `EASE_LEAD_TICKS` (150, 13 deg) of it, and when the move ends (Freeze, key released, leader stopped, a trick started) it only finishes coming into its range: nothing of the old move is left over. A `set_target` destination is kept (and shown as `target`) and reached at the normal rate afterwards. A trick or pose lets the joints come in first, at most `PLAY_WAIT_S` (3 s) after arming: it must never start by surprise later on.
 3. Every goal sent is clamped to the soft range in raw ticks.
 4. Jog watchdog: no jog message for > heartbeat_timeout_s while jogging -> the jog stops and the arm holds, quietly (no alert, no event). Tricks keep playing without a heartbeat.
@@ -457,7 +457,7 @@ If not all of ids 1..6 answer a normal ping, connect runs a dedicated duplicate 
 
 In the normal app (not `--sim`) the follower and / or leader of a pair can be a **virtual arm**: a `SimBus` attached in the place of a real board, chosen with Real | Virtual in the Arms popover.
 
-- A virtual arm is an entry of `ArmLab.boards` with `virtual: True`, port `VIRTUAL-FOLLOWER-A` etc. and no USB serial, so its key is `PORT:...` and nothing about it is ever saved. It is made new each time it is chosen, never leaves by itself, and is gone after a restart. "Virtual" is read from the attached board (`_is_virtual(role, pair)`), never from `bus.is_sim`.
+- A virtual arm is an entry of `ArmLab.boards` with `virtual: True`, port `ARMLAB` / `ARMLAB-B` (follower) or `VIRTUAL-LEADER-A` / `-B`, and no USB serial, so its key is `PORT:...`. Nothing about it is saved, except the calibration a program gave a follower (see "Programs"). It is made new each time it is chosen, never leaves by itself, and is gone after a restart. "Virtual" is read from the attached board (`_is_virtual(role, pair)`), never from `bus.is_sim`.
 - `{"cmd":"virtual_arm","arm":"follower"|"leader","on":bool}` (pair: the client's, or `"pair"`) -> `{"boards":[...]}`. It does not hold up the client's later messages (FREEZE). Refused with `--sim`, with the leader turned off, during a wizard / motor setup / restore, while that arm is connecting, and, for `on`, while the real follower's motors are on ("Relax the follower first"; checked on the controller thread, in `Arm.detach(only_if_limp=True)`).
 - Choosing Virtual sets the real board **aside** (and any other unattached board of that role that is plugged in): listed, never opened. It is used again after `on: false`, `set_board_role`, a re-plug, or when another real board has replaced that virtual arm.
 - **Takeover:** a real board with a known role treats a place held by a virtual arm as free. The virtual arm is removed, and teleop, tricks and idling end with it. A board whose role is only a guess never replaces one. The `board` event then says "...plugged in: it replaces the virtual one".
@@ -466,6 +466,37 @@ In the normal app (not `--sim`) the follower and / or leader of a pair can be a 
 - `{"cmd":"virtual_leader_pose","pose":[6]}` (leader user units, null = leave that joint) moves a virtual leader at 90 deg/s (`SimBus.move_by_hand`), within its limits. It has no drift. Nothing is written to a register, so L1 holds; a real leader refuses it.
 - Refused for a virtual arm: `cal_begin`, `cal_revert`, `cal_export`, `motors_scan`, `motors_setup_begin`, `motors_fix_baud`, File > Back up / Restore calibration, `swap_arms`, `set_board_role` on the virtual board. Closing never asks about one.
 - Frames: `state` and `hello` gain `"virtual": bool` (the follower); `state` gains `"motion_block": str|null`; `boards[i]` gains `"virtual"` and `"aside"` (bool), and `how` can be `"virtual"` or `"aside"`. `sim` is still the `--sim` flag; `leader.sim` is true for any simulated leader.
+
+## Programs
+
+Another Python program on this computer can drive a **virtual follower** as if it were a real arm on a serial port. Not with `--sim`. A real arm can never be reached this way.
+
+### Ownership
+- The arm has one owner: ArmLab, or the program whose port is open. `ArmLab.program_open` (under `_poll_lock`) detaches the `Arm` controller, which is then ABSENT and has no bus. The board stays attached. So nothing that is still queued in the controller meets the program's motors, and nothing of the program meets a bus the controller gets later.
+- `PairState.program_bus` is the `ProgramBus` while a program has it. After the port is closed the arm keeps moving to its last goal; after `PROGRAM_BACK_S` (2 s), once it stands still (at most `PROGRAM_MOVING_S`), `_take_back` repairs the motors (`ProgramBus.end_program`: IDs, baud, mode, Lock, limits that are not usable, a half-powered arm; the pose stays) and attaches the controller. Opening the port again before that keeps the program's registers.
+- A program starts with the registers of freshly powered motors (speed, acceleration, torque limit), with the pose and torque the arm had.
+- While a program has the arm, motion commands fail with `PROGRAM_DRIVES` (`Arm.absent_why`), and FREEZE, relax, jog and recheck do nothing to it. `POST /api/update` is refused while one is connected.
+- A real follower that would replace a virtual one that a program has is set **aside** instead (listed, never opened), so the program can open its port. Without a program the takeover rule of "Virtual arms" is unchanged.
+- Calibration (registers 9, 11, 31): a new virtual follower gets what is in `calibration/virtual/follower_a.json` (LeRobot's format), else that of the real follower it was chosen instead of, else the simulator's. The file is written when a program has finished, if every joint has a usable range.
+
+### Frames and commands
+- `state` and `hello` gain `"program": {"port":"ARMLAB","driving":bool,"connected":bool,"allowed":bool} | null` (null: the follower is not virtual). `driving`: a program has the arm; `connected`: its port is open now. While driving, `state` is `"ABSENT"`, but `joints` and `torque` are read from the motors. `arms[i]` gains `"program": bool` and has `present: true` and its joints. `hello` gains `"port_wheel"`: the path of the armlab_port wheel.
+- `{"cmd":"program_disconnect"}`: cuts the program off at once, gives ArmLab the arm, and refuses programs (`allowed: false`) until `{"cmd":"program_allow"}` or until Virtual is chosen again.
+- Event `program`, data `{"driving": bool}`.
+
+### The port (`server/virtual_port.py` <-> `armlab_port/_serial.py`)
+- TCP on 127.0.0.1 only, any free port. `~/.armlab/port.json` (`ARMLAB_PORT_FILE`): `{"tcp", "secret", "ports": ["ARMLAB"], "paused": []}`, removed at shutdown by the ArmLab that wrote it and checked every second (a write fails while a program reads the file; another running ArmLab that offers an arm keeps it). Ports in `paused` refuse programs (`allowed: false`) but stay listed: otherwise a program that looks for an arm by USB ID would find a real one instead, right after the user stopped it.
+- The program first sends one line, `ARMLAB-PORT/1 <secret> LIST` or `ARMLAB-PORT/1 <secret> OPEN <port name> <baud>`, at most 200 bytes within 1 s. The answer is `OK [names]` or `NO <reason>`, with a newline. Anything else is closed without an answer, from the first wrong byte on.
+- After `OPEN`: to ArmLab frames `"D" <length, 2 bytes big endian> <bytes>` or `"B" 0x0004 <baud, 4 bytes>`; to the program the motors' bytes as they are. A closed connection is an unplugged cable. A program that closes sends everything first and waits until ArmLab hangs up; by then the port is free again.
+- Both ends keep to the speed of the line: `write()` in the program takes as long as on a real port, so it does not run seconds ahead of the arm, and the server also gives up the processor at least half of the time (`Pace`), so a program that floods the port does not hold up a real arm in the same process. Replies that a program does not read are dropped when 64 KB are waiting. Measured on a slow Intel Mac: a program that writes 2000 packets/s without a pause is now and then up to 0.35 s ahead; a request and its reply take 0.3 ms.
+
+### `server/program_bus.py`: `class ProgramBus(SimBus)`
+- `wire_packet(session, body)` answers PING (also broadcast), READ, WRITE, REG_WRITE, ACTION, SYNC_READ and SYNC_WRITE. `bus.session` is the only gate and is checked under `bus.lock` for every packet: ending a session means setting it to None under the lock, then closing the socket.
+- `bus.lock` covers register access only. Never hold it while sending, sleeping, waiting for an `Arm` command or taking `Arm._lock`.
+- Only here, as on a real arm: Torque_Enable 128, goals outside the soft range (the limit registers still count), EEPROM values while Lock is 1.
+- An acknowledged write is acted on before the next packet. Motion packets without a reply follow the 1 ms rule of `SimBus`; packets without motion registers do not count there.
+- A goal written while the torque is off counts when it comes on, however long that takes; without one the joint stays put. Not measured on a real motor.
+- While a program has the arm, Acceleration shapes the motion (100 steps/s^2 per unit), the gripper has its measured speed, and limp joints 2-4 (torque 0) sink to the rest pose. Operating modes other than 0 keep still.
 
 ## Pairs (two leaders + two followers)
 

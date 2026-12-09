@@ -8,6 +8,7 @@
 
 import { h, applyJointVars, icon, trickIcon, esc } from './icons.js';
 import { clock, jointLines, nameField } from './record.js';
+import { PROGRAM_TEXT, programDrives } from './program.js';
 
 // ---------------------------------------------------------------------------
 // Shared helpers
@@ -35,6 +36,10 @@ let armInFlight = null;   // { pair, promise }: the arm request in flight and th
  * command (play, pose, set_target...) never lands on the arm the user switched to.
  */
 export function ensureArmed(ctx, why = 'do that') {
+  if (programDrives(ctx.store.state)) {          // before `torque`: that is the program's
+    ctx.ui.toast(PROGRAM_TEXT, 'info', { key: 'program' });
+    return Promise.resolve(false);
+  }
   if (ctx.store.state?.torque) return Promise.resolve(true);
   // No follower plugged in: nothing to arm. Stay quiet; the stage and panels already say so.
   if (ctx.store.state?.state === 'ABSENT') return Promise.resolve(false);

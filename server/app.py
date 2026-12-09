@@ -41,14 +41,18 @@ from server import calibration as calib
 from server import motor_setup as ms
 from server import tricks as tr
 from server import updater as upd
-from server.arm import SETUP_STATES, Arm, ArmError, awake_clock
+from server.arm import PLUG_FOLLOWER, SETUP_STATES, Arm, ArmError, awake_clock
+from server.feetech import decode_sm, encode_sm
 from server.leader import Leader
 from server import ports as portsel
 from server.paths import DATA_DIR, RESOURCE_DIR
 from server.ports import AbsentBus
+from server.program_bus import ProgramBus, seed_from, usable
+from server.virtual_port import NAMES as PORT_NAMES, Refused, VirtualPort, program_joints
 
 CONFIG_PATH = DATA_DIR / "config.json"
 WEB_DIR = RESOURCE_DIR / "web"
+PORT_WHEEL = next((f"/port/{p.name}" for p in (WEB_DIR / "port").glob("*.whl")), None)   # armlab_port
 TRICKS_DIR = RESOURCE_DIR / "tricks"             # builtin.json
 USER_TRICKS_DIR = DATA_DIR / "tricks" / "user"
 CAL_DIR = DATA_DIR / "calibration"
@@ -74,6 +78,9 @@ VIRTUAL_NO_CAL = "A virtual arm needs no calibration or motor setup"
 # A real follower took the place of a virtual one: a key, stick or drag meant for the virtual arm
 # may still be held, so only a click on ARM lets it move (Arm.motion_block).
 CLICK_ARM = "Real arm connected. Click ARM to use it."
+PROGRAM_DRIVES = "A program is driving this arm. Disconnect it first (click Follower at the top)."
+PROGRAM_BACK_S = 2.0     # after a program closed the port, ArmLab waits this long (it may reopen it)
+PROGRAM_MOVING_S = 15.0  # ...and at most this long for the arm to finish its last move
 ROLE_NAME = {"follower": "Follower", "leader": "Leader"}
 # Pairs (PROTOCOL.md "Pairs"): up to two leader -> follower pairs run side by side. Every
 # per-pair attribute of ArmLab (arm, leader, calibration, wizard, motor setup...) lives in a
@@ -86,7 +93,7 @@ SHARED_CMDS = {"set_board_role", "sim_usb", "save_trick", "delete_trick", "renam
                "recheck_arms", "idle_auto"}
 # Handled beside the others of their socket: they can take long (a watcher pass, a leader without
 # power, a slow disk), and FREEZE comes on that same socket and must never wait.
-SLOW_CMDS = {"virtual_arm", "save_trick", "delete_trick", "rename_trick"}
+SLOW_CMDS = {"virtual_arm", "program_disconnect", "save_trick", "delete_trick", "rename_trick"}
 # still accepted while ArmLab is closing (a jog only when it stops one)
 CLOSING_CMDS = {"freeze", "stop", "teleop_stop", "rec_stop"}
 CLOSING = "ArmLab is closing"
@@ -281,6 +288,11 @@ class PairState:
         self.saving: asyncio.Task | None = None
         self.save_retry_at = 0.0
         self.save_failed = False             # the oldest take could not be written (said once)
+        # Programs (PROTOCOL.md "Programs"). program_bus: the virtual follower while a program has
+        # it, also shortly after it closed the port; the Arm controller is ABSENT meanwhile.
+        self.program_bus: ProgramBus | None = None
+        self.programs_ok = True              # False after "Disconnect program"
+        self.real_cal: dict | None = None    # of the real follower a virtual one stands in for
 
 
 PAIR_ATTRS = ("arm", "port", "leader", "follower_info", "leader_info", "leader_calibration",
@@ -379,6 +391,7 @@ class ArmLab:
         self._sim_bus: dict[str, object] = {}
         self._slow_cmds: set[asyncio.Task] = set()   # commands that do not hold up their socket
         self._virtual_bus: dict[str, object] = {}    # board key -> SimBus ("Virtual arms")
+        self.vport: VirtualPort | None = None        # build_lab: not in the simulator
         if list_ports is None and sim:
             list_ports = self._sim_list_ports
         self._list_ports = list_ports          # None: no watcher (tests with hand-made buses)
@@ -417,6 +430,12 @@ class ArmLab:
                     asyncio.create_task(self._refresh_calibration())
                 if self.leader is not None:
                     asyncio.create_task(self._refresh_leader_calibration())
+        if self.vport is not None:
+            try:
+                self.vport.start(self.loop)
+            except OSError as e:
+                print(f"[armlab] programs cannot use the virtual arm: {e}")
+                self.vport = None
         self._bcast = asyncio.create_task(self._broadcast_loop())
         if self._list_ports is not None:
             self._watch_task = asyncio.create_task(self._watch_loop())
@@ -425,6 +444,11 @@ class ArmLab:
             threading.Timer(1.0, lambda: webbrowser.open(url)).start()
 
     async def shutdown(self):
+        if self.vport is not None:
+            self.vport.stop()
+            for pid, p in self.pairs.items():
+                if p.program_bus is not None:
+                    self._save_virtual_cal(pid, p.program_bus)
         for t in (self._bcast, self._watch_task):
             if t:
                 t.cancel()
@@ -814,14 +838,16 @@ class ArmLab:
         view and the user clicks the one to control (PROTOCOL.md "Pairs")."""
         out = []
         for pid, p in self.pairs.items():
-            snap = (snaps or {}).get(pid) or p.arm.snapshot()
+            snap = (snaps or {}).get(pid) or self._snap(pid)
             state = snap.get("state")
+            here = state != "ABSENT" or p.program_bus is not None
             ld = p.leader
             lsnap = ld.snapshot() if ld is not None else None
             out.append({
-                "pair": pid, "state": state, "present": state != "ABSENT",
+                "pair": pid, "state": state, "present": here,
                 "torque": bool(snap.get("torque")),
-                "joints": [j.get("pos") for j in snap.get("joints", [])] if state != "ABSENT" else None,
+                "joints": [j.get("pos") for j in snap.get("joints", [])] if here else None,
+                "program": p.program_bus is not None,
                 "leader": {"state": lsnap.get("state"),
                            "joints": [j.get("pos") for j in lsnap.get("joints", [])]} if lsnap else None,
                 "teleop": state == "TELEOP",
@@ -831,12 +857,34 @@ class ArmLab:
         return out
 
     # ---- frames
+    def _snap(self, pid: str) -> dict:
+        """The follower's state. While a program has it, the controller is ABSENT and the joints
+        come from the virtual motors."""
+        p = self.pairs[pid]
+        snap, bus = p.arm.snapshot(), p.program_bus
+        if bus is not None:
+            slots = bus.observe()
+            snap["joints"] = program_joints(p.arm, slots)
+            snap["torque"] = any(s["torque"] == 1 for s in slots)
+        return snap
+
+    def program_frame(self) -> dict | None:
+        """None: programs cannot use this pair's follower (it is real, or not there)."""
+        if self.vport is None or not self._is_virtual("follower"):
+            return None
+        pid = _CUR_PAIR.get()
+        p = self.pairs[pid]
+        return {"port": PORT_NAMES[pid], "driving": p.program_bus is not None,
+                "connected": p.program_bus is not None and p.program_bus.session is not None,
+                "allowed": p.programs_ok}
+
     def hello(self) -> dict:
         ld = self.leader
         linfo = self.leader_info or {}
         return {"type": "hello", "version": self.updater.version, "config": self.cfg, "tricks": self.tricks,
                 "calibration": self.calibration, "sim": self.sim, "port": self.port,
-                "virtual": self._is_virtual("follower"),
+                "virtual": self._is_virtual("follower"), "program": self.program_frame(),
+                "port_wheel": PORT_WHEEL,
                 "follower": {"port": self.port, "usb_serial": self.follower_info.get("usb_serial")},
                 "leader": {"port": ld.port if ld else None,
                            "usb_serial": linfo.get("usb_serial") if ld else None,
@@ -880,7 +928,8 @@ class ArmLab:
 
     def state_frame(self, snap: dict | None = None) -> dict:
         """The `state` frame of the current pair (same shape as with a single pair)."""
-        snap = self.arm.snapshot() if snap is None else snap
+        snap = self._snap(_CUR_PAIR.get()) if snap is None else snap
+        snap["program"] = self.program_frame()
         snap["sim"] = self.sim
         snap["virtual"] = self._is_virtual("follower")
         snap["motion_block"] = self.arm.motion_block if snap.get("state") != "ABSENT" else None
@@ -915,7 +964,7 @@ class ArmLab:
     def broadcast_once(self) -> None:
         # Snapshots first, events after: every event behind a snapshot's state is then already
         # drained when the idle logic looks at that state.
-        snaps = {pid: p.arm.snapshot() for pid, p in self.pairs.items()}
+        snaps = {pid: self._snap(pid) for pid in self.pairs}
         now, awake = time.monotonic(), awake_clock()
         if self._last_bcast is not None and awake - self._last_bcast > 2.0:
             for p in self.pairs.values():    # the laptop slept: auto-idle waits its delay again
@@ -1528,7 +1577,9 @@ class ArmLab:
             if pr["id"] != "A" and not pr["boards"]:
                 continue
             tag = "" if pr["id"] == "A" else f" {pr['id']}"
-            parts.append(f"Follower{tag}: {word(pr['follower'])} · Leader{tag}: {word(pr['leader'])}")
+            has = self.pairs[pr["id"]].program_bus is not None
+            follower = "driven by a program" if has else word(pr["follower"])
+            parts.append(f"Follower{tag}: {follower} · Leader{tag}: {word(pr['leader'])}")
         return {"follower": f, "leader": ls, "summary": " · ".join(parts)}
 
     async def _recheck_pair(self):
@@ -1735,6 +1786,8 @@ class ArmLab:
                                     self._board_serial(role))
             real["volt"] = self._board_volt(real)
             if role == "follower":
+                self.pairs[pid].real_cal = {
+                    c["id"]: (c["min"], c["max"], encode_sm(c["offset"], 11)) for c in self.calibration}
                 await self._call(self.arm.detach, False, True)     # ArmError while it holds
                 self.idle = None
             await self._detach(real, relax=False)
@@ -1744,17 +1797,21 @@ class ArmLab:
             if b["present"] and not b["attached"] and not b["aside"] and (b is real
                                                                          or b["claim"] == role):
                 b["aside"] = (role, pid)
-        port = f"VIRTUAL-{role.upper()}-{pid}"
+        port = PORT_NAMES[pid] if role == "follower" else f"VIRTUAL-LEADER-{pid}"
         b = self._new_board(f"PORT:{port}", port, None, how="virtual", claim=role)
         b["virtual"] = b["announced"] = True
         self.boards[b["key"]] = b
+        if role == "follower":
+            self.pairs[pid].programs_ok = True
         await self._attach(b, role, fallback=False, pid=pid)
+        self._offer_ports()
 
     async def _drop_virtual(self, role: str, pid: str) -> None:
         """Remove the virtual arm. Whatever it was doing ends with it."""
         b = self._attached(role, pid)
         with self._as(pid):
             if role == "follower":
+                self._end_program(pid)
                 self.idle = None
                 self.last_active = time.monotonic()
             await self._detach(b, relax=True)
@@ -1763,6 +1820,7 @@ class ArmLab:
         self.boards.pop(b["key"], None)
         self._virtual_bus.pop(b["key"], None)
         self.pairs[pid].was_virtual.add(role)
+        self._offer_ports()
 
     def _end_aside(self, role: str, pid: str) -> None:
         for b in self.boards.values():
@@ -1779,6 +1837,155 @@ class ArmLab:
         if not self._is_virtual("leader"):
             raise ArmError("Only a virtual leader can be moved from here")
         await self._call(self.leader.move_virtual, pose)
+
+    # ---- programs (PROTOCOL.md "Programs"): somebody else's Python code drives a virtual follower
+    # through virtual_port.py. The arm has one owner at a time. While a program has it, the Arm
+    # controller has no bus at all (ABSENT), so nothing it still has to do can meet the program's
+    # motors, and nothing of the program can ever meet a bus that the controller gets instead.
+    def _offer_ports(self) -> None:
+        if self.vport is not None:
+            here = [pid for pid in PAIRS if self._is_virtual("follower", pid)]
+            self.vport.offer([PORT_NAMES[pid] for pid in here],
+                             [PORT_NAMES[pid] for pid in here if not self.pairs[pid].programs_ok])
+
+    def _virtual_cal_path(self, pid: str) -> Path:
+        return CAL_DIR / "virtual" / f"follower_{pid.lower()}.json"
+
+    def _virtual_seed(self, pid: str) -> dict | None:
+        """The calibration a new virtual follower gets: what it had last time, else that of the real
+        arm it stands in for, else the simulator's (None)."""
+        try:
+            cal = {c["id"]: (int(c["range_min"]), int(c["range_max"]),
+                             encode_sm(c["homing_offset"], 11))
+                   for c in json.loads(self._virtual_cal_path(pid).read_text("utf-8")).values()}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            cal = None
+        for c in (cal, self.pairs[pid].real_cal):
+            if c and sorted(c) == [1, 2, 3, 4, 5, 6] and usable(c):
+                return seed_from(c)
+        return None
+
+    def _save_virtual_cal(self, pid: str, bus: ProgramBus) -> None:
+        """Like a real arm, a virtual one keeps the calibration a program gave it."""
+        cal = bus.calibration()
+        if not usable(cal):
+            return
+        rows = [{"id": s, "name": calib.NAMES[s - 1], "homing_offset": decode_sm(off, 11),
+                 "range_min": mn, "range_max": mx} for s, (mn, mx, off) in cal.items()]
+        try:
+            calib.export_lerobot(rows, self._virtual_cal_path(pid))
+        except OSError as e:
+            print(f"[armlab] could not save the virtual arm's calibration: {e}")
+
+    async def program_open(self, pid: str, link) -> ProgramBus:
+        """A program opens the port: it gets the arm, or Refused."""
+        if self._poll_lock is None:
+            self._poll_lock = asyncio.Lock()
+        async with self._poll_lock:
+            with self._as(pid) as p:
+                if link.given_up or self.closing:
+                    raise Refused("ArmLab is closing")
+                if not self._is_virtual("follower"):
+                    raise Refused("the follower is not virtual: in ArmLab click Follower, then Virtual")
+                if not p.programs_ok:
+                    raise Refused("programs were disconnected: in ArmLab click Follower, then "
+                                  "Let programs connect")
+                bus = self._virtual_bus[self._attached("follower")["key"]]
+                for _ in range(30):          # the same program closed it a moment ago
+                    if bus.session is None:
+                        break
+                    await asyncio.sleep(0.02)
+                else:
+                    raise Refused("another program is using it")
+                first = p.program_bus is None
+                if first:
+                    self.idle = None
+                    self.arm.absent_why = PROGRAM_DRIVES
+                    p.program_bus = bus
+                    try:
+                        await self._call(self.arm.detach)
+                    except (ArmError, TimeoutError, OSError) as e:
+                        asyncio.create_task(self._program_back(pid, bus))
+                        raise Refused(f"ArmLab could not let go of the arm ({e or 'no answer'})") from None
+                if not p.programs_ok or link.given_up:      # Disconnect was clicked meanwhile
+                    asyncio.create_task(self._program_back(pid, bus))
+                    raise Refused("programs were disconnected in ArmLab")
+                bus.begin_program(link)
+                self.vport.watch(bus)
+                if first:
+                    self.event("program", "A program is driving the virtual arm", {"driving": True})
+                    self.send_hello_all()
+                return bus
+
+    async def program_closed(self, pid: str) -> None:
+        bus = self.pairs[pid].program_bus
+        if bus is not None and bus.session is None:
+            await self._program_back(pid, bus)
+
+    async def _program_back(self, pid: str, bus: ProgramBus) -> None:
+        """The port was closed. The arm finishes its last move, as a real one would, and unless a
+        program opens the port again ArmLab then has it back."""
+        start, opened = time.monotonic(), bus.opened
+        while True:
+            await asyncio.sleep(0.1)
+            if bus.opened != opened or self.pairs[pid].program_bus is not bus:
+                return
+            waited = time.monotonic() - start
+            if waited >= PROGRAM_BACK_S and (waited >= PROGRAM_MOVING_S
+                                             or not any(s["moving"] for s in bus.observe())):
+                break
+        await self._take_back(pid, bus, opened)
+
+    async def _take_back(self, pid: str, bus: ProgramBus, opened: int | None = None) -> None:
+        async with self._poll_lock:
+            p = self.pairs[pid]
+            if p.program_bus is not bus or (opened is not None and bus.opened != opened):
+                return
+            self._end_program(pid)
+            with self._as(pid):
+                try:
+                    await asyncio.to_thread(self.arm.attach, bus)
+                except (ArmError, TimeoutError, OSError) as e:
+                    print(f"[armlab] virtual follower: {e}")
+                await self._refresh_calibration()
+                self.last_active = time.monotonic()
+                self.event("program", "The program is disconnected: ArmLab has the arm again",
+                           {"driving": False})
+        self.send_hello_all()
+
+    def _end_program(self, pid: str) -> None:
+        """Cut the program off and make the virtual arm ArmLab's again (it is not attached yet)."""
+        p = self.pairs[pid]
+        bus, p.program_bus = p.program_bus, None
+        p.arm.absent_why = PLUG_FOLLOWER
+        if bus is None:
+            return
+        VirtualPort.cut(bus)
+        if self.vport is not None:
+            self.vport.unwatch(bus)
+        bus.end_program()
+        self._save_virtual_cal(pid, bus)
+
+    async def cmd_program_disconnect(self, msg):
+        """The Disconnect program button. Programs stay out until program_allow."""
+        pid = _CUR_PAIR.get()
+        p = self.pairs[pid]
+        if self.program_frame() is None:
+            raise ArmError("Only a virtual follower can be used by programs")
+        p.programs_ok = False
+        self._offer_ports()
+        bus = p.program_bus
+        if bus is not None:
+            VirtualPort.cut(bus)             # at once, not after a watcher pass
+            await self._take_back(pid, bus)
+        self.send_hello_all()
+
+    async def cmd_program_allow(self, msg):
+        if self.program_frame() is None:
+            raise ArmError("Only a virtual follower can be used by programs")
+        self.pairs[_CUR_PAIR.get()].programs_ok = True
+        self._offer_ports()
+        self.send_hello_all()
 
     # ---- board detection & hot-plug (PROTOCOL.md "Board detection & hot-plug")
     def _sim_list_ports(self) -> list:
@@ -1810,7 +2017,8 @@ class ArmLab:
             if bus is None:
                 from server.sim import LEADER_SEED, SimBus
                 bus = (SimBus(port=b["port"], seed=LEADER_SEED, volt=5.0)
-                       if b["claim"] == "leader" else SimBus(port=b["port"]))
+                       if b["claim"] == "leader" else
+                       ProgramBus(port=b["port"], seed=self._virtual_seed(_CUR_PAIR.get())))
                 self._virtual_bus[b["key"]] = bus
             return bus
         if self.sim and b["usb_serial"] in SIM_SERIALS:
@@ -2097,11 +2305,17 @@ class ArmLab:
             cands = [b for b in present if b["claim"] == role and not b["attached"]]
             for b in cands:                 # 1. the pair each board was in last time
                 pref = self.board_pairs.get(b["key"])
+                if role == "follower" and self._leave_to_programs(b):
+                    changed = True
+                    continue
                 if pref in PAIRS and self._open_to_real(role, pref):
                     await self._place(b, role, pref)
                     changed = True
             for b in cands:                 # 2. the first free pair (A, then B), remembered
-                if b["attached"]:
+                if b["attached"] or b["aside"]:
+                    continue
+                if role == "follower" and self._leave_to_programs(b):    # the others took the free pair
+                    changed = True
                     continue
                 free = next((pid for pid in PAIRS if self._open_to_real(role, pid)), None)
                 if free is None:
@@ -2119,6 +2333,23 @@ class ArmLab:
                 await self._attach(unknown[0], free[0], fallback=True, pid="A")
                 changed = True
         return changed
+
+    def _leave_to_programs(self, b: dict) -> bool:
+        """A real follower that would replace a virtual one while a program drives that: it is set
+        aside. The program carries on, and can open the real arm's port, which ArmLab leaves alone.
+        Asked for each board just before it is placed: where it goes depends on the ones before it."""
+        pid = self.board_pairs.get(b["key"])
+        if pid not in PAIRS or not self._open_to_real("follower", pid):
+            pid = next((x for x in PAIRS if self._open_to_real("follower", x)), None)
+        if pid is None or self.pairs[pid].program_bus is None:
+            return False
+        b["aside"] = ("follower", pid)
+        if not b.get("announced"):
+            b["announced"] = True
+            self.event("board", "Follower arm plugged in. A program is using the virtual arm, so "
+                       "ArmLab leaves the real one alone",
+                       {"event": "arrived", "port": b["port"], "role": "follower", "pair": pid})
+        return True
 
     def _open_to_real(self, role: str, pid: str) -> bool:
         """Free, or held by a virtual arm, which makes way for a real one."""
@@ -3007,6 +3238,10 @@ def create_app(lab: ArmLab) -> FastAPI:
         if any(a.get("teleop") or a.get("playing") for a in lab.arms_frame()):
             return JSONResponse({"ok": False, "error": "Stop the arm first (a trick or the "
                                  "leader is moving it)."}, status_code=409)
+        if any(p.program_bus is not None and p.program_bus.session is not None
+               for p in lab.pairs.values()):
+            return JSONResponse({"ok": False, "error": "A program is using the virtual arm. Stop it "
+                                 "or disconnect it first."}, status_code=409)
         res = await asyncio.to_thread(lab.updater.apply)
         return JSONResponse(res, status_code=200 if res.get("ok") else 500)
 
@@ -3068,6 +3303,8 @@ def build_lab(args) -> ArmLab:
                  sim_arms=parse_sim_arms(args.sim_arms) if sim else None,
                  sim_opts={"fresh_follower": args.sim_fresh_follower,
                            "fresh_leader": args.sim_fresh_leader})
+    if not sim:
+        lab.vport = VirtualPort(lab)
     lab.origin_hosts = local_hosts(args.host)
     lab.origin_port = args.http_port
     lab.origin_extra = tuple(o.rstrip("/") for o in args.allow_origin)

@@ -373,7 +373,7 @@ def test_calibration_motor_and_swap_commands_are_refused(rig, tmp_path):
     with pytest.raises(ArmError, match="two real arms"):
         do(rig, cmd="swap_arms")
     with pytest.raises(ArmError, match="virtual arm"):
-        do(rig, cmd="set_board_role", usb_serial="VIRTUAL-FOLLOWER-A", role="leader")
+        do(rig, cmd="set_board_role", usb_serial="ARMLAB", role="leader")
     with pytest.raises(ArmError, match="virtual arm"):
         asyncio.run(rig.lab.calibration_backup("A", "follower"))
     with pytest.raises(ArmError, match="virtual arm"):

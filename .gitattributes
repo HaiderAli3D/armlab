@@ -10,3 +10,4 @@
 *.stl binary
 *.glb binary
 *.woff2 binary
+*.whl binary

@@ -173,6 +173,7 @@ class Arm:
         # Why nothing may move or power the arm yet (app.py: it replaced a virtual arm). Unlike
         # arm_block it also holds for an arm that is already powered. Set it with block_motion().
         self.motion_block: str | None = None
+        self.absent_why = PLUG_FOLLOWER    # the refusal while ABSENT (app.py: a program has the arm)
         # control state
         self.state = "DISCONNECTED"
         self.cmd: list[float] = [2048.0] * N       # commanded target (raw, float)
@@ -469,7 +470,7 @@ class Arm:
         def go():
             if self.rec is None:
                 if self.state == "ABSENT":
-                    raise ArmError(PLUG_FOLLOWER)
+                    raise ArmError(self.absent_why)
                 if self.state in SETUP_STATES:
                     raise ArmError(NUMBER_FIRST)
                 if self.state in ("CALIBRATING", "FAULT", "DISCONNECTED"):
@@ -616,7 +617,7 @@ class Arm:
         def go():
             if on:
                 if self.state == "ABSENT":
-                    raise ArmError(PLUG_FOLLOWER)
+                    raise ArmError(self.absent_why)
                 if self.state in SETUP_STATES:
                     raise ArmError(NUMBER_FIRST)
                 self._do_relax(state="CALIBRATING")
@@ -631,7 +632,7 @@ class Arm:
         result. Limits/offsets are re-read afterwards since fn may have changed EEPROM."""
         def go():
             if self.state == "ABSENT":
-                raise ArmError(PLUG_FOLLOWER)
+                raise ArmError(self.absent_why)
             try:
                 return fn(self.bus)
             finally:
@@ -649,7 +650,7 @@ class Arm:
             if self.state == "CALIBRATING":
                 raise ArmError("Finish or cancel calibration first")
             if self.state == "ABSENT":
-                raise ArmError(PLUG_FOLLOWER)
+                raise ArmError(self.absent_why)
             self._end_teleop("setup")
             self._cancel_motion()
             self.rearm_preview = None
@@ -1083,7 +1084,7 @@ class Arm:
         if self.torque_on:
             return False
         if self.state == "ABSENT":
-            raise ArmError(PLUG_FOLLOWER)
+            raise ArmError(self.absent_why)
         if self.state in SETUP_STATES:
             raise ArmError(NUMBER_FIRST)
         if self.state not in ("RELAXED", "TEACH"):
@@ -1105,7 +1106,7 @@ class Arm:
 
     def _do_teleop_start(self, leader) -> dict:
         if self.state == "ABSENT":
-            raise ArmError(PLUG_FOLLOWER)
+            raise ArmError(self.absent_why)
         if self.state in SETUP_STATES:
             raise ArmError(NUMBER_FIRST)
         if self.state in ("CALIBRATING", "FAULT", "DISCONNECTED"):
@@ -1178,7 +1179,7 @@ class Arm:
         if self.state == "ABSENT":
             if state == "RELAXED":
                 return
-            raise ArmError(PLUG_FOLLOWER)
+            raise ArmError(self.absent_why)
         if self.state in SETUP_STATES:      # torque is already 0 everywhere
             if state == "RELAXED":
                 return
@@ -1212,7 +1213,7 @@ class Arm:
 
     def _do_arm(self, confirm: bool = True) -> dict:
         if self.state == "ABSENT":
-            raise ArmError(PLUG_FOLLOWER)
+            raise ArmError(self.absent_why)
         if self.state in SETUP_STATES:
             raise ArmError(NUMBER_FIRST)
         if self.state in ("FAULT", "DISCONNECTED", "CALIBRATING"):

@@ -19,7 +19,8 @@ const GRIPPER = 5;
 // States in which the readings in the state frame are fresh. In the others (FAULT, DISCONNECTED,
 // ABSENT, NEEDS_SETUP, MOTOR_SETUP) the server keeps sending the last ones it had.
 const LIVE_STATES = new Set(['RELAXED', 'HOLDING', 'MOVING', 'PLAYING', 'TELEOP', 'TEACH', 'CALIBRATING']);
-export const isLive = (st) => !!st && LIVE_STATES.has(st.state);
+// A program has the virtual follower: ABSENT for the controls, but its readings are fresh.
+export const isLive = (st) => !!st && (LIVE_STATES.has(st.state) || !!st.program?.driving);
 
 /** Most torque motor i can give at this voltage, N.m. */
 export const stallNm = (i, volt) => SERVO.STALL_NM * ((volt > 0 ? volt : SERVO.STALL_V) / SERVO.STALL_V)

@@ -71,7 +71,8 @@ ArmLab finds the arm when you plug it in, shows it live in 3D, and lets you move
 mouse, a gamepad or a second arm. It also numbers and calibrates the motors of a newly built arm.
 
 It is made for workshops, classrooms and demos, and for anyone who has built an SO-101. It has
-[virtual arms](docs/GUIDE.md#try-it-without-an-arm), so you can try it without any hardware.
+[virtual arms](docs/GUIDE.md#try-it-without-an-arm), so you can try it without any hardware, and even
+[write your own Python code](#use-your-own-python-code) for an arm you don't have yet.
 
 > [!WARNING]
 > **The arm's power plug is the real emergency stop.** The FREEZE button is only software. If anything looks
@@ -94,6 +95,30 @@ New arm, never set up? [Number its motors](docs/GUIDE.md#motors) and [calibrate 
    **RELAX**, close ArmLab and unplug the power.
 
 The [guide](docs/GUIDE.md) explains every screen.
+
+## Use your own Python code
+
+No arm yet? ArmLab's virtual arm can stand in for a real SO-101. Your program opens it like a real arm, and the 3D
+arm moves. When you get a real one, the same code drives it.
+
+![A Python program making the virtual arm wave. ArmLab shows PROGRAM at the top](docs/screenshots/python.png)
+
+1. In ArmLab, click **Follower** at the top left, then **Virtual**.
+2. Copy the install command from that menu and run it once, in the Python your program uses.
+3. Use `ARMLAB` as the port:
+
+```python
+PORT = "ARMLAB"       # ArmLab's virtual arm
+# PORT = "COM15"      # a real arm: the rest of the program stays the same
+```
+
+With LeRobot, the robot `id` changes too, because every arm has its own calibration.
+
+It works with **LeRobot**, the **Feetech SDK** (`scservo_sdk`) and **pyserial**, on Windows and Mac. There is no driver
+to install. ArmLab must be open while your program runs.
+
+**[Read the Python guide](docs/PYTHON.md)** for complete examples that make the arm wave, what LeRobot needs, and how to
+change to a real arm safely.
 
 ## Features
 
@@ -139,6 +164,7 @@ The [guide](docs/GUIDE.md) explains every screen.
 | Download ArmLab | [Releases page](https://github.com/HaiderAli3D/armlab/releases/latest) |
 | Learn how to use it | [Guide](docs/GUIDE.md) |
 | Get help with installing, updating or removing it | [Install help](docs/DESKTOP.md) |
+| Write Python code without having an arm | [Python guide](docs/PYTHON.md) |
 | Run a workshop | [Workshop guide](docs/WORKSHOP.md) |
 | Use it on a computer that blocks the app | [Old web version](docs/OLD-WEB-VERSION.md) |
 | Change the code or run it from source | [Developer notes](docs/DEVELOPING.md) |
