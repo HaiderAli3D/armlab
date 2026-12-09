@@ -219,8 +219,10 @@ class Native:
         WebView2's prompt (which a pywebview window may not show)."""
         try:
             from Microsoft.Web.WebView2.Core import CoreWebView2PermissionState
-            uri = str(args.Uri)
-            if str(args.PermissionKind) == "Camera" and uri.startswith(("http://127.0.0.1", "http://localhost")):
+            from urllib.parse import urlsplit
+            u = urlsplit(str(args.Uri))
+            own = u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost") and not u.username
+            if str(args.PermissionKind) == "Camera" and own:
                 args.State = CoreWebView2PermissionState.Allow
         except Exception as err:          # never break the window over a permission
             print(f"[desktop] camera permission: {err}")
