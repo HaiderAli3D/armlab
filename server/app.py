@@ -450,6 +450,7 @@ class ArmLab:
         self._left_powered: dict[str, dict] = {}   # unplugged while holding: board key -> arm
         self.exit_problems: list[str] = []     # what the shutdown could not put right
         self._client_seq = 0                   # websocket clients get ids 1, 2, ... (scripts list)
+        self._closing_scripts: set[asyncio.Task] = set()   # sockets of scripts the page cut off
         # ~/.armlab/server.json (server_file.py): written once http_server (uvicorn.Server, set by
         # main() / runner.ServerHandle) listens; tests that build an ArmLab never write it.
         self.http_server = None
@@ -588,9 +589,12 @@ class ArmLab:
         return out
 
     async def freeze_all(self) -> None:
-        for p in self.pairs.values():
+        """The desktop app's own FREEZE (Arm menu, a page that crashed or reloads, closing). It
+        pauses scripts as the page's FREEZE does (PROTOCOL.md "Scripts")."""
+        for pid, p in self.pairs.items():
             p.idle = None
             p.last_active = time.monotonic()
+            self._set_script_hold(pid, True, "FREEZE in ArmLab")
         await asyncio.gather(*(asyncio.to_thread(p.arm.freeze) for p in self.pairs.values()),
                              return_exceptions=True)
 
@@ -1181,13 +1185,16 @@ class ArmLab:
 
     def _hold_guard(self):
         """For a script's motion command (None for the page): checked again on the controller
-        thread right before the command runs, so a stop that was sent first always wins."""
-        if _CUR_SCRIPT.get() is None:
+        thread right before the command runs, so a stop that was sent first always wins. A
+        script the page cut off is refused too: its last command may still be on its way, and
+        the latch clears when it was the last script on the arm."""
+        client = _CUR_SCRIPT.get()
+        if client is None:
             return None
         p = self.pairs[_CUR_PAIR.get()]
 
         def guard() -> bool:
-            if p.script_hold:
+            if p.script_hold or client.cut:
                 raise ScriptRefused("script_hold", SCRIPT_HOLD)
             return True
         return guard
@@ -1198,7 +1205,8 @@ class ArmLab:
 
     async def cmd_script_disconnect(self, msg):
         """The page cuts a script off (its SCRIPT badge). The script's pair is held, which ends
-        by itself when that was the last script there."""
+        by itself when that was the last script there. What the script set going (a slow
+        set_target, a looping trick) stops too: the arm holds where it is, as with STOP."""
         try:
             cid = int(msg.get("id"))
         except (TypeError, ValueError):
@@ -1206,16 +1214,32 @@ class ArmLab:
         c = next((c for c in self.clients if getattr(c, "script", False) and c.id == cid), None)
         if c is None:
             raise ArmError("That script is not connected any more")
+        p = self.pairs[c.pair]
+        was_held = p.script_hold         # then the scripts moved nothing since: leave the arm be
         self._set_script_hold(c.pair, True, f"{c.name} was disconnected")
         c.cut = True     # from now on nothing it sends counts, and it is gone from the list
         self.clients.discard(c)
         print(f"[armlab] script {c.name!r} disconnected by the page")
         self._scripts_left(c.pair)
+        # Closing a socket whose program does not read can take ~20 s. The page's FREEZE comes
+        # on the page's own socket, right behind this command, so the close must not hold it up.
+        t = asyncio.create_task(self._close_script(c))
+        self._closing_scripts.add(t)
+        t.add_done_callback(self._closing_scripts.discard)
+        await asyncio.sleep(0)           # (the close starts now)
+        if not was_held and p.arm.state in ("MOVING", "PLAYING"):
+            try:
+                await asyncio.to_thread(p.arm.stop_play)
+            except (ArmError, TimeoutError, OSError) as e:
+                print(f"[armlab] could not stop arm {c.pair} after disconnecting a script: {e}")
+        return {"id": cid}
+
+    @staticmethod
+    async def _close_script(c) -> None:
         try:
             await c.ws.close(code=SCRIPT_GONE, reason="Disconnected in ArmLab")
         except Exception:
             pass         # already gone
-        return {"id": cid}
 
     async def cmd_script_resume(self, msg):
         """Resume scripts (the page's banner): scripts on this pair may move the arm again."""
@@ -1433,8 +1457,10 @@ class ArmLab:
                     client.send({"type": "reply", "req": req, "ok": False,
                                  "error": str(e) or "could not arm"})
                     return
-            if _CUR_SCRIPT.get() is not None and self.pairs[_CUR_PAIR.get()].script_hold:
-                # a person stopped the arm while this jog waited (idle takeover, arming)
+            if _CUR_SCRIPT.get() is not None and (self.pairs[_CUR_PAIR.get()].script_hold
+                                                  or client.cut):
+                # a person stopped the arm (or cut the script off) while this jog waited
+                # (idle takeover, arming)
                 self._refuse(client, req, ScriptRefused("script_hold", SCRIPT_HOLD))
                 return
             self.arm.jog(vel)

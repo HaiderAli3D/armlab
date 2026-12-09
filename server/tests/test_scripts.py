@@ -398,6 +398,106 @@ def test_the_hold_goes_with_the_last_script_of_that_arm(tmp_path, monkeypatch):
         r.close()
 
 
+def test_disconnect_does_not_hold_up_the_pages_freeze(one):
+    """A script that does not read its socket can take ~20 s to close. The page's FREEZE comes
+    on the same socket as its Disconnect, so the page must never wait for that close."""
+    lab, arm, run, do = one
+    s, pg = Script(lab, "stuck"), page(lab)
+    never = asyncio.Event()
+
+    class StuckWS:
+        async def close(self, code=1000, reason=""):
+            await never.wait()          # the close frame never gets through
+    s.ws = StuckWS()
+
+    async def go():
+        await asyncio.wait_for(lab._handle(pg, {"cmd": "script_disconnect", "id": s.id, "req": 1}), 1.0)
+        await asyncio.wait_for(lab._handle(pg, {"cmd": "freeze", "all": True, "req": 2}), 1.0)
+    asyncio.run(go())
+    assert [m["ok"] for m in pg.sent if m.get("type") == "reply"] == [True, True]
+    assert s.cut and s not in lab.clients
+
+
+def test_disconnect_stops_what_the_script_set_going(one):
+    """A slow set_target (or a looping trick) of a script does not go on once the person
+    disconnected that script: the arm stops where it is, as with STOP."""
+    lab, arm, run, do = one
+    s, pg = Script(lab), page(lab)
+    do(s, cmd="arm", req=1)
+    run(0.5)
+    start = arm.pose()[0]
+    do(s, cmd="set_target", pose=[start + 60] + [None] * 5, dps=10, req=2)
+    run(0.5)
+    assert arm.snapshot()["state"] == "MOVING"
+    do(pg, cmd="script_disconnect", id=s.id, req=3)
+    assert pg.sent[-1]["ok"]
+    at = arm.pose()[0]
+    run(1.0)
+    assert arm.snapshot()["state"] == "HOLDING" and abs(arm.pose()[0] - at) < 1.0, \
+        "the arm kept moving to the disconnected script's goal"
+
+
+def test_disconnect_leaves_the_pages_own_motion_alone_when_scripts_were_paused(one):
+    """Scripts already paused cannot have moved the arm since: a trick the page started then is
+    the page's own and Disconnect does not stop it."""
+    lab, arm, run, do = one
+    s, pg = Script(lab), page(lab)
+    do(pg, cmd="freeze", all=True)
+    assert lab.pairs["A"].script_hold
+    do(pg, cmd="arm", req=1)
+    run(0.5)
+    start = arm.pose()[0]
+    do(pg, cmd="set_target", pose=[start + 40] + [None] * 5, dps=10, req=2)
+    run(0.3)
+    do(pg, cmd="script_disconnect", id=s.id, req=3)
+    run(1.0)
+    assert arm.pose()[0] - start > 9, "the page's own move was stopped"
+
+
+@pytest.mark.parametrize("msg", [{"cmd": "set_target", "pose": [25] + [None] * 5},
+                                 {"cmd": "jog", "vel": [0.8, 0, 0, 0, 0, 0]},
+                                 {"cmd": "pose", "name": "ready"}])
+def test_a_command_of_a_script_the_page_cut_off_meanwhile_never_runs(one, monkeypatch, msg):
+    """The script's command waits (idle animation ending) while the person clicks Disconnect.
+    It was the last script on the arm, so the latch is already cleared again by then: the
+    command must still not run, because its script is gone."""
+    lab, arm, run, do = one
+    s, pg = Script(lab), page(lab)
+    do(s, cmd="arm", req=1)
+    run(0.5)
+    before = arm.snapshot()["joints"][0]["target"]
+    lab.idle = {"name": "i1", "mode": "loop"}
+
+    async def takeover():
+        if lab.idle is None:
+            return
+        lab.idle = None
+        await lab._handle(pg, {"cmd": "script_disconnect", "id": s.id, "req": 50})
+    monkeypatch.setattr(lab, "_idle_takeover", takeover)
+    do(s, **msg, req=2)
+    assert [m for m in pg.sent if m.get("req") == 50][-1]["ok"]
+    assert not lab.pairs["A"].script_hold          # (the last script left)
+    run(0.5)
+    assert arm.snapshot()["state"] == "HOLDING", msg
+    assert abs(arm.snapshot()["joints"][0]["target"] - before) < 0.5, f"{msg['cmd']} ran after Disconnect"
+    assert arm.jog_vel == [0.0] * 6
+
+
+def test_the_desktop_apps_freeze_all_pauses_scripts(one):
+    """The desktop app's own FREEZE (Arm menu, a page that crashed or reloads, closing) calls
+    freeze_all() directly, not through a websocket: it pauses scripts too."""
+    lab, arm, run, do = one
+    s = Script(lab)
+    do(s, cmd="arm", req=1)
+    do(s, cmd="jog", vel=[0.5, 0, 0, 0, 0, 0])
+    assert s.jogging
+    asyncio.run(lab.freeze_all())
+    assert lab.pairs["A"].script_hold and not s.jogging and arm.jog_vel == [0.0] * 6
+    do(s, cmd="set_target", pose=[10] + [None] * 5, req=2)
+    assert s.reply(2)["code"] == "script_hold"
+    assert not lab.pairs["B"].script_hold              # no script there
+
+
 def test_programs_and_pages_are_not_scripts(one):
     """A page client (Origin header) keeps every command; the old fake clients have no flag."""
     lab, arm, run, do = one

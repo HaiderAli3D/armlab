@@ -210,7 +210,8 @@ The port `ARMLAB` gives your program the motors of a virtual arm. A **script** t
 the same connection the ArmLab window uses. It drives the arm ArmLab drives, real or virtual, inside all of ArmLab's
 limits (joint ranges, top speed), and the person at ArmLab stays in charge:
 
-- ArmLab shows **SCRIPT** and your script's name at the top. Clicking it lists the scripts, each with **Disconnect**.
+- ArmLab shows **SCRIPT** and your script's name at the top. Clicking it lists the scripts, each with **Disconnect**,
+  which closes the script's connection (code 4001) and stops the move it started.
 - **FREEZE**, **RELAX** and **STOP** in ArmLab pause every script on that arm, and so does a fault. The script's next
   move is refused with `"code": "script_hold"` and the arm stays still until someone clicks **Resume scripts**.
 - A script may move, stop and relax the arm, change the speed and read the calibration. Everything else
