@@ -799,6 +799,12 @@ export function createTwin(container, config) {
   scene.add(ikHandle);
   const IK_OK = new THREE.Color('#3d8bfd');
   const IK_BAD = new THREE.Color('#e5534b');
+  // A script's ik_target (PROTOCOL.md): the same sphere, at its target, fading out when it stops.
+  const scriptIk = new THREE.Mesh(ikHandle.geometry, ikHandle.material.clone());
+  scriptIk.renderOrder = 20;
+  scriptIk.visible = false;
+  scene.add(scriptIk);
+  let scriptIkAt = 0;
 
   function urdfToUser(i, rad) {
     const j = (config.joints || [])[i] || {};
@@ -1061,6 +1067,7 @@ export function createTwin(container, config) {
   container.addEventListener('pointercancel', onGrabUp, { capture: true });
 
   function updateIkHandle() {
+    if (scriptIk.visible && performance.now() - scriptIkAt > 1500) scriptIk.visible = false;
     const show = ikOn && canDrag() && !!tipLink;
     if (!drag || drag.kind !== 'ik') {
       ikHandle.visible = show;
@@ -1294,6 +1301,14 @@ export function createTwin(container, config) {
     /** [[lo, hi] x6] user-unit limits the drags are clamped to (null = URDF limits). */
     setLimits(l) { limits = Array.isArray(l) ? l : null; },
     setIkHandle(on) { ikOn = !!on; },
+    /** Show a script's IK target: xyz in the arm's base frame (m), red when it is out of reach. */
+    showIkTarget(xyz, ok = true) {
+      if (!Array.isArray(xyz) || xyz.length !== 3 || !xyz.every(Number.isFinite)) return;
+      scriptIk.position.copy(toWorld(xyz));
+      scriptIk.material.color.copy(ok ? IK_OK : IK_BAD);
+      scriptIk.visible = true;
+      scriptIkAt = performance.now();
+    },
     get ikHandle() { return ikOn; },
     get pose() { return livePose.slice(); },
     get limits() { return livePose.map((_, i) => limitOf(i)); },
@@ -1372,7 +1387,7 @@ export function createNullTwin() {
     setAutoOrbit: noop, resetView: noop, setLeaderPose: noop, showLeader: noop, setFollowerDim: noop, setTrailColor: noop, retint: noop, dispose: noop,
     highlightJoint: noop,
     setArms: noop, onPick: () => noop,
-    onDrag: () => noop, cancelDrag: noop, setLimits: noop, setIkHandle: noop,
+    onDrag: () => noop, cancelDrag: noop, setLimits: noop, setIkHandle: noop, showIkTarget: noop,
     get dragging() { return false; },
     get ikHandle() { return false; },
     urdfToUser: (i, r) => (i === 5 ? ((r - GRIP_LOWER) / (GRIP_UPPER - GRIP_LOWER)) * 100 : r * 180 / Math.PI),

@@ -45,6 +45,7 @@ from server import updater as upd
 from server.arm import PLUG_FOLLOWER, SETUP_STATES, Arm, ArmError, awake_clock
 from server.feetech import decode_sm, encode_sm
 from server.leader import Leader
+from server import ik as ikmod
 from server import ports as portsel
 from server.paths import DATA_DIR, RESOURCE_DIR
 from server.ports import AbsentBus
@@ -103,14 +104,14 @@ CLOSING = "ArmLab is closing"
 UPDATE_HOLD_S = 75.0
 RESTORING = "A calibration is being restored"
 # commands that end an idle animation (the user took over)
-TAKEOVER_CMDS = {"set_target", "freeze", "relax", "arm", "pose", "play", "stop", "teleop_start",
+TAKEOVER_CMDS = {"set_target", "ik_target", "freeze", "relax", "arm", "pose", "play", "stop", "teleop_start",
                  "rec_start", "teach_start", "cal_begin", "motors_setup_begin",
                  "motors_fix_baud", "reconnect"}
 # Scripts (PROTOCOL.md "Scripts"): a /ws client without an Origin header is a Python program on
 # this computer, not ArmLab's page. It may only drive the arm, and a person's stop outranks it.
-SCRIPT_CMDS = {"hb", "jog", "set_target", "play", "pose", "stop", "freeze", "relax", "arm",
+SCRIPT_CMDS = {"hb", "jog", "set_target", "ik_target", "play", "pose", "stop", "freeze", "relax", "arm",
                "speed", "select_pair", "cal_read"}
-SCRIPT_MOVES = {"jog", "set_target", "play", "pose", "arm"}   # refused while script_hold is set
+SCRIPT_MOVES = {"jog", "set_target", "ik_target", "play", "pose", "arm"}   # refused while script_hold is set
 PAGE_STOPS = {"freeze", "relax", "stop"}                     # from the page: set script_hold
 SCRIPT_HOLD = "Frozen in ArmLab: click Resume scripts"
 SCRIPT_GONE = 4001          # close code of a script that the page disconnected
@@ -1570,6 +1571,42 @@ class ArmLab:
                 raise ValueError("dps must be a number above 0 (degrees per second)")
             kw["dps"] = dps
         await self._call(self.arm.set_target, pose, **kw)
+
+    async def cmd_ik_target(self, msg):
+        """Move the gripper tip to a point (PROTOCOL.md "ik_target"): solve on the server, then
+        the normal set_target path (soft limits, speed caps, dps, script hold)."""
+        def num(key, v, lo=-math.inf, hi=math.inf):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) \
+                    or not lo <= v <= hi:
+                raise ValueError(f"ik_target: {key} must be a real number"
+                                 + ("" if lo == -math.inf else f" from {lo:g} to {hi:g}"))
+            return float(v)
+        xyz = msg.get("xyz")
+        if not isinstance(xyz, list) or len(xyz) != 3:
+            raise ValueError("ik_target: xyz must be a list of 3 numbers (x, y, z in metres)")
+        xyz = [num("xyz", v, -2.0, 2.0) for v in xyz]
+        pitch = None if msg.get("pitch") is None else num("pitch", msg["pitch"], -180, 180)
+        roll = None if msg.get("roll") is None else num("roll", msg["roll"], -360, 360)
+        grip = None if msg.get("grip") is None else num("grip", msg["grip"], 0, 100)
+        kw = self._guard_kw()
+        if msg.get("dps") is not None:
+            kw["dps"] = num("dps", msg["dps"], 1e-9)
+        seed, lims = self.arm.ik_frame()
+        if roll is not None:
+            roll = min(max(roll, lims[4][0]), lims[4][1])
+            seed[4] = roll
+        dirs = tuple(-1 if j.get("dir") == -1 else 1 for j in (self.cfg.get("joints") or [])[:6])
+        dirs = dirs + (1,) * (6 - len(dirs))
+        q, err, perr = await asyncio.to_thread(ikmod.solve_ik, xyz, seed, lims, pitch, dirs)
+        ok = err * 1000 <= ikmod.OK_MM and (perr is None or perr <= ikmod.OK_PITCH_DEG)
+        await self._call(self.arm.set_target, q[:4] + [roll, grip], **kw)
+        pose = [round(v, 2) for v in q[:4]] + [round(seed[4], 2),
+                                              round(seed[5] if grip is None else grip, 2)]
+        out = {"ok": ok, "err_mm": round(err * 1000, 2), "pose": pose}
+        ev = {"type": "ik", **out, "xyz": xyz, "req": msg.get("req"),
+              "script": _CUR_SCRIPT.get() is not None}
+        self._send_all(ev)
+        return out
 
     async def cmd_freeze(self, msg):
         """FREEZE. With "all": every arm (the page's red button: all arms are on screen, so

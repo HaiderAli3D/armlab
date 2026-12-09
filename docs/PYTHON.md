@@ -260,3 +260,20 @@ arm.close()
   0.3 s. The arm stops 0.3 s after the last one.
 - The state messages (`"type": "state"`) carry the arm's position: `joints[i]["pos"]`.
 - The whole list of messages is in [PROTOCOL.md](../PROTOCOL.md#scripts).
+
+### Move the gripper to a point (IK)
+
+`ik_target` gives ArmLab a point for the gripper tip and lets it work out the joint angles. Metres, measured from
+the arm's base: x forward, y to the left, z up. With the `send` function above:
+
+```python
+# 25 cm forward, 5 cm left, 10 cm up, gripper pointing 45 degrees down, half open
+result = send(cmd="ik_target", xyz=[0.25, 0.05, 0.10], pitch=-45, grip=50, dps=60)
+print(result["ok"], result["err_mm"], result["pose"])   # pose: the 6 joint values it chose
+```
+
+- `pitch` (degrees, 0 level, -90 straight down), `roll` (wrist roll, degrees), `grip` (% open) and `dps` are
+  optional; leave one out to keep it as it is.
+- Out of reach the arm still moves as close as it can, and `ok` is `False` (`err_mm` says how far off it is).
+- To follow something, send it up to 30 times a second; each one starts from where the last one was going.
+- The ArmLab window shows the point as a blue ball in the 3D view (red when the arm cannot reach it).

@@ -158,6 +158,7 @@ async function boot() {
     em.emit('state', msg);
   });
   ctx.ws.on('event', (msg) => em.emit('event', msg));
+  ctx.ws.on('ik', (msg) => { if (msg.script) ctx.twin?.showIkTarget?.(msg.xyz, msg.ok); });
 
   ctx.ui.setConnection(false);
   applyJointColors(config);

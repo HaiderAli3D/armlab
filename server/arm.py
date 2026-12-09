@@ -380,6 +380,19 @@ class Arm:
             self._do_set_target(pose, dps)
         self._submit(go)
 
+    def ik_frame(self) -> tuple[list[float], list[tuple[float, float]]]:
+        """For ik_target: where the arm is headed (each joint's goal, else its command, else its
+        reading; user units) and the soft limits in user units."""
+        with self._lock:
+            seed, lims = [], []
+            for k in range(N):
+                r = self.goal[k] if self.goal[k] is not None else (
+                    self.cmd[k] if self.torque_on and self.cmd[k] is not None else self.raw[k])
+                seed.append(0.0 if r is None else self.to_user(k, r))
+                lo, hi = (self.to_user(k, v) for v in self.soft_range(k))
+                lims.append((min(lo, hi), max(lo, hi)))
+            return seed, lims
+
     def freeze(self) -> None:
         try:
             self._submit(lambda: self._do_freeze("Frozen"), keep=True)
