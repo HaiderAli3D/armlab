@@ -454,6 +454,8 @@ body:has(#recCard:not([hidden])):has(#playbar:not([hidden])) { --play-h: 166px; 
 .banner[data-kind="alert"] .ic { color: var(--amber); }
 .banner[data-kind="setup"] { background: color-mix(in srgb, var(--amber) 9%, var(--mat-pop)); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
 .banner[data-kind="setup"] .ic { color: var(--amber); }
+.banner[data-kind="script"] { background: color-mix(in srgb, var(--amber) 13%, var(--mat-pop)); border-color: color-mix(in srgb, var(--amber) 60%, transparent); }
+.banner[data-kind="script"] .ic { color: var(--amber); }
 .banner-text { display: flex; flex-direction: column; min-width: 0; }
 .banner-text b { font: 600 14px var(--f-ui); letter-spacing: var(--track-head); }
 .banner-text span { font-size: 13px; color: var(--text-2); }
@@ -1051,6 +1053,24 @@ body.follower-absent .btn-arm { border-color: var(--line-2); color: var(--muted)
 /* ---- Pairs (PROTOCOL.md "Pairs") ---- */
 .arms-pair { margin-right: -4px; }
 .arms-sim-row + .arms-sim-row { margin-top: var(--s2); }
+
+/* ---------------------------------------------------------------- scripts (js/scripts.js) */
+/* SCRIPT badge: a Python script drives the arm through ArmLab. Its name gives way first. */
+.conn.script-badge { flex: 0 1 auto; min-width: 0; max-width: 260px; }
+.script-badge .conn-dot { background: var(--accent); flex: none; }
+.script-badge .conn-text { min-width: 0; }
+.script-badge .conn-label { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.script-tag { flex: none; font: 700 10.5px/1 var(--f-ui); letter-spacing: .08em; color: color-mix(in srgb, var(--accent) 45%, #fff); }
+.script-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 600 12.5px/1.2 var(--f-mono); }
+.script-badge[data-held="true"] { border-color: color-mix(in srgb, var(--amber) 55%, transparent); background: color-mix(in srgb, var(--amber) 10%, var(--panel)); }
+.script-badge[data-held="true"] .conn-dot { background: var(--amber); }
+.script-badge[data-held="true"] .script-tag, .script-badge[data-held="true"] .conn-port { color: var(--amber); }
+@media (max-width: 1250px) { .script-name { max-width: 9ch; } }
+.scripts-pop { width: min(380px, calc(100vw - 16px)); }
+.script-row-name { width: auto; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--f-mono); }
+.scripts-foot { display: flex; align-items: center; gap: var(--s3); }
+.scripts-foot .arms-note { flex: 1; }
+.scripts-foot .btn-small { flex: none; height: 28px; padding: 0 10px; font-size: 12px; }
 
 /* Arm pills in the viewport toolbar: one per arm, the selected one in the accent colour. Clicking
    a pill (or the arm itself in the 3D view) selects the arm the whole page controls. */

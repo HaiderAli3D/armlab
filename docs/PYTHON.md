@@ -4,6 +4,9 @@ ArmLab's virtual follower can stand in for a real SO-101. Your program opens it 
 `ARMLAB` and talks to its motors as it would to a real arm. It works with LeRobot, the Feetech SDK
 (`scservo_sdk`) and plain pyserial. When you get a real arm, the same code drives it.
 
+To drive any arm, real or virtual, through ArmLab itself, with ArmLab's limits and its FREEZE in charge, write a
+script instead: [Drive the arm through ArmLab](#drive-the-arm-through-armlab-scripts).
+
 ## Set it up
 
 1. Open ArmLab, click **Follower** at the top left, then **Virtual**.
@@ -132,7 +135,8 @@ port.closePort()
   seconds after the program closes the port, ArmLab has the arm again.
 - **To stop a program,** click **Disconnect program**. The program sees it like a pulled USB cable. After that
   no program can connect until you click **Follower**, then **Let programs connect**.
-- **FREEZE does not stop a program.** It only stops arms that ArmLab itself is driving.
+- **FREEZE does not stop a program.** It only stops arms that ArmLab itself is driving (and
+  [scripts](#drive-the-arm-through-armlab-scripts), which drive through ArmLab).
 - Only one program at a time, as with a real port. A second one gets "another program is using it".
 - A virtual follower of the second pair is port `ARMLAB-B`.
 
@@ -199,3 +203,59 @@ variable `ARMLAB_PORT=0`.
 
 How it works: the package adds the port to pyserial when a program imports it, and passes the bytes to ArmLab on
 the same computer. Other ports are not touched. Programs that don't use pyserial can't see it.
+
+## Drive the arm through ArmLab (scripts)
+
+The port `ARMLAB` gives your program the motors of a virtual arm. A **script** talks to ArmLab itself instead, over
+the same connection the ArmLab window uses. It drives the arm ArmLab drives, real or virtual, inside all of ArmLab's
+limits (joint ranges, top speed), and the person at ArmLab stays in charge:
+
+- ArmLab shows **SCRIPT** and your script's name at the top. Clicking it lists the scripts, each with **Disconnect**.
+- **FREEZE**, **RELAX** and **STOP** in ArmLab pause every script on that arm, and so does a fault. The script's next
+  move is refused with `"code": "script_hold"` and the arm stays still until someone clicks **Resume scripts**.
+- A script may move, stop and relax the arm, change the speed and read the calibration. Everything else
+  (calibrating, motor setup, choosing arms) is for the ArmLab window.
+
+`pip install websockets`, open ArmLab, then run:
+
+```python
+import json
+import time
+from pathlib import Path
+
+from websockets.sync.client import connect
+
+port = json.loads((Path.home() / ".armlab" / "server.json").read_text())["http"]   # where ArmLab is
+arm = connect(f"ws://127.0.0.1:{port}/ws?name=wave")        # the name ArmLab shows
+n = 0
+
+
+def send(**command):
+    """Send a command and wait for ArmLab's answer (in between it sends ~30 state messages a second)."""
+    global n
+    n += 1
+    arm.send(json.dumps({**command, "req": n}))
+    while True:
+        message = json.loads(arm.recv())
+        if message["type"] == "reply" and message["req"] == n:
+            if not message["ok"]:
+                raise SystemExit(message["error"])        # e.g. "Frozen in ArmLab: click Resume scripts"
+            return message["data"]
+
+
+# degrees for the 5 joints, % open for the gripper; at most 60 degrees per second
+send(cmd="set_target", pose=[0, -30, 40, -20, 0, 60], dps=60)
+time.sleep(2)
+for roll in (30, -30, 30, -30, 0):
+    send(cmd="set_target", pose=[None, None, None, None, roll, None], dps=150)   # None: leave that joint
+    time.sleep(0.5)
+send(cmd="pose", name="ready")                                # or "home", "rest"; tricks: cmd="play"
+arm.close()
+```
+
+- `set_target` answers at once and the arm then moves there; wait before the next move, as above. Without `dps`
+  it goes at ArmLab's speed setting.
+- To jog, send `{"cmd": "jog", "vel": [...6 values from -1 to 1]}` (a fraction of the top speed) at least every
+  0.3 s. The arm stops 0.3 s after the last one.
+- The state messages (`"type": "state"`) carry the arm's position: `joints[i]["pos"]`.
+- The whole list of messages is in [PROTOCOL.md](../PROTOCOL.md#scripts).

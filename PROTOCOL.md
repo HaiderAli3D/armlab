@@ -24,7 +24,7 @@ This is the single source of truth all ArmLab modules code against. If you need 
   - `start()` (spawns the loop thread at loop_hz), `stop()`.
   - `snapshot() -> dict` (the `state` frame below, thread-safe copy).
   - Leader additions (`teleop_start`, `teleop_stop`, `switch_bus`, `play(..., interp)`): see "Leader arm" below.
-  - Command methods (thread-safe, called from asyncio via a queue or lock): `jog(vel: list[float])` (6 values in -1..1, fraction of max speed; the jog stays active until another jog or the jog watchdog times out), `set_target(pose: list[float|None])` (6 values in user units, None = keep), `freeze()`, `relax()`, `arm(confirm: bool = True)` -> returns `{"needs_confirm": false, "moves": [{"joint": i, "from": deg, "to": deg}]}` (`confirm` is accepted for compatibility and ignored: arming never asks; `moves` lists joints that will be eased back into range), `ensure_armed()` (arms a RELAXED/TEACH arm, no-op when holding), `set_speed(pct)`, `heartbeat()`, `play(keyframes, name)` / `stop_play()` (via tricks.Player), `run_exclusive(fn)` (runs `fn(bus)` inside the loop thread between cycles, for calibration; returns result).
+  - Command methods (thread-safe, called from asyncio via a queue or lock): `jog(vel: list[float])` (6 values in -1..1, fraction of max speed; the jog stays active until another jog or the jog watchdog times out), `set_target(pose: list[float|None], dps=None, guard=None)` (6 values in user units, None = keep; `dps` caps the joints' speed for that goal; `guard`, also on `arm`, `ensure_armed`, `play`, `play_recording`: called on the controller thread right before the command, it raises or returns False to refuse it, see "Scripts"), `freeze()`, `relax()`, `arm(confirm: bool = True)` -> returns `{"needs_confirm": false, "moves": [{"joint": i, "from": deg, "to": deg}]}` (`confirm` is accepted for compatibility and ignored: arming never asks; `moves` lists joints that will be eased back into range), `ensure_armed()` (arms a RELAXED/TEACH arm, no-op when holding), `set_speed(pct)`, `heartbeat()`, `play(keyframes, name)` / `stop_play()` (via tricks.Player), `run_exclusive(fn)` (runs `fn(bus)` inside the loop thread between cycles, for calibration; returns result).
   - States: `"RELAXED" | "HOLDING" | "MOVING" | "PLAYING" | "TELEOP" | "TEACH" | "CALIBRATING" | "FAULT" | "DISCONNECTED" | "ABSENT"` (ABSENT: no follower board plugged in, see "Board detection & hot-plug"). Torque is on in HOLDING, MOVING, PLAYING and TELEOP (`torque_on`).
 - `tricks.py`: `load_tricks(dir) -> list[dict]`, `save_trick(dir, trick)`, `class Player(keyframes, start_pose, speed_pct, grip_floor, max_dps=None, max_grip_pps=None, interp="cosine")` (keyframes -> time-parametrised target generator with cosine easing (or linear, see "Leader arm"), lead-in from current pose at <=90 deg/s (min 0.3 s), speed scaling, gripper floor; with max_dps/max_grip_pps every segment is stretched so the eased peak speed never exceeds max speed x speed_pct).
 - `calibration.py`: `read_calibration(bus) -> list[dict]`, `backup(bus, dir) -> path`, `export_lerobot(cal, path)`, wizard steps `begin(bus, dir)`, `set_middle(bus)`, `sweep_sample(bus, acc)`, `commit(bus, acc, old=None, warnings=None)` (never raises on unswept joints: they keep `old` limits; per-servo failures are appended to `warnings`), `revert(bus, backup_path)`. All EEPROM writes: torque 0 first, Lock(55)=0, write, Lock=1.
@@ -53,7 +53,7 @@ This is the single source of truth all ArmLab modules code against. If you need 
 - `{"cmd":"hb"}` every 100 ms (heartbeat). The page also opens a second, heartbeat-only socket `/ws?role=hb` from a Worker (web/js/hb-worker.js) that sends only `{"cmd":"hb"}` and receives nothing, so hidden/stalled tabs still count as alive. Tricks no longer stop when the heartbeat goes silent.
 - `{"cmd":"jog","vel":[0,0,0,0,0,0]}` (-1..1 each; sent on change and with every hb while active). A non-zero jog while RELAXED/TEACH arms the arm first. The jog watchdog runs on these jog messages only: a plain hb (from any tab or the hb socket) never keeps a jog alive.
 - `set_target`, `pose` and `play` also arm a RELAXED/TEACH arm first (no "press ARM first"); they are refused only while CALIBRATING / FAULT / DISCONNECTED.
-- `{"cmd":"set_target","pose":[d,d,d,d,d,g]}` (null entries = keep).
+- `{"cmd":"set_target","pose":[d,d,d,d,d,g]}` (null entries = keep). Optional `"dps"` (deg/s, > 0, else ValueError): the joints given go there at most that fast (the smaller of it and `max_joint_speed_dps` x speed); the gripper keeps its own speed. Without `dps` as before.
 - `{"cmd":"freeze"}`, `{"cmd":"relax"}`, `{"cmd":"arm"}` (arms at once; an optional `"confirm"` is ignored).
 - `{"cmd":"speed","pct":100}`
 - `{"cmd":"pose","name":"home|ready|rest"}`
@@ -89,6 +89,7 @@ Optional top-level fields (added for the leader): `"interp": "cosine" | "linear"
 14. If a control cycle is more than 1 s late while the arm moves (the laptop slept), the arm freezes where it is at that moment (positions are read again first). Time spent in queued commands does not count. Auto-idle then waits its full delay again.
 15. Desktop app: while it is closing, every command is refused except `freeze`, `stop`, `teleop_stop`, `rec_stop` and a zero `jog`; both followers are frozen first, and board detection and auto-reconnect pause. While a native menu or dialog is open, jogs count as zero.
 16. A real follower that replaces a virtual arm neither moves nor powers up until the user clicks ARM (`Arm.motion_block`, see "Virtual arms").
+17. A script never moves an arm after a person stopped it in ArmLab. While a script is connected to a pair, the page's FREEZE / RELAX / STOP, a follower fault (or the follower leaving) and Disconnect set that pair's `script_hold`; until the page's Resume scripts (or the last script on the pair leaving) every script `jog`, `set_target`, `play`, `pose` and `arm` is refused, checked on the event loop AND again on the controller thread right before the command runs, so a stop sent first always wins. A script can never end `motion_block`. See "Scripts".
 
 ## Leader arm
 
@@ -497,6 +498,38 @@ Another Python program on this computer can drive a **virtual follower** as if i
 - An acknowledged write is acted on before the next packet. Motion packets without a reply follow the 1 ms rule of `SimBus`; packets without motion registers do not count there.
 - A goal written while the torque is off counts when it comes on, however long that takes; without one the joint stays put. Not measured on a real motor.
 - While a program has the arm, Acceleration shapes the motion (100 steps/s^2 per unit), the gripper has its measured speed, and limp joints 2-4 (torque 0) sink to the rest pose. Operating modes other than 0 keep still.
+
+## Scripts
+
+A **script** is a Python program on this computer that drives an arm through ArmLab itself, over the same `/ws` as the page (docs/PYTHON.md "Drive the arm through ArmLab"). Unlike a program on the virtual port ("Programs") it reaches real arms too, through all of ArmLab's limits, and a person's FREEZE outranks it.
+
+### Who is a script
+- A `/ws` client whose handshake has **no Origin header**: browsers always send one, so it is not ArmLab's page (`origin_allowed` lets it in, as before). `/ws?role=hb` without Origin is still only the heartbeat socket. The desktop build's smoke test fails if the window's own page counts as a script.
+- `?name=` names it (at most 40 printable characters, else `"script"`); `?pair=B` and `select_pair` work as for the page. Every client gets an `id` (1, 2, ...). `?role=script` may be sent and means nothing more.
+- A script may send only `hb`, `jog`, `set_target`, `play`, `pose`, `stop`, `freeze`, `relax`, `arm`, `speed`, `select_pair` and `cal_read`, and only for the pair it is on (a `"pair"` field naming the other one is refused). Anything else: `{"type":"reply","req":n,"ok":false,"code":"not_for_scripts","error":"..."}` (sent also without `req`, like other errors). A script's `arm` never sends `unlock`: only the ARM button ends `motion_block`.
+- Everything else about these commands is as for the page (auto-arm, limits, speed, events, `hello`, `state` frames).
+
+### The latch (`script_hold`, per pair; invariant 17)
+- **Set** only while at least one script is connected to that pair, when:
+  - a page client (with Origin) sends `freeze`, `relax` or `stop` for that pair; `freeze` with `"all"` sets it on every pair that has a script. It is set before the stop is sent to the controller;
+  - the follower faults or leaves: its state becomes `FAULT`, `DISCONNECTED` or `ABSENT` from any other state (seen by the broadcast loop, also while a program takes the virtual arm);
+  - the page disconnects a script of that pair (`script_disconnect`).
+  A script's own `freeze`, `stop` or `relax` never sets it.
+- **While set:** the scripts of that pair get `jog`, `set_target`, `play`, `pose` and `arm` refused with `{"type":"reply","req":n,"ok":false,"code":"script_hold","error":"Frozen in ArmLab: click Resume scripts"}` (no reply without `req`: jogs come 10 times a second). Their jogs are zeroed the moment it is set. `hb`, `stop`, `freeze`, `relax`, `speed`, `cal_read` and `select_pair` still work. The page is not held.
+- The refusal is checked twice: when the message arrives and, through a `guard` passed to `Arm.set_target / play / play_recording / arm / ensure_armed`, on the controller thread right before the command runs. A script command already on its way when the stop comes is either run before the stop (which then stops it) or refused.
+- **Cleared** only by `{"cmd":"script_resume"}` from a page client (that pair; reply `{"hold": false}`), or by itself when the last script on that pair disconnects or moves to the other pair with `select_pair`.
+- Every change is sent to every client: `{"type":"event","kind":"script","msg":"Scripts paused: FREEZE in ArmLab"|"Scripts may move the arm again","data":{"hold":bool,"pair":"A"|"B"}}`.
+
+### Frames and page commands
+- `hello` and every `state` frame gain `"scripts": [{"id": 3, "name": "face_follow", "pair": "A", "jogging": false}]` (every connected script, any pair, in id order) and `"script_hold": bool` (the frame's pair).
+- `{"cmd":"script_disconnect","id":n}` (page only): sets that script's pair's latch, takes it out of the list at once, ignores anything more it sends and closes its socket with code **4001**. Reply `{"id": n}`; an unknown id is refused ("That script is not connected any more"). If it was the last script on its pair, the latch then clears by itself.
+- `{"cmd":"script_resume"}` (page only): see above.
+- Page (web/js/scripts.js): a top-bar badge "SCRIPT <name>" ("<n> scripts" for more) while any script is connected; amber while this pair is held. Clicking it lists the scripts, each with Disconnect. While `script_hold` and a script is on this pair: the amber banner "Scripts paused" with **Resume scripts** (after the fault / motor-setup / motion_block banners). A toast when a script connects or goes.
+
+### `~/.armlab/server.json` (`server/server_file.py`)
+- `{"http": <port>, "pid": <process id>, "version": "<ArmLab version or dev>"}`, so a script finds the web server. The environment variable `ARMLAB_SERVER_FILE` moves it (the test suite and a desktop app with its own data folder use that).
+- Written by `ArmLab._announce` once the web server listens (`ArmLab.http_server`, the `uvicorn.Server` that `main()` and `runner.ServerHandle` set; an ArmLab built without one, as in most tests, never writes it). Written atomically. Rewritten if it goes missing while ArmLab runs (another ArmLab that had replaced it stopped and removed its own), checked every 2 s.
+- Removed at shutdown only while it still holds this process's `pid` and port: the last ArmLab started owns it.
 
 ## Pairs (two leaders + two followers)
 

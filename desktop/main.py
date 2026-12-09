@@ -83,6 +83,8 @@ def run(argv: list[str]) -> int:
     data = Path(os.environ.get("ARMLAB_DATA_DIR") or native.default_data_dir()).resolve()
     os.environ["ARMLAB_DATA_DIR"] = str(data)          # before anything imports server.paths
     own = data != native.default_data_dir()                   # tests never meet the user's ArmLab
+    if own:                     # ...nor the user's scripts (~/.armlab/server.json, "Scripts")
+        os.environ.setdefault("ARMLAB_SERVER_FILE", str(data / "server.json"))
     one = native.OneInstance(
         data, "-" + hashlib.sha1(str(data).lower().encode()).hexdigest()[:8] if own else "")
     if not one.first:

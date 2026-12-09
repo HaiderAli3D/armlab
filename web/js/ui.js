@@ -14,6 +14,7 @@
 import { leaderOf, hasLeader, isTeleop, teleopLabel, toggleTeleop } from './leader.js';
 import { followerAbsent, boardsOf, boardNeedsAttention, isVirtual } from './arms.js';
 import { PROGRAM_TEXT, disconnectProgram, followerGone, programDrives } from './program.js';
+import { createScriptBadge, resumeScripts, scriptsHeld, scriptsOf } from './scripts.js';
 
 const TABS = ['drive', 'tricks', 'teach', 'calibrate', 'motors', 'maths'];
 const TAB_KEY = 'armlab.tab';
@@ -452,14 +453,18 @@ export function createUI(ctx) {
     ctx.twin?.showLeader?.(show);
   }
 
+  // SCRIPT badge (scripts.js): a Python script drives the arm through ArmLab
+  const scriptBadge = createScriptBadge(ctx, $('scriptBadge'));
+
   const banner = $('banner');
   const bannerBtn = $('bannerBtn');
   let bannerAction = null;
   bannerBtn.addEventListener('click', () => bannerAction?.());
+  const BANNER_ICON = { setup: '#i-motors', script: '#i-pause' };
   function showBanner(kind, title, msg, btnLabel = null, action = null) {
     banner.hidden = false;
     banner.dataset.kind = kind;
-    $('bannerIcon')?.querySelector('use')?.setAttribute('href', kind === 'setup' ? '#i-motors' : '#i-stop');
+    $('bannerIcon')?.querySelector('use')?.setAttribute('href', BANNER_ICON[kind] || '#i-stop');
     $('bannerTitle').textContent = title;
     $('bannerMsg').textContent = msg || '';
     bannerBtn.hidden = !btnLabel;
@@ -484,6 +489,7 @@ export function createUI(ctx) {
       document.body.classList.remove('follower-absent');
       $('absentNote').hidden = true;
       if (armTabs) armTabs.hidden = true;   // stale until the next state frame
+      scriptBadge.update(null);
       renderLeader(null);
     } else {
       $('offline').hidden = true;
@@ -555,6 +561,7 @@ export function createUI(ctx) {
     setStatePill(programDrives(st) ? 'PROGRAM' : st.state || 'DISCONNECTED');
     renderArmTabs(st);
     renderFollower(st);
+    scriptBadge.update(st);
 
     // speed: follow the server unless the user just touched the slider
     if (st.speed_pct != null && performance.now() - speedTouchedAt > 800 && Number(speed.value) !== st.speed_pct) {
@@ -600,7 +607,8 @@ export function createUI(ctx) {
     renderBanner(st);
   }
 
-  // banners: fault > no arm > motors need numbering > safety stops (load auto-freeze, when enabled)
+  // banners: fault > no arm > motors need numbering > real arm waits for ARM > scripts paused >
+  // safety stops (load auto-freeze, when enabled)
   function goMotors(arm) {
     selectTab('motors');
     ctx.motors?.showArm?.(arm);
@@ -628,6 +636,12 @@ export function createUI(ctx) {
     } else if (st.motion_block && !['CALIBRATING', 'MOTOR_SETUP'].includes(st.state)) {
       showBanner('setup', 'Real arm connected', 'It replaced the virtual arm and stays still until you click ARM.', 'ARM',
         () => armBtn.click());
+    } else if (scriptsHeld(st)) {
+      // A person stopped the arm (FREEZE, RELAX, STOP) or it faulted: its scripts stay still.
+      const mine = scriptsOf(st).filter((s) => s.pair === (st.pair || 'A'));
+      const who = mine.length === 1 ? `“${mine[0].name}”` : `${mine.length} scripts`;
+      showBanner('script', 'Scripts paused', `${who} may not move the arm until you resume ${mine.length === 1 ? 'it' : 'them'}.`,
+        'Resume scripts', () => resumeScripts(ctx));
     } else if (alerts && alerts !== dismissedAlerts && st.state !== 'ABSENT') {
       showBanner('alert', 'Safety stop', alerts, 'Dismiss', () => { dismissedAlerts = alerts; hideBanner(); });
     } else {

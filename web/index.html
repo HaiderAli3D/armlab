@@ -52,6 +52,7 @@
       <symbol id="i-motors" viewBox="0 0 24 24"><rect x="3" y="7" width="13" height="12" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="9.5" cy="7" r="3" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="9.5" cy="7" r=".9" fill="currentColor"/><path d="M16 14h2.5a2.5 2.5 0 0 0 2.5-2.5V8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M7 15.5h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
       <symbol id="i-maths" viewBox="0 0 24 24"><path d="M17.5 6.5V4H6l7 8-7 8h11.5v-2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
       <symbol id="i-update" viewBox="0 0 24 24"><path d="M12 3.5v11M7.5 10.5l4.5 4.5 4.5-4.5M4 16v2.5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="5" width="3.6" height="14" rx="1.2" fill="currentColor"/><rect x="13.9" y="5" width="3.6" height="14" rx="1.2" fill="currentColor"/></symbol>
       <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     </defs>
   </svg>
@@ -88,6 +89,15 @@
       <div class="state-pill" id="statePill" data-state="CONNECTING">
         <span class="state-led"></span><span id="stateText">CONNECTING</span>
       </div>
+
+      <!-- A Python script drives the arm through ArmLab (js/scripts.js): click to disconnect it -->
+      <button class="conn script-badge" id="scriptBadge" data-held="false" hidden aria-haspopup="dialog" aria-expanded="false">
+        <span class="conn-dot"></span>
+        <span class="conn-text">
+          <span class="conn-label"><span class="script-tag">SCRIPT</span><span class="script-name"></span></span>
+          <span class="conn-port">connected</span>
+        </span>
+      </button>
 
       <div class="spacer"></div>
 

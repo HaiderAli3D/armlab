@@ -496,7 +496,8 @@ def test_a_choice_that_timed_out_changes_nothing_later(tmp_path, monkeypatch):
 def test_freeze_is_not_held_up_by_a_choice_that_takes_long(rig):
     """The page has one socket and its messages are handled in turn."""
     class Socket:
-        headers, query_params = {}, {}
+        # a browser always sends Origin (without it, it would be a script: PROTOCOL.md "Scripts")
+        headers, query_params = {"origin": "http://localhost:8000"}, {}
 
         def __init__(self):
             self.inbox, self.out = asyncio.Queue(), []
