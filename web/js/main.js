@@ -158,6 +158,7 @@ async function boot() {
     em.emit('state', msg);
   });
   ctx.ws.on('event', (msg) => em.emit('event', msg));
+  ctx.ws.on('ik', (msg) => { if (msg.script) ctx.twin?.showIkTarget?.(msg.xyz, msg.ok); });
 
   ctx.ui.setConnection(false);
   applyJointColors(config);
@@ -413,6 +414,10 @@ function wireEvents(ctx) {
       case 'program':
         sound.blip(!!ev.data?.driving);
         ui.toast(msg, 'info', { key: 'program' });
+        break;
+      case 'script':
+        // Scripts paused / resumed: the banner says it for this arm; a toast for the other one.
+        if (ev.data?.hold && ev.data?.pair !== ctx.pair) ui.toast(`Arm ${ev.data.pair}: ${msg}`, 'warn', { key: 'script' });
         break;
       default: if (msg) ui.toast(msg, 'info');
     }

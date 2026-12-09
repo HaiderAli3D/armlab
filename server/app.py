@@ -39,11 +39,13 @@ from fastapi.staticfiles import StaticFiles
 
 from server import calibration as calib
 from server import motor_setup as ms
+from server import server_file
 from server import tricks as tr
 from server import updater as upd
 from server.arm import PLUG_FOLLOWER, SETUP_STATES, Arm, ArmError, awake_clock
 from server.feetech import decode_sm, encode_sm
 from server.leader import Leader
+from server import ik as ikmod
 from server import ports as portsel
 from server.paths import DATA_DIR, RESOURCE_DIR
 from server.ports import AbsentBus
@@ -102,9 +104,34 @@ CLOSING = "ArmLab is closing"
 UPDATE_HOLD_S = 75.0
 RESTORING = "A calibration is being restored"
 # commands that end an idle animation (the user took over)
-TAKEOVER_CMDS = {"set_target", "freeze", "relax", "arm", "pose", "play", "stop", "teleop_start",
+TAKEOVER_CMDS = {"set_target", "ik_target", "freeze", "relax", "arm", "pose", "play", "stop", "teleop_start",
                  "rec_start", "teach_start", "cal_begin", "motors_setup_begin",
                  "motors_fix_baud", "reconnect"}
+# Scripts (PROTOCOL.md "Scripts"): a /ws client without an Origin header is a Python program on
+# this computer, not ArmLab's page. It may only drive the arm, and a person's stop outranks it.
+SCRIPT_CMDS = {"hb", "jog", "set_target", "ik_target", "play", "pose", "stop", "freeze", "relax", "arm",
+               "speed", "select_pair", "cal_read"}
+SCRIPT_MOVES = {"jog", "set_target", "ik_target", "play", "pose", "arm"}   # refused while script_hold is set
+PAGE_STOPS = {"freeze", "relax", "stop"}                     # from the page: set script_hold
+SCRIPT_HOLD = "Frozen in ArmLab: click Resume scripts"
+SCRIPT_GONE = 4001          # close code of a script that the page disconnected
+LOST = ("FAULT", "DISCONNECTED", "ABSENT")   # the follower faulted or left: scripts pause
+_CUR_SCRIPT: contextvars.ContextVar = contextvars.ContextVar("armlab_script", default=None)
+
+
+class ScriptRefused(ArmError):
+    """A script's command that is refused; ``code`` goes into the reply ("not_for_scripts",
+    "script_hold")."""
+
+    def __init__(self, code: str, msg: str):
+        super().__init__(msg)
+        self.code = code
+
+
+def script_name(raw: str | None) -> str:
+    """?name= of a script: at most 40 printable characters, "script" if there is none."""
+    name = "".join(ch for ch in str(raw or "") if ch.isprintable()).strip()[:40].strip()
+    return name or "script"
 
 
 def export_path(which: str, sim: bool = False, pair: str = "A") -> Path:
@@ -202,7 +229,8 @@ def origin_allowed(origin: str | None, hosts=LOOPBACK, port: int | None = None,
     (cross-site websocket hijacking). The Origin is compared with what THIS server knows about
     itself (its own names and port, fixed at start), never with the request's Host header, so a
     foreign name pointed at this computer (DNS rebinding) is refused too. No Origin = not a
-    browser (scripts, tests): allowed, such a program already runs on this computer.
+    browser: allowed, such a program already runs on this computer. On /ws it is a *script*
+    (PROTOCOL.md "Scripts"): it may only drive the arm, and a person's FREEZE outranks it.
     ``extra``: exact origins allowed on top (--allow-origin)."""
     if not origin:
         return True
@@ -226,13 +254,17 @@ def origin_allowed(origin: str | None, hosts=LOOPBACK, port: int | None = None,
 # --------------------------------------------------------------------------- per-client sender
 
 class Client:
-    def __init__(self, ws: WebSocket):
+    def __init__(self, ws: WebSocket, script: bool = False, name: str | None = None, cid: int = 0):
         self.ws = ws
         self.q: asyncio.Queue = asyncio.Queue(maxsize=200)
         self.jogging = False
         self.pair = "A"            # the pair this client looks at / drives (select_pair)
         self.arm_fail_at = -1e9    # last failed jog auto-arm (don't retry every heartbeat)
         self.task: asyncio.Task | None = None
+        self.id = cid
+        self.script = script       # no Origin header: a program, not ArmLab's page ("Scripts")
+        self.name = name           # scripts: ?name=, shown in the page's SCRIPT badge
+        self.cut = False           # disconnected by the page: nothing more it sends counts
 
     def send(self, msg: dict, droppable: bool = False) -> None:
         """Queue a frame. State frames are droppable when a slow client falls behind."""
@@ -293,6 +325,10 @@ class PairState:
         self.program_bus: ProgramBus | None = None
         self.programs_ok = True              # False after "Disconnect program"
         self.real_cal: dict | None = None    # of the real follower a virtual one stands in for
+        # Scripts (PROTOCOL.md "Scripts"): set by a person's stop while a script is on this pair;
+        # script motion is refused until Resume scripts, or until the last script leaves.
+        self.script_hold = False
+        self.follower_was: str | None = None   # follower state at the last broadcast (fault edge)
 
 
 PAIR_ATTRS = ("arm", "port", "leader", "follower_info", "leader_info", "leader_calibration",
@@ -414,6 +450,13 @@ class ArmLab:
         self._inflight = 0                     # websocket commands being handled
         self._left_powered: dict[str, dict] = {}   # unplugged while holding: board key -> arm
         self.exit_problems: list[str] = []     # what the shutdown could not put right
+        self._client_seq = 0                   # websocket clients get ids 1, 2, ... (scripts list)
+        self._closing_scripts: set[asyncio.Task] = set()   # sockets of scripts the page cut off
+        # ~/.armlab/server.json (server_file.py): written once http_server (uvicorn.Server, set by
+        # main() / runner.ServerHandle) listens; tests that build an ArmLab never write it.
+        self.http_server = None
+        self._served: dict | None = None
+        self._announce_task: asyncio.Task | None = None
         self._register_initial(arm, leader)
 
     # ---- lifecycle
@@ -439,6 +482,8 @@ class ArmLab:
         self._bcast = asyncio.create_task(self._broadcast_loop())
         if self._list_ports is not None:
             self._watch_task = asyncio.create_task(self._watch_loop())
+        if self.http_server is not None:
+            self._announce_task = asyncio.create_task(self._announce())
         if self.open_browser_url:
             url = self.open_browser_url
             threading.Timer(1.0, lambda: webbrowser.open(url)).start()
@@ -449,9 +494,12 @@ class ArmLab:
             for pid, p in self.pairs.items():
                 if p.program_bus is not None:
                     self._save_virtual_cal(pid, p.program_bus)
-        for t in (self._bcast, self._watch_task):
+        for t in (self._bcast, self._watch_task, self._announce_task):
             if t:
                 t.cancel()
+        if self._served is not None:          # scripts must not find a server that is going away
+            server_file.remove(self._served)
+            self._served = None
         holding = False
         for pid in PAIRS:
             with self._as(pid):
@@ -542,9 +590,12 @@ class ArmLab:
         return out
 
     async def freeze_all(self) -> None:
-        for p in self.pairs.values():
+        """The desktop app's own FREEZE (Arm menu, a page that crashed or reloads, closing). It
+        pauses scripts as the page's FREEZE does (PROTOCOL.md "Scripts")."""
+        for pid, p in self.pairs.items():
             p.idle = None
             p.last_active = time.monotonic()
+            self._set_script_hold(pid, True, "FREEZE in ArmLab")
         await asyncio.gather(*(asyncio.to_thread(p.arm.freeze) for p in self.pairs.values()),
                              return_exceptions=True)
 
@@ -895,7 +946,9 @@ class ArmLab:
                 "leader_uncalibrated": bool(ld) and leader_uncalibrated(self.leader_calibration),
                 "servo": self.arm.servo_info(),
                 "boards": self.boards_frame(),
-                "pair": _CUR_PAIR.get(), "pairs": self.pairs_frame(), "arms": self.arms_frame()}
+                "pair": _CUR_PAIR.get(), "pairs": self.pairs_frame(), "arms": self.arms_frame(),
+                "scripts": self.scripts_frame(),
+                "script_hold": self.pairs[_CUR_PAIR.get()].script_hold}
 
     def send_hello_all(self):
         cache: dict[str, dict] = {}
@@ -950,6 +1003,8 @@ class ArmLab:
         snap["idle"] = {"name": st.get("name"), "mode": st.get("mode")} if st else None
         snap["idle_after_s"] = self._idle_after_s()
         snap["pair"] = _CUR_PAIR.get()
+        snap["scripts"] = self.scripts_frame()
+        snap["script_hold"] = self.pairs[_CUR_PAIR.get()].script_hold
         return snap
 
     async def _broadcast_loop(self):
@@ -971,6 +1026,12 @@ class ArmLab:
                 p.last_active = now
         self._last_bcast = awake
         self._pump_events()
+        for pid, p in self.pairs.items():    # a follower that faults or leaves pauses its scripts
+            st = snaps[pid].get("state")
+            if st in LOST and p.follower_was not in LOST:
+                self._set_script_hold(pid, True, "the follower arm left" if st == "ABSENT"
+                                      else "the follower arm faulted")
+            p.follower_was = st
         frames = {}
         for pid in PAIRS:
             p = self.pairs[pid]
@@ -1064,6 +1125,154 @@ class ArmLab:
                 self._send_all(ev)
         self._held = keep
 
+    # ---- scripts (PROTOCOL.md "Scripts")
+    def scripts_on(self, pid: str) -> list:
+        """The scripts connected to pair ``pid``."""
+        return [c for c in self.clients
+                if getattr(c, "script", False) and getattr(c, "pair", "A") == pid]
+
+    def scripts_frame(self) -> list[dict]:
+        """Every connected script, for the page's SCRIPT badge (state frames and hello)."""
+        out = [c for c in self.clients if getattr(c, "script", False)]
+        return [{"id": c.id, "name": c.name, "pair": c.pair, "jogging": bool(c.jogging)}
+                for c in sorted(out, key=lambda c: c.id)]
+
+    def _set_script_hold(self, pid: str, on: bool, why: str = "") -> None:
+        """Set or clear the latch of pair ``pid``. It is only set while a script is connected
+        to that pair; their jogs stop at once. Every client hears of a change."""
+        p = self.pairs[pid]
+        scripts = self.scripts_on(pid)
+        if (on and not scripts) or p.script_hold == on:
+            return
+        p.script_hold = on
+        if on:
+            for c in scripts:
+                if c.jogging:
+                    c.jogging = False
+                    p.arm.jog([0.0] * 6)
+        msg = f"Scripts paused: {why}" if on else "Scripts may move the arm again"
+        print(f"[armlab] {msg} (arm {pid}{'' if on else ', ' + why})")
+        ev = {"type": "event", "kind": "script", "msg": msg, "data": {"hold": on, "pair": pid}}
+        for c in list(self.clients):
+            c.send(ev)
+
+    def _scripts_left(self, pid: str) -> None:
+        """A script left pair ``pid``: with no script left there, nothing is held any more."""
+        if not self.scripts_on(pid):
+            self._set_script_hold(pid, False, "no script left")
+
+    def _script_may(self, client, msg: dict) -> bool:
+        """May this script send this command now? If not, the refusal is sent here."""
+        cmd, req = msg.get("cmd"), msg.get("req")
+        if cmd not in SCRIPT_CMDS:
+            self._refuse(client, req, ScriptRefused(
+                "not_for_scripts", f"Scripts may not send {str(cmd)[:40]!r}: only ArmLab's page can"))
+            return False
+        mp = msg.get("pair")
+        if mp is not None and mp != client.pair and cmd != "select_pair":
+            self._refuse(client, req, ScriptRefused(
+                "not_for_scripts", "A script drives the arm it is connected to: send select_pair first"))
+            return False
+        if cmd in SCRIPT_MOVES and self.pairs[client.pair].script_hold:
+            self._refuse(client, req, ScriptRefused("script_hold", SCRIPT_HOLD))
+            return False
+        return True
+
+    @staticmethod
+    def _refuse(client, req, e: ScriptRefused) -> None:
+        if e.code == "script_hold" and req is None:
+            return       # a script's jogs come 10 times a second: no flood of replies
+        client.send({"type": "reply", "req": req, "ok": False, "code": e.code, "error": str(e)})
+
+    def _hold_guard(self):
+        """For a script's motion command (None for the page): checked again on the controller
+        thread right before the command runs, so a stop that was sent first always wins. A
+        script the page cut off is refused too: its last command may still be on its way, and
+        the latch clears when it was the last script on the arm."""
+        client = _CUR_SCRIPT.get()
+        if client is None:
+            return None
+        p = self.pairs[_CUR_PAIR.get()]
+
+        def guard() -> bool:
+            if p.script_hold or client.cut:
+                raise ScriptRefused("script_hold", SCRIPT_HOLD)
+            return True
+        return guard
+
+    def _guard_kw(self) -> dict:
+        g = self._hold_guard()
+        return {} if g is None else {"guard": g}
+
+    async def cmd_script_disconnect(self, msg):
+        """The page cuts a script off (its SCRIPT badge). The script's pair is held, which ends
+        by itself when that was the last script there. What the script set going (a slow
+        set_target, a looping trick) stops too: the arm holds where it is, as with STOP."""
+        try:
+            cid = int(msg.get("id"))
+        except (TypeError, ValueError):
+            raise ValueError("id must be the number of a connected script") from None
+        c = next((c for c in self.clients if getattr(c, "script", False) and c.id == cid), None)
+        if c is None:
+            raise ArmError("That script is not connected any more")
+        p = self.pairs[c.pair]
+        was_held = p.script_hold         # then the scripts moved nothing since: leave the arm be
+        self._set_script_hold(c.pair, True, f"{c.name} was disconnected")
+        c.cut = True     # from now on nothing it sends counts, and it is gone from the list
+        self.clients.discard(c)
+        print(f"[armlab] script {c.name!r} disconnected by the page")
+        self._scripts_left(c.pair)
+        # Closing a socket whose program does not read can take ~20 s. The page's FREEZE comes
+        # on the page's own socket, right behind this command, so the close must not hold it up.
+        t = asyncio.create_task(self._close_script(c))
+        self._closing_scripts.add(t)
+        t.add_done_callback(self._closing_scripts.discard)
+        await asyncio.sleep(0)           # (the close starts now)
+        if not was_held and p.arm.state in ("MOVING", "PLAYING"):
+            try:
+                await asyncio.to_thread(p.arm.stop_play)
+            except (ArmError, TimeoutError, OSError) as e:
+                print(f"[armlab] could not stop arm {c.pair} after disconnecting a script: {e}")
+        return {"id": cid}
+
+    @staticmethod
+    async def _close_script(c) -> None:
+        try:
+            await c.ws.close(code=SCRIPT_GONE, reason="Disconnected in ArmLab")
+        except Exception:
+            pass         # already gone
+
+    async def cmd_script_resume(self, msg):
+        """Resume scripts (the page's banner): scripts on this pair may move the arm again."""
+        self._set_script_hold(_CUR_PAIR.get(), False, "Resume scripts")
+        return {"hold": False}
+
+    def _http_port(self) -> int | None:
+        try:
+            return int(self.http_server.servers[0].sockets[0].getsockname()[1])
+        except Exception:
+            return self.origin_port
+
+    async def _announce(self) -> None:
+        """~/.armlab/server.json (server_file.py): written once the web server listens, and
+        again whenever it is missing (another ArmLab that had replaced it has stopped)."""
+        warned = False
+        while True:
+            try:
+                if self._served is None and getattr(self.http_server, "started", False):
+                    port = self._http_port()
+                    if port:
+                        self._served = await asyncio.to_thread(
+                            server_file.write, port, self.updater.version)
+                elif self._served is not None and not server_file.path().exists():
+                    self._served = await asyncio.to_thread(
+                        server_file.write, self._served["http"], self.updater.version)
+            except OSError as e:
+                if not warned:
+                    print(f"[armlab] could not write {server_file.path()}: {e}")
+                    warned = True
+            await asyncio.sleep(0.05 if self._served is None else 2.0)
+
     # ---- websocket session
     async def hb_session(self, ws: WebSocket):
         """Heartbeat-only socket (/ws?role=hb, from web/js/hb-worker.js): accepts {"cmd":"hb"}
@@ -1084,9 +1293,9 @@ class ArmLab:
             print(f"[armlab] heartbeat socket error: {e}")
 
     async def session(self, ws: WebSocket):
-        if not origin_allowed(ws.headers.get("origin"), self.origin_hosts, self.origin_port,
-                              self.origin_extra):
-            shown = "".join(ch for ch in (ws.headers.get("origin") or "")[:100] if ch.isprintable())
+        origin = ws.headers.get("origin")
+        if not origin_allowed(origin, self.origin_hosts, self.origin_port, self.origin_extra):
+            shown = "".join(ch for ch in (origin or "")[:100] if ch.isprintable())
             print(f"[armlab] refused a connection from another web page ({shown!r})")
             await ws.close(code=1008)
             return
@@ -1094,11 +1303,17 @@ class ArmLab:
             await self.hb_session(ws)
             return
         await ws.accept()
-        client = Client(ws)
+        self._client_seq += 1
+        # No Origin header: not a browser, so not ArmLab's page. A script ("Scripts").
+        script = not origin
+        client = Client(ws, script=script, cid=self._client_seq,
+                        name=script_name(ws.query_params.get("name")) if script else None)
         if ws.query_params.get("pair") in PAIRS:      # the page remembers its pair
             client.pair = ws.query_params.get("pair")
         client.task = asyncio.create_task(client.pump())
         self.clients.add(client)
+        if script:
+            print(f"[armlab] script {client.name!r} connected (arm {client.pair})")
         with self._as(client.pair):
             client.send(self.hello())
         try:
@@ -1120,21 +1335,30 @@ class ArmLab:
         except WebSocketDisconnect:
             pass
         except Exception as e:
-            print(f"[armlab] websocket error: {e}")
+            if not client.cut:               # (a script the page disconnected: no error)
+                print(f"[armlab] websocket error: {e}")
         finally:
             self.clients.discard(client)
             client.task.cancel()
             if client.jogging:   # stop a jog this client started (other clients' hb would mask the watchdog)
                 self.pairs[client.pair].arm.jog([0.0] * 6)
+            if client.script and not client.cut:
+                print(f"[armlab] script {client.name!r} disconnected")
+                self._scripts_left(client.pair)
 
     async def _handle(self, client: Client, msg: dict):
         """Run one command in the client's pair (or the pair named by the message)."""
         cmd = msg.get("cmd")
         req = msg.get("req")
         pid = getattr(client, "pair", "A")
+        if getattr(client, "cut", False):    # a script the page disconnected
+            return
         if cmd == "hb":                      # hot path: every arm, no reply
             for p in self.pairs.values():
                 p.arm.heartbeat()
+            return
+        script = getattr(client, "script", False)
+        if script and not self._script_may(client, msg):
             return
         if cmd == "select_pair":
             new = msg.get("pair")
@@ -1149,6 +1373,8 @@ class ArmLab:
             # A key / stick still held from driving the old arm must not move the new one:
             # jogs from this client are ignored until it lets go (a zero jog) or a moment passes.
             client.jog_hold_until = time.monotonic() + 0.6
+            if script and new != pid:
+                self._scripts_left(pid)
             with self._as(new):
                 client.send(self.hello())
             if req is not None:
@@ -1161,10 +1387,17 @@ class ArmLab:
                              "error": "pair must be 'A' or 'B'"})
                 return
             pid = mp
+        if not script and cmd in PAGE_STOPS:
+            # A person stopped the arm in ArmLab: scripts on it pause until Resume scripts. Set
+            # before the stop is sent, so no script command can slip in behind it.
+            for p in (PAIRS if cmd == "freeze" and msg.get("all") else (pid,)):
+                self._set_script_hold(p, True, f"{cmd.upper()} in ArmLab")
         tok = _CUR_PAIR.set(pid)
+        stok = _CUR_SCRIPT.set(client if script else None)
         try:
             await self._handle_in_pair(client, msg)
         finally:
+            _CUR_SCRIPT.reset(stok)
             _CUR_PAIR.reset(tok)
 
     async def _handle_in_pair(self, client: Client, msg: dict):
@@ -1211,13 +1444,26 @@ class ArmLab:
                 loop = asyncio.get_running_loop()
                 if loop.time() - client.arm_fail_at < 1.0:
                     return
+                guard = self._hold_guard()
                 try:
-                    await asyncio.to_thread(self.arm.ensure_armed)
+                    if guard is None:
+                        await asyncio.to_thread(self.arm.ensure_armed)
+                    else:
+                        await asyncio.to_thread(self.arm.ensure_armed, guard)
+                except ScriptRefused as e:
+                    self._refuse(client, req, e)
+                    return
                 except (ArmError, TimeoutError, OSError) as e:
                     client.arm_fail_at = loop.time()
                     client.send({"type": "reply", "req": req, "ok": False,
                                  "error": str(e) or "could not arm"})
                     return
+            if _CUR_SCRIPT.get() is not None and (self.pairs[_CUR_PAIR.get()].script_hold
+                                                  or client.cut):
+                # a person stopped the arm (or cut the script off) while this jog waited
+                # (idle takeover, arming)
+                self._refuse(client, req, ScriptRefused("script_hold", SCRIPT_HOLD))
+                return
             self.arm.jog(vel)
             client.jogging = any(bool(v) for v in vel)
             if req is not None:
@@ -1233,6 +1479,8 @@ class ArmLab:
             data = await handler(msg)
             if req is not None:
                 client.send({"type": "reply", "req": req, "ok": True, "data": data or {}})
+        except ScriptRefused as e:
+            self._refuse(client, req, e)
         except (ArmError, calib.CalibrationError, ms.MotorSetupError, ValueError, KeyError,
                 TimeoutError, OSError) as e:
             err = str(e) or e.__class__.__name__
@@ -1313,7 +1561,52 @@ class ArmLab:
         pose = msg.get("pose")
         if not isinstance(pose, list):
             raise ValueError("pose must be a list of 6 values")
-        await self._call(self.arm.set_target, pose)
+        kw = self._guard_kw()
+        if msg.get("dps") is not None:       # the joints go there at most this fast (deg/s)
+            try:
+                dps = float(msg["dps"])
+            except (TypeError, ValueError):
+                dps = math.nan
+            if not (math.isfinite(dps) and dps > 0):
+                raise ValueError("dps must be a number above 0 (degrees per second)")
+            kw["dps"] = dps
+        await self._call(self.arm.set_target, pose, **kw)
+
+    async def cmd_ik_target(self, msg):
+        """Move the gripper tip to a point (PROTOCOL.md "ik_target"): solve on the server, then
+        the normal set_target path (soft limits, speed caps, dps, script hold)."""
+        def num(key, v, lo=-math.inf, hi=math.inf):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) \
+                    or not lo <= v <= hi:
+                raise ValueError(f"ik_target: {key} must be a real number"
+                                 + ("" if lo == -math.inf else f" from {lo:g} to {hi:g}"))
+            return float(v)
+        xyz = msg.get("xyz")
+        if not isinstance(xyz, list) or len(xyz) != 3:
+            raise ValueError("ik_target: xyz must be a list of 3 numbers (x, y, z in metres)")
+        xyz = [num("xyz", v, -2.0, 2.0) for v in xyz]
+        pitch = None if msg.get("pitch") is None else num("pitch", msg["pitch"], -180, 180)
+        roll = None if msg.get("roll") is None else num("roll", msg["roll"], -360, 360)
+        grip = None if msg.get("grip") is None else num("grip", msg["grip"], 0, 100)
+        kw = self._guard_kw()
+        if msg.get("dps") is not None:
+            kw["dps"] = num("dps", msg["dps"], 1e-9)
+        seed, lims = self.arm.ik_frame()
+        if roll is not None:
+            roll = min(max(roll, lims[4][0]), lims[4][1])
+            seed[4] = roll
+        dirs = tuple(-1 if j.get("dir") == -1 else 1 for j in (self.cfg.get("joints") or [])[:6])
+        dirs = dirs + (1,) * (6 - len(dirs))
+        q, err, perr = await asyncio.to_thread(ikmod.solve_ik, xyz, seed, lims, pitch, dirs)
+        ok = err * 1000 <= ikmod.OK_MM and (perr is None or perr <= ikmod.OK_PITCH_DEG)
+        await self._call(self.arm.set_target, q[:4] + [roll, grip], **kw)
+        pose = [round(v, 2) for v in q[:4]] + [round(seed[4], 2),
+                                              round(seed[5] if grip is None else grip, 2)]
+        out = {"ok": ok, "err_mm": round(err * 1000, 2), "pose": pose}
+        ev = {"type": "ik", **out, "xyz": xyz, "req": msg.get("req"),
+              "script": _CUR_SCRIPT.get() is not None}
+        self._send_all(ev)
+        return out
 
     async def cmd_freeze(self, msg):
         """FREEZE. With "all": every arm (the page's red button: all arms are on screen, so
@@ -1336,6 +1629,9 @@ class ArmLab:
     async def cmd_arm(self, msg):
         # "confirm" is accepted for compatibility; arming never asks any more.
         # "unlock": a click on the ARM button while the page showed motion_block.
+        kw = self._guard_kw()
+        if kw:           # a script: only the ARM button itself may end motion_block
+            return await self._call(self.arm.arm, True, False, **kw)
         return await self._call(self.arm.arm, True, bool(msg.get("unlock")))
 
     async def cmd_speed(self, msg):
@@ -1348,13 +1644,15 @@ class ArmLab:
         t = tr.find_trick(self.tricks, name)
         if t is None:
             raise ArmError(f"pose '{name}' is missing from tricks/builtin.json")
-        await self._call(self.arm.play, t["keyframes"], name)
+        await self._call(self.arm.play, t["keyframes"], name, **self._guard_kw())
 
     async def cmd_play(self, msg):
+        kw = self._guard_kw()            # a script's: checked again right before it starts
         if msg.get("keyframes") is not None:
             t = tr.validate_trick({"name": msg.get("name") or "teach", "keyframes": msg["keyframes"],
                                    "interp": msg.get("interp")})
-            await self._call(self.arm.play, t["keyframes"], str(msg.get("name") or "teach"), t["interp"])
+            await self._call(self.arm.play, t["keyframes"], str(msg.get("name") or "teach"), t["interp"],
+                             **kw)
             return {"name": msg.get("name") or "teach"}
         name = msg.get("name")
         t = tr.find_trick(self.tricks, name)
@@ -1363,12 +1661,12 @@ class ArmLab:
         if tr.is_recording(t):
             note = self._rec_note(t)
             await self._call(self.arm.play_recording, self.rec_frames[t["id"]], t["id"],
-                             bool(msg.get("loop")))
+                             bool(msg.get("loop")), **kw)
             return {"name": t["id"], "note": note}
         interp = t.get("interp") or "cosine"
         if interp not in tr.INTERPS:
             raise ValueError(f"trick {name!r} has an unknown interp {interp!r}")
-        await self._call(self.arm.play, t["keyframes"], t["id"], interp)
+        await self._call(self.arm.play, t["keyframes"], t["id"], interp, **kw)
         return {"name": t["id"]}
 
     async def cmd_stop(self, msg):
@@ -3322,11 +3620,15 @@ def main(argv=None):
     print(f"[armlab] ArmLab starting with the {desc}")
     print(f"[armlab] Open {url}   (Ctrl+C to stop)")
     import uvicorn
+    # uvicorn.run() made by hand, so the lab can tell when the server listens (server.json)
+    server = uvicorn.Server(uvicorn.Config(app, host=args.host, port=args.http_port,
+                                           log_level="warning"))
+    lab.http_server = server
     try:
-        uvicorn.run(app, host=args.host, port=args.http_port, log_level="warning")
+        server.run()
     except KeyboardInterrupt:
         pass
-    return 0
+    return 0 if server.started else 1
 
 
 if __name__ == "__main__":

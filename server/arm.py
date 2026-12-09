@@ -178,6 +178,7 @@ class Arm:
         self.state = "DISCONNECTED"
         self.cmd: list[float] = [2048.0] * N       # commanded target (raw, float)
         self.goal: list[float | None] = [None] * N  # set_target destination (raw)
+        self.goal_dps: list[float | None] = [None] * N  # its speed cap (set_target "dps"), joints 0..4
         self.goal_sent: list[int | None] = [None] * N
         self.jog_vel = [0.0] * N
         self.speed_pct = float(config.get("speed_default_pct", 100))
@@ -368,9 +369,29 @@ class Arm:
             self.speed_pct = max(10.0, min(hi, float(pct)))
             return self.speed_pct
 
-    def set_target(self, pose) -> None:
-        """pose: 6 values in user units, None = keep. Cancels jog / playback."""
-        self._submit(lambda: self._do_set_target(pose))
+    def set_target(self, pose, dps: float | None = None, guard=None) -> None:
+        """pose: 6 values in user units, None = keep. Cancels jog / playback. ``dps``: the joints
+        given go there at most this fast (deg/s; the gripper keeps its own speed). ``guard``:
+        checked on the controller thread right before (it raises, or returns False -> nothing
+        moves), so a stop that came first always wins (app.py: scripts, see "Scripts")."""
+        def go():
+            if guard is not None and not guard():
+                raise ArmError("cancelled")
+            self._do_set_target(pose, dps)
+        self._submit(go)
+
+    def ik_frame(self) -> tuple[list[float], list[tuple[float, float]]]:
+        """For ik_target: where the arm is headed (each joint's goal, else its command, else its
+        reading; user units) and the soft limits in user units."""
+        with self._lock:
+            seed, lims = [], []
+            for k in range(N):
+                r = self.goal[k] if self.goal[k] is not None else (
+                    self.cmd[k] if self.torque_on and self.cmd[k] is not None else self.raw[k])
+                seed.append(0.0 if r is None else self.to_user(k, r))
+                lo, hi = (self.to_user(k, v) for v in self.soft_range(k))
+                lims.append((min(lo, hi), max(lo, hi)))
+            return seed, lims
 
     def freeze(self) -> None:
         try:
@@ -400,11 +421,14 @@ class Arm:
                 raise ArmError(f"Still powered or not answering: {', '.join(bad)}")
         self._submit(go, timeout=timeout)
 
-    def arm(self, confirm: bool = True, unlock: bool = False) -> dict:
+    def arm(self, confirm: bool = True, unlock: bool = False, guard=None) -> dict:
         """Torque on. ``confirm`` is accepted for compatibility and ignored: arming never asks
         any more (out-of-range joints are eased back in at rearm_speed_dps). ``unlock``: the user
-        clicked ARM knowing about motion_block, which ends it (only if arming works)."""
+        clicked ARM knowing about motion_block, which ends it (only if arming works). ``guard``:
+        as in set_target."""
         def go():
+            if guard is not None and not guard():
+                raise ArmError("cancelled")
             why = self.motion_block
             if unlock:
                 self.block_motion(None)
@@ -425,9 +449,14 @@ class Arm:
         if self.motion_block and self.state != "ABSENT":
             raise ArmError(self.motion_block)
 
-    def ensure_armed(self) -> bool:
-        """Arm if relaxed/teaching (no-op when already holding). Returns True if it armed."""
-        return self._submit(self._auto_arm)
+    def ensure_armed(self, guard=None) -> bool:
+        """Arm if relaxed/teaching (no-op when already holding). Returns True if it armed.
+        ``guard``: as in set_target."""
+        def go():
+            if guard is not None and not guard():
+                raise ArmError("cancelled")
+            return self._auto_arm()
+        return self._submit(go)
 
     def play(self, keyframes, name: str = "trick", interp: str = "cosine", loop: bool = False,
              guard=None, gentle: bool = False) -> None:
@@ -441,10 +470,15 @@ class Arm:
             self._do_play(keyframes, name, interp, loop, gentle)
         self._submit(go)
 
-    def play_recording(self, rows, name: str, loop: bool = False) -> None:
+    def play_recording(self, rows, name: str, loop: bool = False, guard=None) -> None:
         """Repeat a recorded movement exactly (tricks.TrackPlayer): in its own time, whatever
-        speed_pct says. Only the move to its start follows speed_pct. loop: until stopped."""
-        self._submit(lambda: self._start_play(lambda: self._make_track(rows, loop), name, loop))
+        speed_pct says. Only the move to its start follows speed_pct. loop: until stopped.
+        ``guard``: as in set_target."""
+        def go():
+            if guard is not None and not guard():
+                raise ArmError("cancelled")
+            self._start_play(lambda: self._make_track(rows, loop), name, loop)
+        self._submit(go)
 
     def stop_play(self) -> None:
         self._submit(lambda: self._do_freeze(None, quiet=True, tele_reason="stop", keep_take=True),
@@ -1100,6 +1134,7 @@ class Arm:
         with self._lock:
             self.jog_vel = [0.0] * N
         self.goal = [None] * N
+        self.goal_dps = [None] * N
         self.player = None
         self.play_name = None
         self._play_loop = False
@@ -1140,7 +1175,7 @@ class Arm:
         self._drop_lead()
         self._emit("teleop", "Leader released", {"active": False, "reason": reason})
 
-    def _do_set_target(self, pose) -> None:
+    def _do_set_target(self, pose, dps: float | None = None) -> None:
         self._check_block()
         self._end_teleop("move")
         self._require_torque("move")
@@ -1153,6 +1188,7 @@ class Arm:
                 u = float(pose[k])
                 if math.isfinite(u):
                     self.goal[k] = self.clamp_raw(k, self.to_raw(k, u))
+                    self.goal_dps[k] = dps if k != GRIPPER else None
         if any(g is not None for g in self.goal):
             self.state = "MOVING"
 
@@ -1474,8 +1510,14 @@ class Arm:
                 self.cmd[k] = self._leash(k, nxt)
         elif any(g is not None for g in self.goal):
             for k in range(N):
-                if self.goal[k] is not None and self._toward(k, self.goal[k], self.max_rate(k) * scale, dt):
+                if self.goal[k] is None:
+                    continue
+                rate = self.max_rate(k) * scale
+                if self.goal_dps[k] is not None:      # set_target "dps": slower, never faster
+                    rate = min(rate, self.goal_dps[k] * STEPS_PER_DEG)
+                if self._toward(k, self.goal[k], rate, dt):
                     self.goal[k] = None
+                    self.goal_dps[k] = None
             self.state = "MOVING" if any(g is not None for g in self.goal) else "HOLDING"
         elif self.state == "MOVING":          # the jog ended
             self.state = "HOLDING"
@@ -1551,6 +1593,7 @@ class Arm:
             # The rest of the way (EASE_LEAD_TICKS at most) at the normal rate, not in one jump.
             if self.state in ("HOLDING", "MOVING") and self.goal[k] is None:
                 self.goal[k] = self.cmd[k]
+                self.goal_dps[k] = None
             self.cmd[k] = near
 
     # ============================================================================ state frame

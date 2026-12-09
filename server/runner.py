@@ -37,6 +37,7 @@ class ServerHandle:
         # Without a limit uvicorn waits for open pages before lab.shutdown() stops the arms.
         self._server = uvicorn.Server(uvicorn.Config(app, log_level="warning", log_config=None,
                                                      timeout_graceful_shutdown=3))
+        lab.http_server = self._server       # it writes ~/.armlab/server.json once this listens
         self._thread = threading.Thread(target=self._run, name="armlab-server", daemon=True)
 
     def _run(self) -> None:

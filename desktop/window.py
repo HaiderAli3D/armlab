@@ -475,6 +475,11 @@ class Desktop:
                     self.lab.clients and self.lab.quiet() and self.page("ping") is True
                     and all(p.arm.state == "RELAXED" for p in self.lab.pairs.values())):
                 time.sleep(0.2)
+            # The window's page must send Origin, or ArmLab would take it for a script ("Scripts")
+            # (a copy: the server's loop adds and removes clients meanwhile)
+            res.update(page_is_script=any(getattr(c, "script", False) for c in list(self.lab.clients)))
+            if res["page_is_script"]:
+                raise RuntimeError("the page's websocket has no Origin header: it counts as a script")
             res.update(clients=len(self.lab.clients), ping=self.page("ping"),
                        arms=[p.arm.state for p in self.lab.pairs.values()],
                        tricks=len(self.lab.tricks),
