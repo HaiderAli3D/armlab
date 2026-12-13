@@ -231,10 +231,12 @@ export default function init(ctx) {
     draftNote.replaceChildren(
       h('span', { html: icon('info', 16) }),
       h('span', {}, `You have ${frames.length} unsaved pose${frames.length === 1 ? '' : 's'} from an older version of Teach.`),
-      h('button.m-btn', { onclick: () => keepDraft(frames) }, 'Save them as a movement'),
+      h('button.m-btn', { onclick: keepDraft }, 'Save them as a movement'),
       h('button.m-btn.m-btn-ghost', { onclick: dropDraft }, 'Discard'));
   }
-  async function keepDraft(frames) {
+  async function keepDraft() {
+    const frames = draftPoses();          // (another tab may have saved them meanwhile)
+    if (!frames.length) { renderDraft(); return; }
     const mixed = frames.some((f) => f.rec);
     const keyframes = frames.flatMap((f) => (f.rec
       ? f.keyframes.map((k, i) => ({ pose: k.pose, grip: k.grip, t: k.t, ...(i === 0 ? { ease: true } : {}) }))
@@ -270,6 +272,8 @@ export default function init(ctx) {
     else if (saved && d.renamed && d.trick?.id === saved.trick.id) saved.field.setName(d.trick.name);
     render();
   });
+
+  window.addEventListener('storage', (e) => { if (e.key === DRAFT_KEY || e.key === null) renderDraft(); });
 
   renderBar(ctx.store.state);
   renderDraft();

@@ -64,7 +64,7 @@
   outline: 2px solid var(--m-accent); outline-offset: 2px;
 }
 .m-btn[hidden] { display: none; }
-.m-btn kbd, .m-kchip kbd, .m-strip-empty kbd {
+.m-btn kbd, .m-kchip kbd {
   font: 700 11px/1 var(--m-mono); padding: 3px 5px; border-radius: 4px;
   border: 1px solid var(--m-line); border-bottom-width: 2px; background: var(--m-bg); color: var(--m-text);
 }
@@ -243,12 +243,6 @@
 .m-tk-tile.is-playing { border-color: var(--m-accent); }
 .m-tk-tile.is-playing .m-tk-tilebar { opacity: 1; }
 .m-tk-tile.is-playing .m-tk-ico { background: var(--m-accent); color: var(--m-accent-ink); }
-.m-tk-del {
-  position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border-radius: 6px; display: grid; place-items: center;
-  background: var(--m-bg); border: 1px solid var(--m-line); color: var(--m-muted); cursor: pointer; opacity: 0; transition: opacity var(--m-t) var(--m-ease);
-}
-.m-tk-tile:hover .m-tk-del, .m-tk-tile:focus-within .m-tk-del { opacity: 1; }
-.m-tk-del:hover { color: var(--m-danger); border-color: var(--m-danger); }
 .m-tk-empty { margin: 0 0 8px; font-size: 13px; }
 .m-tk-empty[hidden] { display: none; }
 
@@ -822,14 +816,14 @@ body.show .m-mot-big { font-size: clamp(24px, 2.4vw, 34px); }
    Glass / spatial: refinements for content that lives inside the dock's frosted glass.
    ===================================================================== */
 /* radii concentric with the dock (20px outer, ~12px content inset) */
-.m-tk-tile, .m-frame, .m-fine, .m-ld, .m-unlock, .m-wizard, .m-mot-card, .m-mot-pick { border-radius: 12px; }
+.m-tk-tile, .m-fine, .m-ld, .m-unlock, .m-wizard, .m-mot-card, .m-mot-pick { border-radius: 12px; }
 .m-btn { border-radius: 8px; box-shadow: inset 0 1px 0 rgba(255,255,255,.05); }
 .m-btn-primary { box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 1px 2px rgba(0,0,0,.25); }
 .m-btn-big { border-radius: 12px; }
 .m-input { background: var(--m-bg); }
 
 /* cards: a lit top edge instead of a drop shadow; hover lifts the fill one step */
-.m-tk-tile, .m-frame, .m-fine, .m-mot-card, .m-mot-pick, .m-mot-jbtn { box-shadow: inset 0 1px 0 rgba(255,255,255,.045); }
+.m-tk-tile, .m-fine, .m-mot-card, .m-mot-pick, .m-mot-jbtn { box-shadow: inset 0 1px 0 rgba(255,255,255,.045); }
 .m-tk-tile { transition: border-color var(--m-t) var(--m-ease), background var(--m-t) var(--m-ease), transform 100ms var(--m-ease); }
 .m-tk-tile:active { transform: scale(.98); }
 .m-tk-tile.is-selected { background: color-mix(in srgb, var(--m-accent) 9%, var(--m-raise)); }
@@ -838,7 +832,7 @@ body.show .m-mot-big { font-size: clamp(24px, 2.4vw, 34px); }
 .m-key { border-radius: 9px; box-shadow: inset 0 1px 0 rgba(255,255,255,.06); }
 
 /* vibrancy: secondary text over glass a step brighter */
-.m-tk-desc, .m-pose-txt small, .m-kchip, .m-tk-hint, .m-frame-dur { color: var(--m-text-2); }
+.m-tk-desc, .m-pose-txt small, .m-kchip, .m-tk-hint { color: var(--m-text-2); }
 .m-mot-say-sub, .m-mot-pick-text { color: var(--m-text-2); }
 
 /* segmented controls as capsules */
@@ -855,7 +849,7 @@ body.show .m-mot-big { font-size: clamp(24px, 2.4vw, 34px); }
 .m-pre { background: rgba(6,7,9,.38); }
 
 @media (prefers-contrast: more) {
-  .m-tk-tile, .m-frame, .m-fine, .m-mot-card, .m-mot-pick, .m-key { border-color: var(--line-2); }
+  .m-tk-tile, .m-fine, .m-mot-card, .m-mot-pick, .m-key { border-color: var(--line-2); }
 }
 @media (prefers-reduced-motion: reduce) {
   .m-tk-tile:active { transform: none; }

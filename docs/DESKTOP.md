@@ -58,7 +58,7 @@ The app copies arm roles, calibration backups and saved tricks from the web vers
 (`%LOCALAPPDATA%\ArmLab`, on a Mac `~/ArmLab`) at its first start. This happens once; afterwards the two
 versions do not share changes. If you install the web version only later, its calibration backups and tricks
 are still copied at the next start, but not its arm roles. Not copied: an unsaved Teach draft and display preferences, because they live in
-the browser. Save a Teach draft as a trick first. Close one version before starting the other.
+the browser. Unsaved poses from an older Teach: open Teach and click **Save them as a movement** first. Close one version before starting the other.
 
 ## Use
 

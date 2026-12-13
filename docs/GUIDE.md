@@ -32,7 +32,7 @@ Not installed yet? Start with the [install steps](../README.md#install). The pic
    PLAYING or TELEOP).
 3. **Many things switch the motors on by themselves:** a jog key, a joint bar, dragging the arm in the 3D
    view, a pose, a trick and LEADER DRIVES. ArmLab does not ask first.
-4. **Support the arm before it goes limp.** RELAX, Start teaching, Re-calibrate, Revert, Restore calibration,
+4. **Support the arm before it goes limp.** RELAX, **Move by hand** in Teach, Re-calibrate, Revert, Restore calibration,
    motor numbering, Swap arms, and changing an arm's role or pair all let go of the arm. It may sink slowly
    or drop.
 5. **Clear the table before you play a trick.** It starts as soon as you click, at full speed unless you

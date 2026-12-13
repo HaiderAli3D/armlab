@@ -69,7 +69,6 @@ async function waitFor(pred, ms) {
 }
 
 /** Seconds at 100% speed (sum of keyframe t). */
-const isRec = (trick) => trick.kind === 'recording';
 function baseDuration(trick) {
   return (trick.keyframes || []).reduce((s, k) => s + (Number(k.t) || 0), 0);
 }
@@ -125,12 +124,6 @@ export default function init(ctx) {
   }
 
   function tile(trick) {
-    const del = trick.builtin === false
-      ? h('button.m-tk-del', {
-        title: `Delete "${trick.name}"`, 'aria-label': `Delete ${trick.name}`, html: icon('trash', 16),
-        onclick: (e) => { e.stopPropagation(); remove(trick); },
-      })
-      : null;
     const el = h('button.m-tk-tile', {
       dataset: { id: trick.id },
       title: trick.desc || trick.name,
@@ -146,8 +139,7 @@ export default function init(ctx) {
       h('div.m-tk-desc', {}, trick.desc || ''),
       h('div.m-tk-meta', {},
         h('span.m-tk-dur', {}, h('span', { html: icon('clock', 13) }), h('span.m-tk-durv', {}, durationLabel(trick))))),
-    h('div.m-tk-tilebar'),
-    del);
+    h('div.m-tk-tilebar'));
     return el;
   }
 
@@ -189,7 +181,7 @@ export default function init(ctx) {
     root.querySelectorAll('.m-tk-tile').forEach((el) => {
       const t = tricks.find((x) => x.id === el.dataset.id);
       const v = el.querySelector('.m-tk-durv');
-      if (t && v && !isRec(t)) v.textContent = durationLabel(t);
+      if (t && v) v.textContent = durationLabel(t);
     });
   }
 
@@ -199,11 +191,6 @@ export default function init(ctx) {
     endPreview();
     try {
       // previewKeyframes owns ghost visibility and hands it back on stop().
-      const p0 = isRec(trick) ? trick.preview?.[0] : null;
-      if (p0) {
-        stopPreview = ctx.twin?.previewKeyframes?.(trick.preview, [...p0.pose, p0.grip], { exact: true }) || null;
-        return;
-      }
       stopPreview = ctx.twin?.previewKeyframes?.(trick.keyframes || [], livePose(ctx.store.state),
         { loop: !!trick.idle, interp: trick.interp || 'cosine' }) || null;
     } catch (e) { console.warn('preview failed', e); }
@@ -353,7 +340,11 @@ export default function init(ctx) {
     stop,
     remove: (id) => { const t = tricks.find((x) => x.id === id); if (t) remove(t); },
     refresh,
-    playSelected: () => play(selectedId || tricks[0]?.id),
+    // (only what this tab shows: a movement last played from Teach is not drawn here)
+    playSelected: () => {
+      const shown = (t) => t.builtin !== false && !t.idle;
+      return play((tricks.find((t) => t.id === selectedId && shown(t)) || tricks.find(shown))?.id);
+    },
     get selected() { return selectedId; },
   };
 

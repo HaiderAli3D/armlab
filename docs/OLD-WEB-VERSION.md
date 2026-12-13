@@ -33,7 +33,7 @@ The installed version is in the `VERSION` file of the install folder.
 
 ## Change to the desktop app
 
-1. Save an unfinished Teach draft as a trick (drafts stay in the browser).
+1. Save unfinished Teach poses (they stay in the browser): in older versions with **Save as trick**, in newer ones with **Save them as a movement** in Teach.
 2. Relax the arm and close the web version.
 3. [Install the desktop app](../README.md#install). Its first start copies your arm roles, calibration backups
    and saved tricks. This happens once.

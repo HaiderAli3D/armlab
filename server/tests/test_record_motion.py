@@ -473,3 +473,40 @@ def test_arming_while_the_limp_arm_is_pushed_does_not_start_it(rig, dps):
     rig.arm.arm()
     rig.run(1)
     assert rig.phase() == "waiting"
+
+
+def test_turning_the_limp_wrist_past_its_end_is_not_a_full_turn_back(rig, tmp_path):
+    """Wrist roll turns all the way round; its reading wraps at 4095 -> 0. By hand it can go past
+    its soft range: the take stops at the limit, it never jumps to the other end."""
+    rig.ready()
+    rig.arm.teach_start()
+    rig.arm.rec_start()
+    for _ in range(120):                                   # 225 degrees, over the seam
+        rig.fbus.push(5, (rig.arm.raw[4] + 21) % 4096)
+        rig.run(0.02)
+    for _ in range(40):                                    # and a little way back
+        rig.fbus.push(5, (rig.arm.raw[4] - 21) % 4096)
+        rig.run(0.02)
+    _, rows = rig.stop(tmp_path)
+    steps = [abs(b[5] - a[5]) for a, b in zip(rows, rows[1:])]
+    assert max(steps) <= CONFIG["max_joint_speed_dps"] * 0.02 + 0.1
+    lo, hi = (rig.arm.to_user(4, v) for v in rig.arm.soft_range(4))
+    assert max(r[5] for r in rows) == pytest.approx(hi, abs=0.1)
+
+
+def test_letting_go_of_a_holding_arm_does_not_start_a_take(rig):
+    """Holding, the goals are where the motors are told to be; limp, where the arm is. The
+    difference (a loaded joint lags its goal) is no movement, nor is the arm settling."""
+    rig.ready()
+    rig.fbus.speed_override[2] = 0                         # a loaded shoulder: it lags its goal
+    rig.arm.set_target([None, rig.arm.pose()[1] + 4, None, None, None, None])
+    rig.run(1)
+    assert rig.arm.goal_sent[1] - rig.arm.raw[1] >= 40
+    rig.arm.rec_start()
+    rig.run(0.3)
+    rig.fbus.speed_override.pop(2)
+    rig.arm.teach_start()
+    for _ in range(10):
+        rig.fbus.push(2, rig.arm.raw[1] - 1)               # it sinks a little
+        rig.run(0.02)
+    assert rig.phase() == "waiting"
