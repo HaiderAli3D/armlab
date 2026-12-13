@@ -21,6 +21,11 @@ ONSET_TICKS = 2       # the command counts as begun once it is further than this
 PRE_ROLL_S = 0.1      # stillness kept before the command began
 # After motion that is not part of the take (leader catch-up, a trick): wait until the joints are
 # still, or this long if they never are (the user is already moving the leader).
+# By hand (a limp arm in Teach): what it would be held at is where it is, so the goal half of the
+# rule says nothing. A hand moves the arm faster than it sinks by itself or jitters: this far
+# within this long.
+HAND_TICKS = 34       # 3 degrees
+HAND_WINDOW_S = 0.5
 SETTLE_TICKS = 3
 SETTLE_S = 0.2
 SETTLE_MAX_S = 0.5
@@ -61,7 +66,7 @@ class Recorder:
         self.rest(now, goals, raw, pose)
         self._settle = (now + SETTLE_MAX_S, tuple(raw), now)
 
-    def step(self, now, goals, raw, pose, easing) -> None:
+    def step(self, now, goals, raw, pose, easing, hand: bool = False) -> None:
         if self.phase == "recording":
             self.full = len(self.frames) >= MAX_FRAMES or now - self.frames[0][0] > MAX_S
             if not self.full:
@@ -78,7 +83,7 @@ class Recorder:
         for k in range(N):
             if easing[k]:
                 self._from[k] = now
-        onsets = [self._onset(k) for k in range(N)]
+        onsets = [self._onset(k, now, hand) for k in range(N)]
         self._hits = self._hits + 1 if any(moved for moved, _ in onsets) else 0
         if self._hits >= MOVE_CYCLES:
             start = min(t for _, t in onsets if t is not None) - PRE_ROLL_S
@@ -96,15 +101,16 @@ class Recorder:
         self._settle = None
         return True
 
-    def _onset(self, k: int) -> tuple[bool, float | None]:
+    def _onset(self, k: int, now: float, hand: bool) -> tuple[bool, float | None]:
         """(joint k is moving as commanded, when that command began or None without one)."""
         rows = self._ring
-        base = next((r for r in rows if r[0] >= self._from[k] and r[2][k] is not None), None)
+        since = max(self._from[k], now - HAND_WINDOW_S) if hand else self._from[k]
+        base = next((r for r in rows if r[0] >= since and r[2][k] is not None), None)
         last = rows[-1]
         if base is None or last[2][k] is None:
             return False, None
         cmd = last[1][k] - base[1][k]
-        if abs(cmd) < CMD_TICKS:
+        if abs(cmd) < (HAND_TICKS if hand else CMD_TICKS):
             return False, None
         way = 1 if cmd > 0 else -1
         onset = base[0]

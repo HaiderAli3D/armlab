@@ -135,8 +135,7 @@ change to a real arm safely.
 
 - **29 ready-made tricks,** such as Wave hello, Dance and Pick & place, each with a 3D preview.
 - **27 idle animations** that loop on their own, and **Shuffle** to mix them.
-- **Record a movement:** press **Record**, move the arm with the sliders, the blue ball or a leader arm, and press **Stop recording**. ArmLab repeats it with the same timing, once or over and over.
-- **Teach your own:** pose the arm by hand, pose by pose, and save the move as a trick.
+- **Teach it a movement:** in **Teach**, press **Record**, move the arm with the sliders, the blue ball, a leader arm or your own hands, and press **Stop recording**. ArmLab repeats it with the same timing, once or over and over.
 - **Share tricks** as files with **File > Import trick** and **Export trick**.
 
 ![The Tricks screen previewing a bow on a see-through arm](docs/screenshots/tricks.png)

@@ -45,7 +45,7 @@ For the person in charge of the room. How each screen works is in the [guide](GU
 1. Click **Rest** and wait until the arm stops. With two followers, do this for **ARM A** and **ARM B**.
 2. Support **every** arm and close ArmLab. If it asks, choose **Relax and quit**: all arms go limp.
 3. Unplug the power.
-4. To remove tricks people made, click the bin on each tile in **Tricks** under **Yours**. To keep one, use
+4. To remove tricks people made, click the bin on each tile in **Teach** under **Your movements**. To keep one, use
    **File > Export trick** first.
 
 With the old web version, press **RELAX** while you support the arm, *then* close its black window. It does not

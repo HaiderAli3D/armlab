@@ -212,6 +212,7 @@ class Arm:
         self.rec: Recorder | None = None
         self._rec_cal: list = []
         self._takes: list[Take] = []      # finished, waiting for the app to save them
+        self._hand: list[float] | None = None   # by hand: positions followed across the 4095->0 seam
         # teleop (leader drives)
         self.leader = None                # Leader object while in TELEOP (read via frame() only)
         self.tele_phase = "catchup"
@@ -513,6 +514,7 @@ class Arm:
                 if self.state == "PLAYING":
                     raise ArmError("Stop the movement first")
                 self.rec = Recorder()
+                self._hand = None
             return {"phase": self.rec.phase}
         return self._submit(go)
 
@@ -534,6 +536,7 @@ class Arm:
 
     def _rec_end(self, reason: str) -> bool:
         r, self.rec = self.rec, None
+        self._hand = None
         if r is None or r.phase != "recording":
             return False
         with self._lock:
@@ -548,26 +551,45 @@ class Arm:
         if self.state in ("FAULT", "DISCONNECTED", "ABSENT", "CALIBRATING") + SETUP_STATES:
             self._rec_end("lost")
             return
+        was_hand = self._hand is not None
         if self.torque_on:
             goals = self.goal_sent
+            self._hand = None
         elif all(v is not None for v in self.raw):     # limp: where arming would hold it
-            goals = [int(round(self.clamp_raw(k, v))) for k, v in enumerate(self.raw)]
+            goals = [int(round(self.clamp_raw(k, v))) for k, v in enumerate(self._follow_hand())]
         else:
             return
         # User units now: the limits they depend on are gone once the board is unplugged.
         pose = [round(self.to_user(k, g), 2) for k, g in enumerate(goals)]
-        if r.phase == "waiting" and not self.torque_on:
+        if r.phase == "waiting" and not self.torque_on and (self.state != "TEACH" or not was_hand):
+            # (just let go: what the motors were told and where the arm is differ by however far a
+            # loaded joint lagged; that is no movement, so the hand rule starts afresh)
             r.rest(now, goals, self.raw, pose)
         elif r.phase == "waiting" and (self.state == "PLAYING" or (
                 self.state == "TELEOP" and self.tele_phase != "follow")):
             r.hold(now, goals, self.raw, pose)
         else:
             was = r.phase
-            r.step(now, goals, self.raw, pose, self._easing)
+            r.step(now, goals, self.raw, pose, self._easing, hand=self.state == "TEACH")
             if r.phase != was:
                 self._rec_cal = [[*self.lim[k], self.offset[k]] for k in range(N)]
             if r.full:
                 self._rec_end("full")
+
+    def _follow_hand(self) -> list[float]:
+        """Positions of a limp arm, for recording. A full-turn joint (wrist roll) turned by hand past
+        its end reads 4095 -> 0 at the seam: it is followed across, so that the clamp keeps it at the
+        end it went past instead of making it jump to the other one."""
+        if self._hand is None:
+            self._hand = [float(v) for v in self.raw]
+            return list(self._hand)
+        for k, v in enumerate(self.raw):
+            if self.full_turn[k]:
+                d = (v - self._hand[k] + 2048) % 4096 - 2048
+                self._hand[k] += d
+            else:
+                self._hand[k] = float(v)
+        return list(self._hand)
 
     def switch_bus(self, bus, powered: bool = False) -> None:
         """swap_arms: let go of the current board (relax) and connect to another one.
@@ -1220,7 +1242,8 @@ class Arm:
             if state == "RELAXED":
                 return
             raise ArmError(NUMBER_FIRST)
-        if self.rec is not None and self.rec.phase == "recording":   # (waiting: pose it first)
+        # Teach (moving it by hand) goes on recording. Waiting goes on too: pose it first.
+        if self.rec is not None and self.rec.phase == "recording" and state != "TEACH":
             self._rec_end("relax")
         self._end_teleop("calibrate" if state == "CALIBRATING" else "relax")
         self._cancel_motion()

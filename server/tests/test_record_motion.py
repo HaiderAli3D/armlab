@@ -14,11 +14,13 @@ class Rig:
     def __init__(self, cfg=None):
         self.fbus, self.lbus, self.arm, self.ld, self.clock, self._run, self.st = make_rig(cfg)
         self.goals = []                  # goal_sent of every cycle
+        self.raws = []                   # and what the motors read
 
     def run(self, secs, dt=0.02, until=None):
         for _ in range(int(round(secs / dt))):
             self._run(dt, dt)
             self.goals.append(list(self.arm.goal_sent))
+            self.raws.append(list(self.arm.raw))
             if until and until():
                 return True
         return False
@@ -137,13 +139,59 @@ def test_the_start_is_kept_when_the_arm_was_limp(rig, tmp_path):
     assert max(steps) <= CONFIG["max_joint_speed_dps"] * 0.02 + 0.1
 
 
-def test_moving_a_limp_arm_by_hand_is_not_recorded(rig):
+def test_pushing_a_relaxed_arm_is_not_recorded(rig):
+    rig.ready()
+    rig.arm.relax()
+    rig.arm.rec_start()
+    for _ in range(50):
+        rig.fbus.push(1, rig.arm.raw[0] + 10)
+        rig.run(0.02)
+    assert rig.phase() == "waiting"
+
+
+def by_hand(rig, k=0, dps=40, secs=1.0):
+    """Move joint k of the limp arm by hand: what the motors read is what is recorded."""
+    v = dps * 4096 / 360 * 0.02
+    for _ in range(round(secs / 0.02)):
+        rig.fbus.push(k + 1, round(rig.arm.raw[k] + v))
+        rig.run(0.02)
+
+
+def test_moving_the_limp_arm_by_hand_in_teach_is_recorded_and_repeated(rig, tmp_path):
     rig.ready()
     rig.arm.teach_start()
     rig.arm.rec_start()
-    rig.fbus.push(1, rig.arm.raw[0] + 300)
     rig.run(1)
     assert rig.phase() == "waiting"
+    by_hand(rig, 0, 40, 1.0)
+    by_hand(rig, 2, -30, 0.8)
+    rig.run(0.5)
+    assert rig.phase() == "recording" and rig.arm.state == "TEACH"
+    raws = [list(r) for r in rig.raws[-len(rig.goals):]]
+    take, rows = rig.stop(tmp_path)
+    assert rig.arm.state == "TEACH"                     # Stop does not power the arm
+    want = rig.raw_rows(rows)
+    assert want == [[round(rig.arm.clamp_raw(k, v)) for k, v in enumerate(r)] for r in raws[-len(rows):]]
+    assert want[-1][0] - want[0][0] > 400
+    rig.arm.arm()
+    rig.run(1)
+    assert rig.replay(rows) == want
+
+
+def test_teach_and_arming_do_not_end_a_take_relax_does(rig):
+    rig.ready()
+    rig.arm.rec_start()
+    rig.arm.set_target([30, None, None, None, None, None])
+    rig.run(0.5)
+    rig.arm.teach_start()                               # Move by hand: the take goes on
+    by_hand(rig, 0, 30, 0.5)
+    rig.arm.set_target([0, None, None, None, None, None])   # a slider arms it again
+    rig.run(1)
+    assert rig.phase() == "recording" and rig.arm.takes() == []
+    rig.arm.relax()
+    rig.run(0.1)
+    (take,) = rig.arm.takes()
+    assert take.reason == "relax"
 
 
 def test_arming_does_not_start_it(rig):
@@ -312,7 +360,7 @@ def moving(rig):
 
 
 @pytest.mark.parametrize("what,reason", [
-    ("freeze", "freeze"), ("relax", "relax"), ("teach_start", "relax"), ("detach", "lost"),
+    ("freeze", "freeze"), ("relax", "relax"), ("detach", "lost"),
     ("reconnect", "lost"), ("calibrate", "relax"), ("unplug", "lost"), ("sleep", "sleep"),
     ("shutdown", "freeze"), ("setup", "lost")])
 def test_interrupted_takes_are_kept(rig, what, reason):
@@ -424,4 +472,41 @@ def test_arming_while_the_limp_arm_is_pushed_does_not_start_it(rig, dps):
     rig.fbus.push(1, round(rig.arm.raw[0] + dps * 4096 / 360 * 0.02))
     rig.arm.arm()
     rig.run(1)
+    assert rig.phase() == "waiting"
+
+
+def test_turning_the_limp_wrist_past_its_end_is_not_a_full_turn_back(rig, tmp_path):
+    """Wrist roll turns all the way round; its reading wraps at 4095 -> 0. By hand it can go past
+    its soft range: the take stops at the limit, it never jumps to the other end."""
+    rig.ready()
+    rig.arm.teach_start()
+    rig.arm.rec_start()
+    for _ in range(120):                                   # 225 degrees, over the seam
+        rig.fbus.push(5, (rig.arm.raw[4] + 21) % 4096)
+        rig.run(0.02)
+    for _ in range(40):                                    # and a little way back
+        rig.fbus.push(5, (rig.arm.raw[4] - 21) % 4096)
+        rig.run(0.02)
+    _, rows = rig.stop(tmp_path)
+    steps = [abs(b[5] - a[5]) for a, b in zip(rows, rows[1:])]
+    assert max(steps) <= CONFIG["max_joint_speed_dps"] * 0.02 + 0.1
+    lo, hi = (rig.arm.to_user(4, v) for v in rig.arm.soft_range(4))
+    assert max(r[5] for r in rows) == pytest.approx(hi, abs=0.1)
+
+
+def test_letting_go_of_a_holding_arm_does_not_start_a_take(rig):
+    """Holding, the goals are where the motors are told to be; limp, where the arm is. The
+    difference (a loaded joint lags its goal) is no movement, nor is the arm settling."""
+    rig.ready()
+    rig.fbus.speed_override[2] = 0                         # a loaded shoulder: it lags its goal
+    rig.arm.set_target([None, rig.arm.pose()[1] + 4, None, None, None, None])
+    rig.run(1)
+    assert rig.arm.goal_sent[1] - rig.arm.raw[1] >= 40
+    rig.arm.rec_start()
+    rig.run(0.3)
+    rig.fbus.speed_override.pop(2)
+    rig.arm.teach_start()
+    for _ in range(10):
+        rig.fbus.push(2, rig.arm.raw[1] - 1)               # it sinks a little
+        rig.run(0.02)
     assert rig.phase() == "waiting"

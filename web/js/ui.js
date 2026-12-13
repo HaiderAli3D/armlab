@@ -159,7 +159,7 @@ export function createUI(ctx) {
   const EMPTY_COPY = {
     drive: 'Driving moves the follower arm.',
     tricks: 'Tricks are played on the follower arm.',
-    teach: 'Teaching records poses on the follower arm.',
+    teach: 'Teach records movements of the follower arm.',
   };
   for (const t of Object.keys(EMPTY_COPY)) {
     const el = document.createElement('div');

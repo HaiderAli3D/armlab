@@ -1,352 +1,281 @@
-// Teach mode: relax the arm, pose it by hand, snapshot keyframes (K) into a filmstrip,
-// edit per-frame durations, reorder/delete, play back (optionally looping) and save
-// the result as a user trick.
+// Teach mode: record a movement and repeat it exactly (PROTOCOL.md "Recorded movements").
 //
-// A filmstrip item may also be a whole leader recording, {rec: true, keyframes, duration, frames}:
-// drafts from before the Record button (record.js) can hold some. They still play (and save) with
-// interp "linear".
-// K also adds a keyframe while the leader drives (TELEOP).
+// Press Record (or C), move the arm any way you like - a joint bar, the blue ball in the 3D view,
+// the jog keys, the leader arm, or by hand with "Move by hand" on - and press Stop recording. The
+// server starts the take at the first movement, saves it, and repeats it with the same timing.
+// Below: every movement of yours (and tricks taught with poses in older versions), with Play,
+// Repeat, Rename and Delete in sight. record.js holds the shared parts (ctx.recorder, the C key,
+// the REC chip that shows on the other tabs).
 
 import { h, applyJointVars, icon } from './icons.js';
-import { ensureArmed, sleep } from './tricks.js';
-import { hasLeader } from './leader.js';
-import { jointLines } from './record.js';
+import { ensureArmed, livePose } from './tricks.js';
+import { leaderLive, isTeleop, toggleTeleop } from './leader.js';
+import { clock, jointLines, nameField, ENDED } from './record.js';
 
-const DRAFT_KEY = 'armlab.teach.draft';   // per-viewer convenience: survive a reload
-const DEG_PER_TICK = 360 / 4096;
-const MAX_KEYFRAMES = 3000;               // server limit per trick (PROTOCOL.md)
-const isRec = (f) => !!f?.rec;
-const dur = (f) => (isRec(f) ? Number(f.duration) || 0 : Number(f.t) || 0);
+const DRAFT_KEY = 'armlab.teach.draft';   // the pose filmstrip of older versions, never saved
+const isRec = (t) => t.kind === 'recording';
+const length = (t) => (isRec(t) ? Number(t.duration) || 0 : (t.keyframes || []).reduce((s, k) => s + (Number(k.t) || 0), 0));
 
 export default function init(ctx) {
   const root = ctx.ui.mount.teach;
   applyJointVars(root, ctx.config);
   root.classList.add('m-teach');
 
-  let frames = loadDraft();     // [{pose:[5 deg], grip:%, t:s} | {rec:true, keyframes, duration, frames}]
-  let loop = false;
-  let lastK = 0;
-  let stopGhost = null;      // stop fn of the hover ghost preview
+  let tricks = Array.isArray(ctx.store.tricks) ? ctx.store.tricks.slice() : [];
+  let saved = null;          // { trick, field, reason } while the "Saved" row is up
+  let newId = null;          // the tile to point out once
+  let stopPreview = null;
+  let handBusy = false;
 
   // --- layout ---------------------------------------------------------------
-  const banner = h('div.m-banner.m-banner-warn', { role: 'status' },
+  const banner = h('div.m-banner.m-banner-warn', { role: 'status', hidden: true },
     h('span', { html: icon('hand', 22) }),
     h('b', {}, 'Arm is limp - support it'),
-    h('span', {}, 'Hold the arm while you pose it. Press K (or Add keyframe) at each pose.'));
-  banner.hidden = true;
-
-  const startBtn = h('button.m-btn.m-btn-warn', { onclick: startTeach }, h('span', { html: icon('hand', 18) }), 'Start teaching');
-  const addBtn = h('button.m-btn.m-btn-primary', { onclick: addFrame, title: 'Snapshot the current pose (K)' },
-    h('span', { html: icon('camera', 18) }), 'Add keyframe', h('kbd', {}, 'K'));
-  const playBtn = h('button.m-btn', { onclick: playFrames }, h('span', { html: icon('play', 16) }), 'Play');
-  const stopBtn = h('button.m-btn.m-btn-danger', { onclick: stopPlay, hidden: true }, h('span', { html: icon('stop', 16) }), 'Stop');
-  const loopBtn = h('button.m-btn.m-toggle', { onclick: toggleLoop, 'aria-pressed': 'false', title: 'Repeat playback until stopped' },
-    h('span', { html: icon('loop', 16) }), 'Loop');
-  const clearBtn = h('button.m-btn.m-btn-ghost', { onclick: clearAll, title: 'Remove all keyframes' }, h('span', { html: icon('trash', 16) }), 'Clear');
-  const nameIn = h('input.m-input', { type: 'text', placeholder: 'Name your trick', maxlength: '32', 'aria-label': 'Trick name' });
-  const saveBtn = h('button.m-btn', { onclick: saveTrick }, h('span', { html: icon('save', 16) }), 'Save as trick');
-  // No stopPropagation: keys.js must still see Esc (FREEZE); it already ignores other keys
-  // while a text/number field has focus.
-  nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveTrick(); });
-
-  const info = h('span.m-muted.m-tc-info');
-  const strip = h('div.m-strip', { 'aria-label': 'Keyframes' });
-  const recHint = h('p.m-muted.m-tc-hint', {}, 'To record a movement while you make it, press ', h('b', {}, 'Record'), ' above the 3D view.');
+    h('span', {}, 'Move it by hand. While recording, that is recorded too.'));
+  const recTxt = h('span', {}, 'Record');
+  const recTime = h('span.m-rec-t');
+  const recBtn = h('button.m-btn.m-btn-big.m-recbtn', { onclick: () => ctx.recorder?.toggle(), 'aria-keyshortcuts': 'C' },
+    h('span.rec-ic'), recTxt, recTime, h('kbd', {}, 'C'));
+  const handBtn = h('button.m-btn.m-btn-big.m-toggle.m-handbtn', {
+    onclick: toggleHand, 'aria-pressed': 'false',
+    title: 'The motors let go, so that you can move the arm by hand. Support it first.',
+  }, h('span', { html: icon('hand', 18) }), 'Move by hand');
+  const sayTitle = h('b');
+  const sayMore = h('span');
+  const say = h('div.m-rec-say', {}, sayTitle, sayMore);
+  const leadBtn = h('button.m-btn', { onclick: () => toggleTeleop(ctx), title: 'The follower copies the leader arm (O)', hidden: true },
+    h('span', { html: icon('hand', 16) }), 'Leader drives');
+  const savedRow = h('div.m-rec-saved', { hidden: true });
+  const count = h('span.m-muted');
+  const grid = h('div.m-tk-grid.m-mv-grid');
+  const empty = h('p.m-muted.m-tk-empty', {}, 'Nothing yet. Press Record and move the arm.');
+  const draftNote = h('div.m-mv-draft', { hidden: true });
 
   root.append(
     banner,
-    h('div.m-tc-bar', {},
-      h('div.m-tc-group', {}, startBtn, addBtn),
-      h('div.m-tc-group', {}, playBtn, stopBtn, loopBtn, clearBtn),
-      h('div.m-tc-group.m-tc-save', {}, nameIn, saveBtn)),
-    h('div.m-tc-head', {}, h('h3.m-sec', { html: `${icon('film', 16)} Filmstrip` }), info),
-    strip, recHint);
+    h('div.m-rec-bar', {}, recBtn, handBtn, say, leadBtn),
+    savedRow,
+    draftNote,
+    h('div.m-tc-head', {}, h('h3.m-sec', { html: `${icon('film', 16)} Your movements` }), count),
+    grid, empty);
 
-  // --- helpers --------------------------------------------------------------
-  function saveDraft() { try { localStorage.setItem(DRAFT_KEY, JSON.stringify(frames)); } catch { /* ignore */ } }
-  function loadDraft() {
+  // --- the recorder -----------------------------------------------------------
+  function renderBar(st) {
+    const phase = st?.rec?.phase || null;
+    const why = phase ? null : ctx.recorder?.blocked(st);
+    const limp = st?.state === 'TEACH';
+    recBtn.dataset.phase = phase || 'ready';
+    recBtn.classList.toggle('is-blocked', !!why);
+    recBtn.setAttribute('aria-disabled', String(!!why));
+    recBtn.title = why || (phase === 'recording' ? 'Stop and save (C)' : phase ? 'Waiting for the first movement. Click to cancel (C)'
+      : 'Record a movement: it starts when the arm moves (C)');
+    recTxt.textContent = phase === 'recording' ? 'Stop recording' : phase ? 'Move the arm…' : 'Record';
+    recTime.textContent = phase === 'recording' ? clock(st.rec.t) : '';
+    handBtn.classList.toggle('is-on', limp);
+    handBtn.setAttribute('aria-pressed', String(limp));
+    const virt = !!st?.virtual && !limp;            // nobody can take hold of that one
+    handBtn.disabled = handBusy || virt || (!limp && !!why && !phase);
+    handBtn.title = virt ? 'A virtual arm cannot be moved by hand: use the joint bars, the blue ball or the leader'
+      : 'The motors let go, so that you can move the arm by hand. Support it first.';
+    banner.hidden = !limp;
+    root.classList.toggle('is-teaching', limp);
+    leadBtn.hidden = !(leaderLive(st) && !isTeleop(st) && !limp && st?.state !== 'PLAYING');
+
+    let title; let more;
+    if (phase === 'recording') {
+      title = 'Recording…';
+      more = limp ? 'Move the arm by hand. Press Stop recording or C when you are done.'
+        : 'Press Stop recording or C when you are done. Pauses are kept.';
+    } else if (phase === 'waiting') {
+      if (st.playing) [title, more] = ['Going to the start pose…', 'Recording starts when you move the arm after that.'];
+      else if (isTeleop(st) && st.teleop?.phase === 'catchup') [title, more] = ['Catching up with the leader…', 'Recording starts when you move it after that.'];
+      else if (isTeleop(st)) [title, more] = ['Recording starts when the arm moves.', 'Move the leader arm.'];
+      else if (limp) [title, more] = ['Recording starts when you move the arm.', 'Move it by hand.'];
+      else [title, more] = ['Recording starts when the arm moves.', `Drag a joint bar or the blue ball in the 3D view${leaderLive(st) ? ', use the leader arm' : ''}, or switch on Move by hand.`];
+    } else if (why) {
+      [title, more] = ['Can’t record now', why];
+    } else {
+      [title, more] = ['Record a movement, then repeat it exactly.', 'Press Record, then move the arm any way you like: joint bars, the blue ball, the keys, the leader arm, or by hand.'];
+    }
+    if (sayTitle.textContent !== title) sayTitle.textContent = title;
+    if (sayMore.textContent !== more) sayMore.textContent = more;
+    if (phase && saved) closeSaved();
+  }
+
+  /** Move by hand: the motors let go (TEACH), or hold again where the arm is. */
+  async function toggleHand() {
+    if (handBusy) return;
+    const limp = ctx.store.state?.state === 'TEACH';
+    handBusy = true;
+    renderBar(ctx.store.state);
+    try {
+      if (limp) await ensureArmed(ctx, 'hold the arm');
+      else {
+        await ctx.ws.request({ cmd: 'teach_start' });
+        ctx.ui.toast('Arm limp: support it and move it by hand', 'info');
+      }
+    } catch (err) {
+      ctx.ui.toast(`Could not ${limp ? 'hold the arm' : 'let go of the arm'}: ${err?.message || err}`, 'error');
+    } finally { handBusy = false; renderBar(ctx.store.state); }
+  }
+
+  function showSaved(trick, reason) {
+    const field = nameField(ctx, trick);
+    saved = { trick, field };
+    savedRow.replaceChildren(
+      h('span.rec-ok', { html: icon('check', 16) }),
+      h('span.m-rec-in', {}, 'Saved as'),
+      field,
+      h('span.m-muted.m-rec-meta', {}, `${clock(trick.duration)} · ${ENDED[reason] || 'original speed'}`),
+      h('button.m-btn.m-btn-primary', { onclick: () => ctx.tricksApi?.play(trick.id) }, h('span', { html: icon('play', 14) }), 'Play'),
+      h('button.m-btn', { title: 'Play it again and again until you stop it', onclick: () => ctx.tricksApi?.play(trick.id, { loop: true }) },
+        h('span', { html: icon('loop', 14) }), 'Repeat'),
+      h('button.m-icon-btn', { title: 'Close (it stays saved)', 'aria-label': 'Close', html: icon('x', 14), onclick: closeSaved }));
+    savedRow.hidden = false;
+  }
+  function closeSaved() { saved = null; savedRow.hidden = true; savedRow.replaceChildren(); }
+
+  // --- your movements ---------------------------------------------------------
+  function mine() {
+    return tricks.filter((t) => t.builtin === false && !t.idle)
+      .sort((a, b) => isRec(b) - isRec(a) || (isRec(a) ? String(b.created).localeCompare(String(a.created)) : a.name.localeCompare(b.name)));
+  }
+
+  function tile(trick) {
+    const rec = isRec(trick);
+    const name = h('span.m-tk-name', {}, trick.name);
+    const el = h('div.m-tk-tile.m-tk-rec', {
+      dataset: { id: trick.id }, role: 'group', 'aria-label': trick.name,
+      onmouseenter: () => preview(trick), onmouseleave: endPreview,
+    },
+    h('button.m-tk-spark', { title: `Play "${trick.name}"`, 'aria-label': `Play ${trick.name}`, onclick: () => play(trick),
+      html: jointLines(rec ? trick.preview || [] : trick.keyframes || []) }),
+    h('div.m-tk-recname', {}, name,
+      h('button.m-icon-btn', { title: 'Rename', 'aria-label': `Rename ${trick.name}`, html: icon('pencil', 14), onclick: () => {
+        const field = nameField(ctx, trick, { onDone: () => render() });
+        name.replaceWith(field);
+        field.focus();
+        field.select();
+      } })),
+    h('div.m-tk-dur', rec ? { title: 'Plays as recorded: the Speed slider only changes the move to its start' } : {},
+      rec ? `${clock(trick.duration)} · original speed` : `~${length(trick).toFixed(1)} s · poses`),
+    h('div.m-tk-acts', {},
+      h('button.m-btn.m-tk-play', { onclick: () => (el.classList.contains('is-playing') ? ctx.tricksApi?.stop() : play(trick)) }, 'Play'),
+      rec ? h('button.m-btn.m-tk-again', { title: 'Play it again and again until you stop it', onclick: () => play(trick, true) }, h('span', { html: icon('loop', 14) }), 'Repeat') : null,
+      h('button.m-icon-btn.m-danger-hover', { title: 'Delete', 'aria-label': `Delete ${trick.name}`, html: icon('trash', 15), onclick: () => ctx.tricksApi?.remove(trick.id) })),
+    h('div.m-tk-tilebar'));
+    if (trick.id === newId) { el.classList.add('is-new'); newId = null; }
+    return el;
+  }
+
+  function play(trick, loop = false) { endPreview(); ctx.tricksApi?.play(trick.id, loop ? { loop } : undefined); }
+
+  function preview(trick) {
+    if (ctx.store.state?.playing && !ctx.store.state?.idle) return;    // don't fight a real run
+    endPreview();
+    try {
+      const p0 = isRec(trick) ? trick.preview?.[0] : null;
+      stopPreview = p0
+        ? ctx.twin?.previewKeyframes?.(trick.preview, [...p0.pose, p0.grip], { exact: true }) || null
+        : ctx.twin?.previewKeyframes?.(trick.keyframes || [], livePose(ctx.store.state), { interp: trick.interp || 'cosine' }) || null;
+    } catch (e) { console.warn('preview failed', e); }
+  }
+  function endPreview() {
+    if (stopPreview) { try { stopPreview(); } catch { /* ignore */ } stopPreview = null; }
+  }
+
+  // Never replace the tiles under a pressed mouse button (the click that ends a rename would be
+  // lost with its button), nor while a name is being typed: that render comes right after.
+  let pressed = false;
+  let renderLater = false;
+  window.addEventListener('pointerdown', () => { pressed = true; }, true);
+  for (const type of ['pointerup', 'pointercancel']) {
+    window.addEventListener(type, () => {
+      pressed = false;
+      if (renderLater) { renderLater = false; setTimeout(render, 0); }
+    }, true);
+  }
+  function render() {
+    if (pressed) { renderLater = true; return; }
+    if (grid.contains(document.activeElement) && document.activeElement.matches('.rec-name')) return;
+    const list = mine();
+    grid.replaceChildren(...list.map(tile));
+    empty.hidden = list.length > 0;
+    count.textContent = list.length ? `${list.length}` : '';
+    syncPlaying(ctx.store.state);
+  }
+
+  function syncPlaying(st) {
+    const p = st?.playing;
+    grid.querySelectorAll('.m-tk-tile').forEach((el) => {
+      const on = !!p && !st.idle && el.dataset.id === p.name;
+      el.classList.toggle('is-playing', on);
+      if (on) el.style.setProperty('--prog', `${Math.round(Math.max(0, Math.min(1, p.progress || 0)) * 100)}%`);
+      const b = el.querySelector('.m-tk-play');
+      if (b && b.textContent !== (on ? 'Stop' : 'Play')) b.textContent = on ? 'Stop' : 'Play';
+    });
+  }
+
+  // --- poses from the old Teach tab that were never saved ------------------------
+  function draftPoses() {
     try {
       const v = JSON.parse(localStorage.getItem(DRAFT_KEY) || '[]');
-      return Array.isArray(v) ? v.filter((f) => Array.isArray(f.pose) || (isRec(f) && Array.isArray(f.keyframes))) : [];
+      return Array.isArray(v) ? v.filter((f) => Array.isArray(f.pose) || (f?.rec && Array.isArray(f.keyframes))) : [];
     } catch { return []; }
   }
-  const total = () => frames.reduce((s, f) => s + dur(f), 0);
-  /** Keyframes sent to the server: recordings expand into their 0.1 s samples. */
-  const hasRec = () => frames.some(isRec);
-  // In a linear (recorded) trick, hand keyframes and the first sample of each take (the join
-  // from the previous item) are cosine-eased, so they don't start or stop with a jolt.
-  const flatten = () => {
-    const mixed = hasRec();
-    return frames.flatMap((f) => (isRec(f)
-      ? f.keyframes.map((k, i) => ({ pose: k.pose, grip: k.grip, t: k.t, ...(mixed && i === 0 ? { ease: true } : {}) }))
+  function renderDraft() {
+    const frames = draftPoses();
+    const n = frames.reduce((s, f) => s + (f.rec ? f.keyframes.length : 1), 0);
+    draftNote.hidden = n < 2;
+    if (n < 2) return;
+    draftNote.replaceChildren(
+      h('span', { html: icon('info', 16) }),
+      h('span', {}, `You have ${frames.length} unsaved pose${frames.length === 1 ? '' : 's'} from an older version of Teach.`),
+      h('button.m-btn', { onclick: keepDraft }, 'Save them as a movement'),
+      h('button.m-btn.m-btn-ghost', { onclick: dropDraft }, 'Discard'));
+  }
+  async function keepDraft() {
+    const frames = draftPoses();          // (another tab may have saved them meanwhile)
+    if (!frames.length) { renderDraft(); return; }
+    const mixed = frames.some((f) => f.rec);
+    const keyframes = frames.flatMap((f) => (f.rec
+      ? f.keyframes.map((k, i) => ({ pose: k.pose, grip: k.grip, t: k.t, ...(i === 0 ? { ease: true } : {}) }))
       : [{ pose: f.pose, grip: f.grip, t: f.t, ...(mixed ? { ease: true } : {}) }]));
-  };
-  const interpOf = () => (hasRec() ? 'linear' : 'cosine');
-  const asSix = (f) => [...f.pose.slice(0, 5).map((v) => v ?? 0), f.grip ?? 50];
-
-  /** Half-span of joint i in user units (deg), from live state min/max. */
-  function halfSpan(i) {
-    const j = ctx.store.state?.joints?.[i];
-    if (!j || j.max == null) return 180;
-    return Math.max(1, ((j.max - j.min) / 2) * DEG_PER_TICK);
-  }
-
-  function miniBars(f) {
-    const vals = asSix(f);
-    return h('div.m-mini', {}, ...vals.map((v, i) => {
-      // Joints 0-4: bipolar bar from the centre. Gripper: 0..100 from the left.
-      let left; let width;
-      if (i === 5) { left = 0; width = Math.max(0, Math.min(100, v)); } else {
-        const frac = Math.max(-1, Math.min(1, v / halfSpan(i)));
-        left = frac < 0 ? 50 + frac * 50 : 50;
-        width = Math.abs(frac) * 50;
-      }
-      return h('div.m-mini-row', { title: `${ctx.config?.joints?.[i]?.nick || i + 1}: ${v.toFixed(0)}${i === 5 ? '%' : '°'}` },
-        h('div.m-mini-track', { class: i === 5 ? 'is-grip' : '' },
-          h('div.m-mini-fill', { style: { left: `${left}%`, width: `${Math.max(width, 2)}%`, background: `var(--j${i + 1})` } })));
-    }));
-  }
-
-  function render() {
-    const n = frames.length;
-    const nRec = frames.filter(isRec).length;
-    const nKey = n - nRec;
-    const parts = [];
-    if (nKey) parts.push(`${nKey} keyframe${nKey === 1 ? '' : 's'}`);
-    if (nRec) parts.push(`${nRec} recording${nRec === 1 ? '' : 's'}`);
-    info.textContent = n ? `${parts.join(' + ')} · ${total().toFixed(1)} s at 100% speed${nRec ? ' · smooth (linear) playback' : ''}` : '';
-    if (!n) {
-      strip.replaceChildren(h('div.m-strip-empty', {},
-        h('span', { html: icon('film', 28) }),
-        h('div', {}, h('b', {}, 'No keyframes yet.'), ' Click ', h('b', {}, 'Start teaching'),
-          ', pose the arm by hand, then press ', h('kbd', {}, 'K'), ' for each pose.')));
-    } else {
-      strip.replaceChildren(...frames.map((f, idx) => {
-        if (isRec(f)) return recTile(f, idx, n);
-        const tIn = h('input.m-input.m-dur', {
-          type: 'number', min: '0.2', max: '10', step: '0.1', value: Number(f.t).toFixed(1),
-          'aria-label': `Duration of keyframe ${idx + 1} in seconds`,
-          onchange: (e) => {
-            const v = Math.max(0.2, Math.min(10, parseFloat(e.target.value) || 1));
-            f.t = Math.round(v * 10) / 10; e.target.value = f.t.toFixed(1); saveDraft(); render();
-          },
-        });
-        return h('div.m-frame', {
-          dataset: { i: idx },
-          onmouseenter: () => ghost(f),
-          onmouseleave: unghost,
-        },
-        h('div.m-frame-top', {}, h('span.m-frame-n', {}, String(idx + 1)),
-          h('div.m-frame-ctl', {},
-            h('button.m-icon-btn', { title: 'Move earlier', 'aria-label': 'Move earlier', disabled: idx === 0, html: icon('left', 14), onclick: () => move(idx, -1) }),
-            h('button.m-icon-btn', { title: 'Move later', 'aria-label': 'Move later', disabled: idx === n - 1, html: icon('right', 14), onclick: () => move(idx, 1) }),
-            h('button.m-icon-btn.m-danger-hover', { title: 'Delete keyframe', 'aria-label': 'Delete keyframe', html: icon('x', 14), onclick: () => del(idx) }))),
-        miniBars(f),
-        h('label.m-frame-dur', {}, h('span', { html: icon('clock', 12) }), tIn, h('span', {}, 's')));
-      }));
-    }
-    playBtn.disabled = n === 0;
-    const nFlat = nKey + frames.reduce((s, f) => s + (isRec(f) ? f.keyframes.length : 0), 0);
-    saveBtn.disabled = nFlat < 2;
-    saveBtn.title = nFlat < 2 ? 'Add at least 2 keyframes' : 'Save as a trick in the Tricks tab';
-    clearBtn.disabled = n === 0;
-  }
-
-  /** One filmstrip item for a whole leader recording: sparkline of the 6 joints over time. */
-  function recTile(f, idx, n) {
-    const kfs = f.keyframes;
-    const spark = h('div.m-rec-spark', { html: jointLines(kfs, halfSpan) });
-    return h('div.m-frame.m-frame-rec', { dataset: { i: idx }, onmouseenter: () => ghost(f), onmouseleave: unghost },
-      h('div.m-frame-top', {}, h('span.m-rec-badge', {}, h('span.m-rec-dot'), 'REC'),
-        h('div.m-frame-ctl', {},
-          h('button.m-icon-btn', { title: 'Move earlier', 'aria-label': 'Move earlier', disabled: idx === 0, html: icon('left', 14), onclick: () => move(idx, -1) }),
-          h('button.m-icon-btn', { title: 'Move later', 'aria-label': 'Move later', disabled: idx === n - 1, html: icon('right', 14), onclick: () => move(idx, 1) }),
-          h('button.m-icon-btn.m-danger-hover', { title: 'Delete recording', 'aria-label': 'Delete recording', html: icon('x', 14), onclick: () => del(idx) }))),
-      spark,
-      h('div.m-rec-foot', {}, h('b', {}, `Recording ${Number(f.duration || 0).toFixed(1)} s`), h('span.m-muted', {}, `${f.frames ?? kfs.length} frames`)));
-  }
-
-  // Hold the ghost on a frame's pose. A one-keyframe "preview" is used instead of
-  // setPose(..,'ghost') because the shell keeps driving the ghost with the live target.
-  function ghost(f) {
-    unghost();
     try {
-      if (isRec(f)) {
-        // Whole recording on the ghost, starting from its first sample.
-        const k0 = f.keyframes[0];
-        stopGhost = ctx.twin?.previewKeyframes?.(f.keyframes, k0 ? [...k0.pose, k0.grip] : null) || null;
-        return;
-      }
-      const p = asSix(f);
-      stopGhost = ctx.twin?.previewKeyframes?.([{ pose: p.slice(0, 5), grip: p[5], t: 1 }], p) || null;
-    } catch { /* optional */ }
+      await ctx.ws.request({ cmd: 'save_trick', trick: {
+        id: `taught-${Date.now().toString(36)}`, name: 'Taught poses', icon: 'spark', builtin: false,
+        desc: `Taught by hand · ${frames.length} poses`, interp: mixed ? 'linear' : 'cosine', source: 'teach', keyframes,
+      } });
+      dropDraft();
+    } catch (err) { ctx.ui.toast(`Could not save them: ${err?.message || err}`, 'error'); }
   }
-  function unghost() {
-    if (stopGhost) { try { stopGhost(); } catch { /* ignore */ } stopGhost = null; }
+  function dropDraft() {
+    try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
+    renderDraft();
   }
 
-  function move(i, d) {
-    const j = i + d;
-    if (j < 0 || j >= frames.length) return;
-    [frames[i], frames[j]] = [frames[j], frames[i]];
-    saveDraft(); render();
-  }
-  function del(i) { frames.splice(i, 1); unghost(); saveDraft(); render(); }
-
-  async function clearAll() {
-    if (!frames.length) return;
-    if (!(await ctx.ui.confirm('Clear the filmstrip?', `<p>Remove all ${frames.length} item${frames.length === 1 ? '' : 's'}?</p>`, { ok: 'Clear', danger: true }))) return;
-    frames = []; saveDraft(); render();
-  }
-
-  // --- actions --------------------------------------------------------------
-  async function startTeach() {
-    try {
-      await ctx.ws.request({ cmd: 'teach_start' });
-      ctx.ui.toast('Arm relaxed - pose it by hand and press K', 'info');
-    } catch (err) { ctx.ui.toast(`Could not start teaching: ${err?.message || err}`, 'error'); }
-  }
-
-  async function addFrame() {
-    const st = ctx.store.state?.state;
-    if (st !== 'TEACH' && st !== 'TELEOP') {
-      ctx.ui.toast(hasLeader(ctx.store.state)
-        ? 'Click "Start teaching" (or turn on Leader drives) first.'
-        : 'Click "Start teaching" first so you can move the arm by hand.', 'warn');
-      return;
-    }
-    try {
-      const r = await ctx.ws.request({ cmd: 'teach_snapshot' });
-      const p = r?.pose;
-      if (!Array.isArray(p) || p.length < 6) throw new Error('no pose in reply');
-      frames.push({ pose: p.slice(0, 5).map((v) => round1(v)), grip: round1(p[5]), t: 1.0 });
-      saveDraft(); render();
-      ctx.sound?.blip?.();
-      strip.lastElementChild?.scrollIntoView?.({ behavior: 'smooth', inline: 'end', block: 'nearest' });
-      strip.lastElementChild?.classList.add('is-new');
-    } catch (err) { ctx.ui.toast(`Snapshot failed: ${err?.message || err}`, 'error'); }
-  }
-
-  async function playFrames() {
-    if (!frames.length) return;
-    unghost();
-    const kfs = flatten();
-    if (kfs.length > MAX_KEYFRAMES) { ctx.ui.toast(`Too long to play: ${kfs.length} keyframes (max ${MAX_KEYFRAMES})`, 'warn'); return; }
-    if (!(await ensureArmed(ctx, 'play your keyframes'))) return;
-    try {
-      await ctx.ws.request({ cmd: 'play', name: 'teach', keyframes: kfs, interp: interpOf() });
-    } catch (err) { ctx.ui.toast(`Playback failed: ${err?.message || err}`, 'error'); }
-  }
-
-  function stopPlay() { loop = false; syncLoop(); ctx.ws.send({ cmd: 'stop' }); }
-
-  function toggleLoop() { loop = !loop; syncLoop(); }
-  function syncLoop() { loopBtn.setAttribute('aria-pressed', String(loop)); loopBtn.classList.toggle('is-on', loop); }
-
-  async function saveTrick() {
-    const name = nameIn.value.trim();
-    const kfs = flatten();
-    if (kfs.length < 2) { ctx.ui.toast('Add at least 2 keyframes first', 'warn'); return; }
-    if (kfs.length > MAX_KEYFRAMES) { ctx.ui.toast(`Too long to save: ${kfs.length} keyframes (max ${MAX_KEYFRAMES})`, 'warn'); return; }
-    if (!name) { nameIn.focus(); ctx.ui.toast('Give your trick a name', 'warn'); return; }
-    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'trick';
-    const trick = {
-      id: `user-${slug}-${Date.now().toString(36).slice(-4)}`,
-      name,
-      icon: 'spark',
-      desc: hasRec() ? `Recorded from the leader · ${total().toFixed(1)} s` : `Taught by hand · ${frames.length} keyframes`,
-      builtin: false,
-      interp: interpOf(),
-      source: hasRec() ? 'leader' : 'teach',
-      keyframes: kfs,
-    };
-    try {
-      await ctx.ws.request({ cmd: 'save_trick', trick });
-      // (the server's 'saved' event shows the toast + chime)
-      ctx.ui.selectTab?.('tricks');
-      nameIn.value = '';
-      ctx.tricksApi?.refresh?.();
-    } catch (err) { ctx.ui.toast(`Save failed: ${err?.message || err}`, 'error'); }
-  }
-
-  // Keys from the central handler (keys.js lower-cases them; return true = consumed).
-  // K works from any tab while teaching; P / L / Delete only on the Teach tab.
-  const onTeachTab = () => ctx.ui.tab === 'teach';
-  ctx.keys?.onKey?.('k', () => {
-    const now = performance.now();
-    if (now - lastK < 250) return true;       // swallow accidental double taps
-    lastK = now;
-    const st = ctx.store.state?.state;
-    if (st !== 'TEACH' && st !== 'TELEOP' && !onTeachTab()) return false;
-    addFrame();
-    return true;
+  // --- live updates -----------------------------------------------------------
+  ctx.store.on('state', (st) => { renderBar(st); syncPlaying(st); });
+  ctx.store.on('connection', (on) => { if (!on) renderBar(null); });
+  ctx.store.on('pair', () => { closeSaved(); endPreview(); renderBar(null); });
+  ctx.store.on('hello', () => {
+    if (Array.isArray(ctx.store.tricks)) { tricks = ctx.store.tricks.slice(); render(); }
   });
-  ctx.keys?.onKey?.('p', () => { if (!onTeachTab()) return false; playFrames(); return true; });
-  ctx.keys?.onKey?.('l', () => { if (!onTeachTab()) return false; toggleLoop(); return true; });
-  ctx.keys?.onKey?.('delete', () => {
-    if (!onTeachTab() || !frames.length) return false;
-    // Delete the hovered frame if any, else the last one.
-    const hov = strip.querySelector('.m-frame:hover');
-    del(hov ? Number(hov.dataset.i) : frames.length - 1);
-    return true;
-  });
-
-  // --- live state -----------------------------------------------------------
-  ctx.store.on('state', (s) => {
-    banner.hidden = s.state !== 'TEACH';
-    root.classList.toggle('is-teaching', s.state === 'TEACH');
-    startBtn.classList.toggle('is-on', s.state === 'TEACH');
-    startBtn.lastChild.textContent = s.state === 'TEACH' ? 'Teaching...' : 'Start teaching';
-    addBtn.disabled = s.state !== 'TEACH' && s.state !== 'TELEOP';
-    addBtn.title = s.state === 'TELEOP' ? 'Snapshot the follower pose while the leader drives (K)' : 'Snapshot the current pose (K)';
-
-    const p = s.playing;
-    const playingTeach = !!p && p.name === 'teach';
-    playBtn.hidden = playingTeach;
-    stopBtn.hidden = !playingTeach;
-
-    // Highlight the keyframe currently being played (approximate, from progress).
-    let cur = -1;
-    if (playingTeach && frames.length) {
-      const tt = (p.progress || 0) * total();
-      let acc = 0;
-      cur = frames.findIndex((f) => (acc += dur(f)) >= tt);
-    }
-    strip.querySelectorAll('.m-frame').forEach((el, i) => el.classList.toggle('is-cur', i === cur));
-  });
-
-  // Another arm was selected. The filmstrip (unsaved work) stays; everything that mirrors the
-  // old arm's live state is reset so nothing is sent to the new arm by mistake: looping ends, and
-  // the banner / buttons fall back to "not teaching" until the new arm's first frame.
-  ctx.store.on('pair', () => {
-    if (loop) { loop = false; syncLoop(); }
-    unghost();
-    banner.hidden = true;
-    root.classList.remove('is-teaching');
-    startBtn.classList.remove('is-on');
-    startBtn.lastChild.textContent = 'Start teaching';
-    addBtn.disabled = true;
-    playBtn.hidden = false;
-    stopBtn.hidden = true;
-    strip.querySelectorAll('.m-frame.is-cur').forEach((el) => el.classList.remove('is-cur'));
-  });
-
   ctx.store.on('event', (ev) => {
-    // Any freeze / relax / fault cancels looping.
-    if (['freeze', 'relax', 'fault', 'alarm'].includes(ev.kind) && loop) { loop = false; syncLoop(); }
-    // Loop: restart ONLY after a natural finish. The server sends trick_done only then; a
-    // {cmd:'stop'} from any Stop button (stage playbar, Tricks bar, gamepad) ends playback
-    // without it, so those stops also end the loop.
-    if (ev.kind === 'trick_done' && ev.data?.name === 'teach' && loop) {
-      sleep(400).then(() => {
-        const st = ctx.store.state;
-        if (loop && st?.torque && !st.playing && st.state !== 'FAULT') playFrames();
-      });
-    }
+    const d = ev.data || {};
+    if (ev.kind !== 'saved') return;
+    if (Array.isArray(d.tricks)) tricks = d.tricks;
+    if (d.recorded && d.pair === ctx.pair && !ctx.store.state?.rec) {
+      newId = d.trick.id;
+      showSaved(d.trick, d.reason);
+    } else if (saved && d.deleted === saved.trick.id) closeSaved();
+    else if (saved && d.renamed && d.trick?.id === saved.trick.id) saved.field.setName(d.trick.name);
+    render();
   });
 
-  syncLoop();
+  window.addEventListener('storage', (e) => { if (e.key === DRAFT_KEY || e.key === null) renderDraft(); });
+
+  renderBar(ctx.store.state);
+  renderDraft();
   render();
 }
-
-function round1(v) { return typeof v === 'number' ? Math.round(v * 10) / 10 : v; }

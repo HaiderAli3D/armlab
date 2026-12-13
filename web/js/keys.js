@@ -11,7 +11,7 @@
 //   `                toggle the big "show" layout
 //   M                mute,  F1 or ?  help overlay
 //   O                LEADER DRIVES on / off (teleop from the leader arm)
-//   P, K, L, Delete  no built-in action: mode modules subscribe via onKey().
+//   P, C            no built-in action: Tricks (P) and the recorder (C) subscribe via onKey().
 //
 // onKey(key, fn): key is the lower-cased KeyboardEvent.key ('p', 'k', 'delete', 'enter', ' ' ...)
 // or '*' for every key. fn(event) runs before the built-in action; return true to consume the
