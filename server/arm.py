@@ -556,14 +556,14 @@ class Arm:
             return
         # User units now: the limits they depend on are gone once the board is unplugged.
         pose = [round(self.to_user(k, g), 2) for k, g in enumerate(goals)]
-        if r.phase == "waiting" and not self.torque_on:
+        if r.phase == "waiting" and not self.torque_on and self.state != "TEACH":
             r.rest(now, goals, self.raw, pose)
         elif r.phase == "waiting" and (self.state == "PLAYING" or (
                 self.state == "TELEOP" and self.tele_phase != "follow")):
             r.hold(now, goals, self.raw, pose)
         else:
             was = r.phase
-            r.step(now, goals, self.raw, pose, self._easing)
+            r.step(now, goals, self.raw, pose, self._easing, hand=self.state == "TEACH")
             if r.phase != was:
                 self._rec_cal = [[*self.lim[k], self.offset[k]] for k in range(N)]
             if r.full:
@@ -1220,7 +1220,8 @@ class Arm:
             if state == "RELAXED":
                 return
             raise ArmError(NUMBER_FIRST)
-        if self.rec is not None and self.rec.phase == "recording":   # (waiting: pose it first)
+        # Teach (moving it by hand) goes on recording. Waiting goes on too: pose it first.
+        if self.rec is not None and self.rec.phase == "recording" and state != "TEACH":
             self._rec_end("relax")
         self._end_teleop("calibrate" if state == "CALIBRATING" else "relax")
         self._cancel_motion()

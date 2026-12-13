@@ -11,13 +11,12 @@ Not installed yet? Start with the [install steps](../README.md#install). The pic
 **The six modes**
 - [Drive](#drive): move the arm
 - [Tricks](#tricks): play ready-made moves
-- [Teach](#teach): make your own moves, pose by pose
+- [Teach](#teach): record a movement and repeat it exactly
 - [Calibrate](#calibrate): set each joint's middle and range
 - [Motors](#motors): check and number the motors
 - [Maths](#maths): see the numbers behind the arm
 
 **More**
-- [Record a movement](#record-a-movement): do it once, repeat it exactly
 - [Leader arm](#leader-arm) and [two pairs of arms](#two-pairs-of-arms)
 - [How ArmLab finds the arms](#how-armlab-finds-the-arms)
 - [Keyboard](#keyboard), [gamepad](#gamepad) and [arm states](#arm-states)
@@ -169,7 +168,7 @@ On a Mac, [run ArmLab from source](DEVELOPING.md#run-from-source) for the simula
 
 - One trick plays at a time. Stop it before you start another.
 - The gripper never closes below 15 % open during a ready-made trick. If it is slow, the trick waits for it.
-- Your own tricks and [recorded movements](#record-a-movement) are at the top, under **Yours**. Click the bin on a tile to delete it.
+- Your own movements are in [Teach](#teach).
 
 ### Idle animations
 
@@ -181,46 +180,42 @@ one after another at random.
   applies to every arm, and only starts on an arm that is already holding.
 - Motors get warm when they hold for a long time. RELAX the arms during breaks.
 
-## Record a movement
+## Teach
 
 **For:** doing a movement once and having the arm repeat it exactly.
 
-The **Record** button is above the 3D view in every mode. The **C** key does the same.
+![The Teach mode with a saved movement](screenshots/teach.png)
 
-1. Click **Record**. Nothing is recorded yet: ArmLab waits for the arm to move.
-2. Move the arm any way you like: drag a joint's bar, drag the blue ball at the gripper, hold the movement keys,
-   or click **Leader drives** and move the [leader arm](#leader-arm). Recording starts with the first movement.
-3. Click **Stop recording**, or press **C**. With a leader arm, use the key so you do not have to let go.
+1. Open **Teach** and click **Record** (or press **C**). Nothing is recorded yet: ArmLab waits for the arm to move.
+2. Move the arm any way you like:
+   - drag a joint's bar, or the blue ball at the gripper in the 3D view,
+   - hold the movement keys,
+   - click **Leader drives** and move the [leader arm](#leader-arm),
+   - or click **Move by hand**: the motors let go, so support the arm, and then move it yourself.
+
+   Recording starts with the first movement. You can change from one way to another in the middle.
+3. Click **Stop recording**, or press **C**. With a leader arm or by hand, use the key so you do not have to let go.
 4. It is saved at once as "Movement 1", "Movement 2" and so on. Type a better name if you like.
-5. Click **Play** to do it once, or **Repeat** to do it until you click **Stop**.
+5. Click **Play** to do it once, or **Repeat** to do it until you click **Stop**. After **Move by hand**, the motors
+   switch on by themselves when it plays: rest the arm on the table first or keep holding it.
 
-You find it again in **Tricks**, under **Yours**.
+All your movements are listed under **Your movements**, the newest first, with **Play**, **Repeat**, rename (the
+pencil) and delete (the bin). Moves made with poses in older versions of ArmLab are there too.
 
 **Good to know**
 
+- You can leave the Teach tab while you record, for example to use the Drive tab. A red **REC** button above the 3D
+  view then shows the time. Click it or press **C** to stop.
 - The arm first moves to where the recording began. That move follows the **Speed** slider. The movement itself
   always runs as fast as you recorded it, so clear the table before you click **Play**.
+- A movement made by hand faster than the motors can go is repeated a little slower.
 - The gripper closes as far as it did when you recorded, also around something.
 - Pauses are part of the movement. One recording can be up to 5 minutes long.
 - To choose where it begins, click **Record** and then Home, Ready or Rest. Recording starts when you move the arm after that.
-- With a leader, the follower first catches up. That is not recorded.
-- Moving a limp arm by hand is not recorded. Use [Teach](#teach) for that. Nor is what your own Python program does.
-- FREEZE, RELAX or a pulled cable ends a recording. What you had until then is saved.
-- ArmLab repeats what it told the motors, with the same timing. A heavier load, a weaker power supply, another arm or
-  a new calibration can still make the real arm end up in a slightly different place.
-
-## Teach
-
-**For:** making your own moves. You pose the arm by hand and ArmLab plays the poses back.
-
-![The Teach mode with five saved poses](screenshots/teach.png)
-
-1. Support the arm with one hand and click **Start teaching**. The arm goes limp.
-2. Move the arm to a pose and press **K** (or click **Add keyframe**). Do this for each pose, at least two.
-3. In the **Filmstrip**, change how many seconds each pose takes, reorder poses or delete them.
-4. Lower the arm until it rests on the table, take your hands away and click **Play**. The motors switch on and the arm moves. **Loop** repeats it.
-5. Type a name and click **Save as trick**. It appears in **Tricks** under **Yours**.
-6. Click **Clear** before you start a new one.
+- With a leader, the follower first catches up. That is not recorded. Neither is what your own Python program does.
+- FREEZE, RELAX or a pulled cable ends a recording. What you had until then is saved. **Move by hand** does not end it.
+- ArmLab repeats the positions it recorded, with the same timing. A heavier load, a weaker power supply, another arm
+  or a new calibration can still make the real arm end up in a slightly different place.
 
 ## Calibrate
 
@@ -398,10 +393,8 @@ Press **F1** or **?** in ArmLab to see this list.
 | Home / End | Home pose / Rest pose |
 | − / = | Speed down / up |
 | Tab / Shift+Tab | Next / previous mode |
-| C | [Record a movement](#record-a-movement), or stop recording |
-| P | Play the chosen trick (Tricks) or the filmstrip (Teach) |
-| K | Teach: add a pose. Also works while the leader drives |
-| L / Delete | Teach: loop on or off / delete the pose under the mouse, or the last one |
+| C | Teach: record a movement. Anywhere: stop recording |
+| P | Tricks: play the chosen trick |
 | O | LEADER DRIVES on or off |
 | M | Sound on or off |
 | ` | Show layout |
@@ -479,8 +472,8 @@ The [old web version](OLD-WEB-VERSION.md) has no menus and does not ask when you
 | LEADER DRIVES is missing | It only shows when there is a follower and a leader, real or [virtual](#try-it-without-an-arm) |
 | "Real arm connected" and nothing moves | It replaced a virtual arm. Click **ARM** once |
 | "A trick is already playing" | Press **Stop**, then start the other one |
-| **Record** stays on "Move the arm…" | It starts when the motors move the arm, not when you push it by hand |
-| **Add keyframe** does nothing | Click **Start teaching** first |
+| **Record** stays on "Move the arm…" | Move it more: a joint bar, the blue ball or the keys. To push it by hand, click **Move by hand** first |
+| **Move by hand** is greyed out | A virtual arm cannot be moved by hand |
 | "The browser version of ArmLab is running" | Close the old web version's black window, then click **Retry** |
 | "3D view unavailable on this computer" | The computer has no usable graphics for 3D. The other controls still work |
 | ArmLab is closed but the arm is stiff | It is still holding. Support it and unplug its power |

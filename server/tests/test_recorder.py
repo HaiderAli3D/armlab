@@ -17,7 +17,7 @@ class Feed:
         self.k, self.t, self.n = k, 50.0, 0
         self.r = Recorder()
 
-    def step(self, goal, raw, easing=NO, hold=False):
+    def step(self, goal, raw, easing=NO, hold=False, hand=False):
         self.t += DT
         self.n += 1
         goals, raws = [2000] * 6, [2000] * 6
@@ -26,7 +26,7 @@ class Feed:
         if hold:
             self.r.hold(self.t, goals, raws, pose)
         else:
-            self.r.step(self.t, goals, raws, pose, easing)
+            self.r.step(self.t, goals, raws, pose, easing, hand=hand)
         return self.r.phase == "recording"
 
     def still(self, secs, goal=2000, raw=2000):
@@ -155,3 +155,34 @@ def test_recording_keeps_every_cycle_until_it_is_full():
     f.t += 400
     f.step(2500, 2500)
     assert f.r.full
+
+
+# ------------------------------------------------------------------------------ by hand (Teach)
+def hand(f, goal_raw):
+    """A limp arm: what it would be held at is where it is."""
+    return f.step(goal_raw, goal_raw, hand=True)
+
+
+@pytest.mark.parametrize("dps", [0.5, 1, 2])
+def test_a_limp_arm_sinking_slowly_does_not_start_it(dps):
+    f, v = Feed(), dps * 4096 / 360
+    for i in range(1500):
+        assert not hand(f, round(2000 - v * i * DT))
+
+
+def test_a_limp_arm_jittering_does_not_start_it():
+    f, rnd = Feed(), random.Random(5)
+    for _ in range(1500):
+        assert not hand(f, 2000 + rnd.randint(-3, 3))
+
+
+def test_moving_it_by_hand_starts_it_without_cutting_the_start():
+    f = Feed()
+    for _ in range(100):
+        hand(f, 2000)
+    t0 = f.t + DT
+    v = 20 * 4096 / 360                                # 20 degrees per second
+    n = next(i for i in range(100) if hand(f, round(2000 + v * (i + 1) * DT)))
+    assert n * DT < 0.5
+    assert t0 - PRE_ROLL_S - 1.5 * DT <= f.r.frames[0][0] < t0
+    assert f.r.frames[0][1][0] == 2000
