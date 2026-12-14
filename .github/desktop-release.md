@@ -4,7 +4,7 @@
 |---|---|
 | **Windows** 10 or 11 | **[ArmLab-Setup.exe](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Setup.exe)** |
 | **Mac with an Apple chip** (M1 or newer) | **[ArmLab-Mac-arm64.dmg](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-arm64.dmg)** |
-| **Mac with an Intel chip** | **[ArmLab-Mac-x86_64.dmg](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-x86_64.dmg)** |
+| Mac with an Intel chip | No longer supported. The last Intel version, [ArmLab-Mac-x86_64.dmg](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-x86_64.dmg), gets no more updates. |
 
 ### Install on Windows
 
@@ -17,7 +17,7 @@ Next time, open **ArmLab Desktop** from the Start menu or your desktop.
 ### Install on a Mac (macOS 13.3 or newer)
 
 **Which Mac do I have?** Apple menu > **About This Mac**. "Chip: Apple M..." means Apple chip;
-"Processor: Intel" means Intel.
+"Processor: Intel" means Intel, which ArmLab no longer supports.
 
 1. Open the downloaded **.dmg** file and drag **ArmLab** onto the **Applications** folder next to it.
 2. Open your **Applications** folder and double-click **ArmLab**. The first time, your Mac blocks it and says

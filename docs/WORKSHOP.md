@@ -11,7 +11,7 @@ For the person in charge of the room. How each screen works is in the [guide](GU
    - `ArmLab-Setup.exe` (Windows)
    - `ArmLab-Setup-Offline.exe` (Windows laptops without WebView2 and without internet, 317 MB)
    - `ArmLab-Mac-arm64.dmg` (Mac with an Apple chip)
-   - `ArmLab-Mac-x86_64.dmg` (Mac with an Intel chip)
+   - Intel Macs are no longer supported (the last Intel version, `ArmLab-Mac-x86_64.dmg`, gets no updates)
 3. **Plan for blocked laptops.** Some school and work laptops refuse the app. Use the
    [old web version](OLD-WEB-VERSION.md) there. It needs wifi to install.
 4. **Update your own laptop** before the workshop, not during it.

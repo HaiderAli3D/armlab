@@ -5,7 +5,6 @@
 <p align="center">
   <a href="https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Setup.exe"><img src="https://img.shields.io/badge/Download-Windows-2ea44f?style=for-the-badge" alt="Download for Windows" height="44"></a>
   <a href="https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-arm64.dmg"><img src="https://img.shields.io/badge/Download-Mac_(Apple_chip)-2ea44f?style=for-the-badge" alt="Download for Mac with Apple chip" height="44"></a>
-  <a href="https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-x86_64.dmg"><img src="https://img.shields.io/badge/Download-Mac_(Intel)-2ea44f?style=for-the-badge" alt="Download for Mac with Intel chip" height="44"></a>
 </p>
 <p align="center">
   <b><a href="https://github.com/HaiderAli3D/armlab/releases/latest">All downloads (Releases page)</a></b> &nbsp;·&nbsp;
@@ -35,7 +34,8 @@ macOS 13.3 or newer.
 
 1. Find out which Mac you have: Apple menu > **About This Mac**. Then download the matching file:
    - "Chip: Apple M..." → **[ArmLab-Mac-arm64.dmg](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-arm64.dmg)**
-   - "Processor: ... Intel ..." → **[ArmLab-Mac-x86_64.dmg](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-x86_64.dmg)**
+   - "Processor: ... Intel ..." → Intel Macs are no longer supported. The last Intel version stays
+     available as [ArmLab-Mac-x86_64.dmg](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-x86_64.dmg), but it gets no more updates.
 2. Open the downloaded file and drag **ArmLab** onto the **Applications** folder next to it.
 3. Open your **Applications** folder and double-click **ArmLab**. Your Mac blocks it the first time.
    **This is expected.** Click **Done** (on older Macs: **Cancel**), *not* "Move to Trash".
