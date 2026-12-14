@@ -36,7 +36,7 @@ export function initWebcam(ctx) {
   const $ = (s) => card.querySelector(s);
   const head = $('.cam-head'), pick = $('.cam-pick'), mirrorBtn = $('.cam-mirror');
   const video = $('.cam-video'), msg = $('.cam-msg'), grip = $('.cam-grip');
-  const stage = card.parentElement;
+  const stage = document.getElementById('stage') || document.body; // bounds; the card itself sits on <body>
 
   let stream = null, on = false, ratio = 16 / 9, token = 0;
   let mirror = load(K.mirror) === '1';

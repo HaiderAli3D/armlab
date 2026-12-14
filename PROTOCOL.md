@@ -6,6 +6,7 @@ This is the single source of truth all ArmLab modules code against. If you need 
 - Joint order everywhere: `[shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper]`, servo IDs 1..6. Index `i` = id-1.
 - `raw`: servo Present_Position ticks (0..4095, homed frame, i.e. already includes Homing_Offset).
 - Joints 0..4 user unit = **degrees** = `(raw - mid) * 360/4096`, `mid = (min+max)/2`, where min/max are the servo's Min/Max_Position_Limit registers (calibrated range). Wrist roll is full-turn: min=0, max=4095.
+- The arm model (3D twin, Maths tab, `ik_target`) is zeroed at the calibrated middle pose (raw 2047), not at `mid`: model angle = user degrees + `(mid - 2047) * 360/4096`. User units themselves are unchanged.
 - Gripper (index 5) user unit = **% open** = `(raw - min)/(max - min) * 100` (0 = closed = min, 100 = open = max). `[verify on hardware which end is open; config joints[5].dir=-1 would invert]`.
 - `dir` in config.json is ONLY for the 3D twin (URDF sign). Backend never applies it.
 - **Soft range**: `[min + m*(max-min), max - m*(max-min)]`, `m = soft_margin_frac` (0.03). All goals are clamped to the soft range in raw ticks before being sent. Wrist roll (full_turn): clamp to [min+m*span, max-m*span] too (avoids wrap).

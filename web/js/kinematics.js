@@ -75,11 +75,15 @@ export function parseUrdf(text, dirs = []) {
   return { links, joints, tip };
 }
 
+/** Degrees added to user units to get the model angle (calibrated middle pose = URDF zero);
+ *  twin.js keeps it in step with the selected follower's calibration. */
+export const zeroShift = [0, 0, 0, 0, 0, 0];
+
 /** User pose (5 x degrees + gripper % open) -> 6 joint angles in radians. */
-export function poseToRad(model, user) {
+export function poseToRad(model, user, shift = zeroShift) {
   return model.joints.map((j, i) => {
     const v = Number(user[i]) || 0;
-    if (i < 5) return v * Math.PI / 180;
+    if (i < 5) return (v + (shift[i] || 0)) * Math.PI / 180;
     return j.lower + v / 100 * (j.upper - j.lower);
   });
 }

@@ -834,6 +834,16 @@ class Arm:
             return (raw - mn) / (mx - mn) * 100.0 if mx > mn else 0.0
         return (raw - (mn + mx) / 2.0) / STEPS_PER_DEG
 
+    def model_shift(self) -> list[float]:
+        """Degrees to add to user units to get the arm model's (URDF) angle, per joint.
+        Calibration puts the middle pose at raw 2047 (URDF zero) while user degrees count from
+        the middle of the swept range; the gap is (mid - 2047). 0 for the gripper."""
+        out = []
+        for k in range(N):
+            mn, mx = self.lim[k]
+            out.append(0.0 if k == GRIPPER or not mx > mn else ((mn + mx) / 2.0 - 2047) / STEPS_PER_DEG)
+        return out
+
     def to_raw(self, k: int, user: float) -> float:
         mn, mx = self.lim[k]
         if k == GRIPPER:

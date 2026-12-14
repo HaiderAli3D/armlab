@@ -1379,7 +1379,7 @@ body.show .dock-title::after { display: none; }
 
 /* Webcam view (webcam.js): floating card over the stage, moved by its header, resized at the corner. */
 .webcam {
-  position: absolute; z-index: 6; display: flex; flex-direction: column; overflow: hidden;
+  position: fixed; z-index: 95; display: flex; flex-direction: column; overflow: hidden; /* above every panel and menu, below .fatal */
   border-radius: var(--r-pop); background: var(--panel-solid); box-shadow: var(--mat-edge), var(--shadow-2);
   container: cam / inline-size;
 }

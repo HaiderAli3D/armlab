@@ -277,6 +277,7 @@ function wireStateToTwin(ctx) {
   });
   ctx.store.on('state', (st) => {
     if (Array.isArray(st.arms)) { arms = st.arms; ctx.twin.setArms?.(arms, ctx.pair); }
+    ctx.twin.setCalibration?.(followerGone(st) ? null : st.joints, st.leader?.joints);
     // No follower plugged in: its faint twin rests folded (rest pose); the leader stays live.
     if (followerGone(st)) {
       const rp = ctx.config.rest_pose || {};

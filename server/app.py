@@ -1599,9 +1599,14 @@ class ArmLab:
             seed[4] = roll
         dirs = tuple(-1 if j.get("dir") == -1 else 1 for j in (self.cfg.get("joints") or [])[:6])
         dirs = dirs + (1,) * (6 - len(dirs))
+        # Solve in the model's frame (calibrated middle pose = URDF zero), then back to user units.
+        sh = self.arm.model_shift() if hasattr(self.arm, "model_shift") else [0.0] * 6
+        mseed = [v + sh[k] for k, v in enumerate(seed)]
+        mlims = [(lo + sh[k], hi + sh[k]) for k, (lo, hi) in enumerate(lims)]
         fixed = tuple(self.arm.locked_joints())
-        q, err, perr = await asyncio.to_thread(ikmod.solve_ik, xyz, seed, lims, pitch, dirs,
+        q, err, perr = await asyncio.to_thread(ikmod.solve_ik, xyz, mseed, mlims, pitch, dirs,
                                                fixed=fixed)
+        q = [v - sh[k] for k, v in enumerate(q)]
         ok = err * 1000 <= ikmod.OK_MM and (perr is None or perr <= ikmod.OK_PITCH_DEG)
         await self._call(self.arm.set_target, q[:4] + [roll, grip], **kw)
         pose = [round(v, 2) for v in q[:4]] + [round(seed[4], 2),
