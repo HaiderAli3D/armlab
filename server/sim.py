@@ -26,6 +26,11 @@ Model (good enough for UI work and tests, not a physics engine):
     single `plugged` slot in loose mode) answer.
   * move_by_hand(id, raw): a limp joint goes there at HAND_STEPS_PER_S, as if someone moved it (the
     virtual leader of the Arms menu, which has no drift).
+  * servo_model (tests only, empty by default): {id: {"sag", "stick", "kin"}} makes that powered
+    joint behave like a loaded one with a P-only position loop: it heads for goal - sag (it rests
+    sag ticks low), does not start from rest while within stick ticks of that, and once moving stops
+    kin (<= stick) ticks short of it. So a small move from rest never starts, and breaking free jumps
+    stick - kin ticks: real stick-slip (see stall_assist.py).
 Time advances with the wall clock (realtime=True) or only via step(dt) (realtime=False).
 """
 from __future__ import annotations
@@ -105,6 +110,8 @@ class SimBus:
         self._hold: dict[int, float] = {}           # id -> load % against gravity, set by step()
         self.temp_override: dict[int, int] = {}     # id -> deg C
         self.speed_override: dict[int, float] = {}  # id -> steps/s: a motor that can't go faster
+        self.servo_model: dict[int, dict] = {}      # id -> {"sag", "stick", "kin"} (see the top)
+        self._model_moving: dict[int, bool] = {}
         self.offline: set[int] = set()              # ids that do not answer
         self.fail = False                           # True -> every call raises OSError
         self.damping_supported = True               # False -> Torque_Enable=2 reads back 0
@@ -259,9 +266,35 @@ class SimBus:
         cur = self._present(sid)
         if use["goal"] is None:
             use["goal"] = cur
+        model = self.servo_model.get(sid)
+        if model:
+            return self._track_loaded(sid, cur, use["goal"], spd, dt, model)
         d = use["goal"] - cur
         stepmax = spd * dt
         move = max(-stepmax, min(stepmax, d))
+        self._enc[sid] = (self._enc[sid] + move) % 4096
+        return move / dt
+
+    def _track_loaded(self, sid: int, cur: float, goal: float, spd: float, dt: float,
+                      model: dict) -> float:
+        """_track with servo_model: sag, static band (stick), kinetic band (kin)."""
+        eff = goal - float(model.get("sag", 0))
+        stick = float(model.get("stick", 0))
+        kin = min(stick, float(model.get("kin", 0)))
+        d = eff - cur
+        if not self._model_moving.get(sid):
+            if abs(d) <= stick:
+                return 0.0
+            self._model_moving[sid] = True
+        stop = eff - math.copysign(kin, d)       # where it sticks again
+        dd = stop - cur
+        if dd * d <= 0:
+            self._model_moving[sid] = False
+            return 0.0
+        stepmax = spd * dt
+        move = max(-stepmax, min(stepmax, dd))
+        if abs(dd) <= stepmax:
+            self._model_moving[sid] = False
         self._enc[sid] = (self._enc[sid] + move) % 4096
         return move / dt
 

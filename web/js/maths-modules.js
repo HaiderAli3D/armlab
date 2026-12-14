@@ -105,7 +105,7 @@ const EFFORT = [
   'How hard each motor works to hold this pose, compared with the most it can give.',
   'Every part of the arm has a weight. The further it sits sideways from a motor’s axis, the harder that motor must push back. “Needed” adds this up for every part beyond the motor, plus the pretend load.',
   EQ.torque,
-  '“Measured” is worked out from the motor’s current. It is an estimate, good to about 30 %, because these motors have no torque sensor. Holding still it often reads low: friction in the gears helps to hold.',
+  '“Measured” is worked out from the motor’s current. It is an estimate, good to about 30 %, because these motors have no torque sensor. Holding still it often reads low: friction in the gears helps to hold, until the stall assist pushes a joint that rests short of its target.',
   EQ.measured,
   'Strain is the larger of the two, as a share of the most the motor can give (stall). The gripper is limited to half of that, and its own protection trips sooner. The line in each bar is the rated torque, which a motor can hold for a long time.',
 ];
@@ -637,6 +637,7 @@ function specs(m) {
       ['Control loop', val(c.loop_hz, ' Hz')], ['Screen updates', val(c.broadcast_hz, ' Hz')], ['Leader arm read', val(c.leader?.loop_hz, ' Hz')],
       ['Top joint speed', val(c.max_joint_speed_dps, ' °/s')], ['Top gripper speed', val(c.max_gripper_speed_pps, ' %/s')],
       ['Acceleration', servo.accel ? `${Math.round(servo.accel * 100 * 360 / SERVO.TICKS)} °/s²` : NONE],
+      ['Stall assist', servo.assist ? (servo.assist.on ? `up to ${fmt(servo.assist.max_deg, 1)}°, ${fmt(servo.assist.rate_dps, 1)} °/s` : 'off') : NONE],
       ['Soft limit margin', val(c.soft_margin_frac == null ? null : Math.round(c.soft_margin_frac * 100), ' %')],
       ['Jog stops after silence', val(c.heartbeat_timeout_s, ' s')], ['Motor bus', c.baud ? `${c.baud / 1e6} Mbit/s` : NONE],
     ]),

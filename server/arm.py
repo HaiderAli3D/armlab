@@ -27,6 +27,7 @@ from typing import Callable, Protocol
 
 from .feetech import REG, decode_sm, encode_sm
 from .recorder import Recorder
+from .stall_assist import GROW_TPS, JointAssist
 
 STEPS_PER_DEG = 4096.0 / 360.0
 GRIPPER = 5
@@ -63,6 +64,11 @@ GRIP_SYNC_STALL_S = 0.6        # behind but not moving this long: it is blocked 
 GRIP_SYNC_SMOOTH_S = 0.08      # the clock rate changes smoothly (no jerk on the other joints)
 SERVO_STALE_CYCLES = 3         # a servo silent this many cycles: its reading is marked unknown
 NO_REPLY_FAULT_CYCLES = 15     # ~0.3 s with a servo (or all of them) not answering -> FAULT
+# Stall assist (stall_assist.py, PROTOCOL.md "Speed"): only once the arm's command is still.
+ASSIST_JOINTS = (0, 1, 2, 3, 4)   # never the gripper: it holds things by stalling on purpose
+ASSIST_SETTLE_BAND = 3         # ticks: a command within this of where it was counts as still
+ASSIST_SETTLE_S = 0.30         # every joint's command still this long before any push grows
+ASSIST_MAX_DEG = 4.0           # default of config "stall_assist_max_deg" (0..8, 0 = off)
 EEPROM_CONFIG = {              # applied to every servo on connect (only if different)
     "Return_Delay_Time": 0,
     "P_Coefficient": 16,
@@ -179,7 +185,8 @@ class Arm:
         self.cmd: list[float] = [2048.0] * N       # commanded target (raw, float)
         self.goal: list[float | None] = [None] * N  # set_target destination (raw)
         self.goal_dps: list[float | None] = [None] * N  # its speed cap (set_target "dps"), joints 0..4
-        self.goal_sent: list[int | None] = [None] * N
+        self.goal_sent: list[int | None] = [None] * N   # the commanded goals (what recordings keep)
+        self.goal_wire: list[int | None] = [None] * N   # what Goal_Position got: + the stall assist
         self.jog_vel = [0.0] * N
         self.locked: list[float | None] = [None] * N   # raw hold goal of a locked joint
         self.speed_pct = float(config.get("speed_default_pct", 100))
@@ -197,6 +204,10 @@ class Arm:
         self.fault_msg: str | None = None
         self.setup_summary: dict | None = None   # ScanResult while NEEDS_SETUP
         self._easing = [False] * N        # joints being eased back into range after arming
+        self._assist = [JointAssist() for _ in range(N)]
+        self._as_anchor: list[float | None] = [None] * N   # where each command was last still
+        self._as_settled_at = 0.0
+        self._as_holdoff = False          # after a freeze: no push until the next move command
         self._easing_since = 0.0
         self._config_pending = False
         self._load_since: list[float | None] = [None] * N
@@ -655,6 +666,7 @@ class Arm:
             self._cancel_motion()
             self.rearm_preview = None
             self._easing = [False] * N
+            self._assist_reset()
             try:
                 self.bus.close()
             except Exception:
@@ -732,6 +744,7 @@ class Arm:
             self._cancel_motion()
             self.rearm_preview = None
             self._easing = [False] * N
+            self._assist_reset()
             try:
                 if not getattr(self.bus, "is_open", True):
                     self.bus.open()
@@ -890,8 +903,23 @@ class Arm:
 
     def servo_info(self) -> dict:
         """The servo settings ArmLab writes on connect (shown in the Maths tab, sent in hello)."""
+        on, cap = self._assist_cfg()
         return {"eeprom": dict(EEPROM_CONFIG), "gripper": dict(GRIPPER_EEPROM_CONFIG),
-                "accel": self._accel(), "rearm_accel": REARM_ACCEL}
+                "accel": self._accel(), "rearm_accel": REARM_ACCEL,
+                "assist": {"on": on, "max_deg": round(cap / STEPS_PER_DEG, 2),
+                           "rate_dps": round(GROW_TPS / STEPS_PER_DEG, 1)}}
+
+    def _assist_cfg(self) -> tuple[bool, float]:
+        """Config "stall_assist" (default on) and "stall_assist_max_deg" (0..8): (on, cap in ticks)."""
+        try:
+            deg = float(self.cfg.get("stall_assist_max_deg", ASSIST_MAX_DEG))
+        except (TypeError, ValueError):
+            deg = ASSIST_MAX_DEG
+        if not math.isfinite(deg):
+            deg = ASSIST_MAX_DEG
+        cap = round(min(8.0, max(0.0, deg)) * STEPS_PER_DEG)
+        on = self.cfg.get("stall_assist", True) is not False and cap > 0
+        return on, (cap if on else 0)
 
     def max_rate(self, k: int) -> float:
         """Max speed at 100 % in raw ticks/s."""
@@ -925,6 +953,7 @@ class Arm:
 
     def _fault(self, err) -> None:
         self._end_teleop("fault")
+        self._assist_reset()
         if self.state == "ABSENT":
             return
         self._close_quietly()            # serial trouble: never reuse this handle
@@ -949,20 +978,24 @@ class Arm:
         addr, size = REG[name]
         return self.bus.read(sid, addr, size)
 
-    def _send_goals(self, goals: list[int]) -> None:
+    def _send_goals(self, goals: list[int], wire: list[int] | None = None) -> None:
         """Acceleration, goal and speed of every joint in ONE packet, sent every cycle.
+        ``goals``: the commanded goals (goal_sent); ``wire``: what Goal_Position gets instead, the
+        goals plus the stall assist (already clamped; None: the goals themselves).
 
         Never split this up: a servo acts only on the last packet it got within its ~1 ms control
         tick. With separate packets it stored an acceleration but kept moving with the old one
         about 3 times in 4, and the register even read back right. Sync writes have no reply, so
         repeating them is also what repairs a lost one."""
         slow = int(round(float(self.cfg.get("rearm_speed_dps", 60)) * STEPS_PER_DEG))
+        wire = list(goals) if wire is None else list(wire)
         block = {}
         for k, sid in enumerate(self.ids):
             acc, speed = (REARM_ACCEL, slow) if self._easing[k] else (self._accel(), NORMAL_GOAL_SPEED)
-            block[sid] = acc | encode_sm(goals[k], 15) << 8 | encode_sm(speed, 15) << 40   # time 0
+            block[sid] = acc | encode_sm(wire[k], 15) << 8 | encode_sm(speed, 15) << 40   # time 0
         self.bus.sync_write(MOTION_ADDR, MOTION_LEN, block)
         self.goal_sent = list(goals)
+        self.goal_wire = wire
 
     def _raise_accel_cap(self) -> None:
         """Let the motors use servo_accel. Lock stays 1, so this lasts until they lose power and
@@ -1161,6 +1194,7 @@ class Arm:
         if any(r is None for r in self.raw):     # never hold at a stale/unknown position
             raise OSError("lost the position of a servo")
         goals = [int(round(self.clamp_raw(k, self.raw[k]))) for k in range(N)]
+        self._assist_reset()
         self._easing = [True] * N
         self._easing_since = self.clock()
         self._send_goals(goals)
@@ -1212,6 +1246,7 @@ class Arm:
         self.tele_stale = False
         self.tele_err = None
         self._tele_stale_since = None
+        self._as_holdoff = False
         self.state = "TELEOP"
         self._emit("teleop", "Leader drives", {"active": True, "reason": None})
         return {"phase": "catchup", "armed": armed}
@@ -1232,6 +1267,7 @@ class Arm:
         self._check_block()
         self._end_teleop("move")
         self._require_torque("move")
+        self._as_holdoff = False
         if self.state == "PLAYING":
             self._cancel_motion()
         with self._lock:
@@ -1252,6 +1288,10 @@ class Arm:
         self._end_teleop(tele_reason)
         was_playing = self.player is not None
         self._cancel_motion()
+        # A stop stops pushing too: the goal written is where the arm is, and no stall assist
+        # grows again until the next move command (a jog, a move, a trick, the leader).
+        self._assist_reset()
+        self._as_holdoff = True
         if self.state == "ABSENT":          # nothing plugged in: a quiet no-op
             return
         if self.torque_on and self.state not in ("FAULT", "DISCONNECTED"):
@@ -1280,6 +1320,7 @@ class Arm:
         self._cancel_motion()
         self.rearm_preview = None
         self._easing = [False] * N
+        self._assist_reset()
         if self.state in ("FAULT", "DISCONNECTED"):
             raise ArmError("Not connected")
         # Prefer damping (2: joints move by hand but don't drop). Verify by read-back; any
@@ -1373,6 +1414,7 @@ class Arm:
         self.play_name = name
         self.play_progress = 0.0
         self._play_loop = bool(loop)
+        self._as_holdoff = False
         self._grip_prev, self._grip_wait, self.play_rate = None, 0.0, 1.0
         with self._lock:
             self.last_hb = self.clock()    # don't trip the watchdog on the first cycle
@@ -1436,6 +1478,7 @@ class Arm:
                 self._rearm_progress()
                 self._integrate(dt)
                 if self.torque_on:
+                    self._assist_step(now, dt)
                     self._write_goals()
             except OSError as e:
                 self._fault(e)
@@ -1631,7 +1674,61 @@ class Arm:
             self.tele_err = round(max(errs), 1) if len(errs) == GRIPPER else None
 
     def _write_goals(self) -> None:
-        self._send_goals([int(round(self.clamp_raw(k, self.cmd[k]))) for k in range(N)])
+        goals = [int(round(self.clamp_raw(k, self.cmd[k]))) for k in range(N)]
+        wire = [int(round(self.clamp_raw(k, self.cmd[k] + self._assist[k].b))) for k in range(N)]
+        self._send_goals(goals, wire)
+
+    # ---- stall assist (stall_assist.py, PROTOCOL.md "Speed")
+    def _assist_reset(self) -> None:
+        for a in self._assist:
+            a.reset()
+        self._as_anchor = [None] * N
+        self._as_settled_at = self.clock()
+
+    def _assist_step(self, now: float, dt: float) -> None:
+        """Once per cycle with torque on, after _integrate: grow, keep or fade each joint's push.
+        A push only grows once every arm joint's command has been still ASSIST_SETTLE_S, so moves,
+        jogs, tricks and the leader drive exactly as without it. A moving command takes the push
+        down in proportion to its travel (never by time: the written goal always moves the way
+        the command does)."""
+        on, cap = self._assist_cfg()
+        with self._lock:
+            jog = list(self.jog_vel)
+        if any(v != 0.0 for v in jog):
+            self._as_holdoff = False
+        moved = False
+        for k in ASSIST_JOINTS:
+            at = self._as_anchor[k]
+            if at is None:
+                self._as_anchor[k], moved = self.cmd[k], True
+            elif abs(self.cmd[k] - at) > ASSIST_SETTLE_BAND:
+                self._assist[k].fade(self.cmd[k] - at)
+                self._as_anchor[k], moved = self.cmd[k], True
+        if moved:
+            self._as_settled_at = now
+            for k in ASSIST_JOINTS:
+                self._assist[k].new_episode()
+        settled = now - self._as_settled_at >= ASSIST_SETTLE_S
+        allowed = (self.state in ("HOLDING", "MOVING", "PLAYING")
+                   or (self.state == "TELEOP" and self.tele_phase == "follow"))
+        grow = settled and allowed and not self._as_holdoff and dt > 0
+        for k in range(N):
+            a = self._assist[k]
+            if k not in ASSIST_JOINTS or self._easing[k]:
+                a.reset()                       # invariant 2: an easing joint is only gentle
+                continue
+            if not on:
+                a.bleed(dt)                     # switched off while pushing: fade, no jump
+                continue
+            r = self.raw[k]
+            if r is None or self._miss[k] > 0:
+                continue                        # invariant 8: never act on a stale reading
+            if abs(r - self.clamp_raw(k, r)) > REARM_SETTLE_TICKS:
+                a.bleed(dt)                     # out of its range (the wrist roll's seam)
+                a.hist.clear()
+                continue
+            a.step(self.cmd[k], r, now, dt, grow and jog[k] == 0.0, self.load[k], cap,
+                   lambda x, k=k: self.clamp_raw(k, x))
 
     def _rearm_progress(self) -> None:
         """After arming, a joint gets normal speed/accel once it is MEASURED back in its soft range
@@ -1689,6 +1786,8 @@ class Arm:
                 "moving": False if absent else self.moving[k],
                 "out_of_range": oor,
                 "locked": self.locked[k] is not None,
+                "assist": (round(self._assist[k].b / STEPS_PER_DEG, 2)
+                           if self.torque_on and k != GRIPPER else 0.0),
                 "warn": warn,
             })
         snap = {
