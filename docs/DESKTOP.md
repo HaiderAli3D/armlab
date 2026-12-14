@@ -31,9 +31,9 @@ anyway**. If *Smart App Control* blocks it, Windows has no way to allow only thi
 Needs macOS 13.3 (Ventura) or newer.
 
 1. Download [**ArmLab-Mac-arm64.dmg**](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-arm64.dmg)
-   for a Mac with an Apple chip (M1 or newer), or
-   [**ArmLab-Mac-x86_64.dmg**](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-x86_64.dmg)
-   for an Intel Mac. (Apple menu > *About This Mac* says which one it is.)
+   for a Mac with an Apple chip (M1 or newer). (Apple menu > *About This Mac* says which one it is.)
+   Intel Macs are no longer supported: the last Intel version stays available as
+   [ArmLab-Mac-x86_64.dmg](https://github.com/HaiderAli3D/armlab/releases/download/desktop/ArmLab-Mac-x86_64.dmg), but it gets no more updates.
 2. Follow these steps:
 
    1. Open the downloaded **.dmg** file and drag **ArmLab** onto the **Applications** folder next to it.
@@ -117,8 +117,9 @@ folder to keep a test apart.
 **Build:** `python packaging/build_desktop.py --build <number>` on the system
 you build for (Windows needs Inno Setup 6). It starts the packaged app with simulated arms.
 `python packaging/check_window.py [logoff]` drives the real window through the safety cases.
-GitHub runs both on Windows, an Apple chip Mac and an Intel Mac. Its Intel Mac has no graphics
-card, so the 3D view is not checked there.
+GitHub runs both on Windows and an Apple chip Mac. Intel Macs were dropped on 2026-12-14: no new
+Intel builds are made; the last one stays on the release, and installed Intel copies see no updates
+(desktop.json has no `mac_x86_64` entry).
 
 **Release:** `.github/workflows/desktop.yml` makes test builds on every push to `main`
 (or `desktop-app`). Users get one only
