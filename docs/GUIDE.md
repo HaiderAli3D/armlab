@@ -146,6 +146,7 @@ On a Mac, [run ArmLab from source](DEVELOPING.md#run-from-source) for the simula
 | Go to a set pose | Click **Home** (straight and centred), **Ready** (raised) or **Rest** (folded) |
 | Move by an exact amount | Pick a joint (keys **1** to **6**), then click **−15°** to **+15°** |
 | Centre a joint | Pick it, then click **Centre** (gripper: **Half open**) |
+| Hold something | Click **Grip** on the gripper's card: it closes and keeps squeezing gently until **Ungrip** |
 | Turn a joint in the 3D view | Drag that part of the arm |
 | Move the gripper to a place | Drag the **blue ball** at its tip. Hold **Shift** before you drag to go only up or down. A red ball means it cannot reach |
 
@@ -167,7 +168,7 @@ On a Mac, [run ArmLab from source](DEVELOPING.md#run-from-source) for the simula
 **Good to know**
 
 - One trick plays at a time. Stop it before you start another.
-- The gripper never closes below 15 % open during a ready-made trick. If it is slow, the trick waits for it.
+- The gripper never closes below 15 % open during a ready-made trick. If it is slow, the trick waits for it. A gripped gripper (Grip) stays closed on what it holds.
 - Your own movements are in [Teach](#teach).
 
 ### Idle animations

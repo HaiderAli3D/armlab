@@ -13,6 +13,7 @@ import { leaderLive, isTeleop, toggleTeleop } from './leader.js';
 import { clock, jointLines, nameField, ENDED } from './record.js';
 
 const DRAFT_KEY = 'armlab.teach.draft';   // the pose filmstrip of older versions, never saved
+const HAND_TIP = 'The motors let go, so that you can move the arm by hand. Support it first. A gripped gripper keeps holding.';
 const isRec = (t) => t.kind === 'recording';
 const isPose = (t) => !!t.pose;
 const length = (t) => (isRec(t) ? Number(t.duration) || 0 : (t.keyframes || []).reduce((s, k) => s + (Number(k.t) || 0), 0));
@@ -38,8 +39,7 @@ export default function init(ctx) {
   const recBtn = h('button.m-btn.m-btn-big.m-recbtn', { onclick: () => ctx.recorder?.toggle(), 'aria-keyshortcuts': 'C' },
     h('span.rec-ic'), recTxt, recTime, h('kbd', {}, 'C'));
   const handBtn = h('button.m-btn.m-btn-big.m-toggle.m-handbtn', {
-    onclick: toggleHand, 'aria-pressed': 'false',
-    title: 'The motors let go, so that you can move the arm by hand. Support it first.',
+    onclick: toggleHand, 'aria-pressed': 'false', title: HAND_TIP,
   }, h('span', { html: icon('hand', 18) }), 'Move by hand');
   let poseBusy = false;
   const poseBtn = h('button.m-btn.m-btn-big.m-posebtn', {
@@ -90,7 +90,7 @@ export default function init(ctx) {
     const virt = !!st?.virtual && !limp;            // nobody can take hold of that one
     handBtn.disabled = handBusy || virt || (!limp && !!why && !phase);
     handBtn.title = virt ? 'A virtual arm cannot be moved by hand: use the joint bars, the blue ball or the leader'
-      : 'The motors let go, so that you can move the arm by hand. Support it first.';
+      : HAND_TIP;
     banner.hidden = !limp;
     root.classList.toggle('is-teaching', limp);
     leadBtn.hidden = !(leaderLive(st) && !isTeleop(st) && !limp && st?.state !== 'PLAYING');

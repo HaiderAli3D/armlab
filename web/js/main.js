@@ -291,9 +291,12 @@ function wireStateToTwin(ctx) {
     if (js.length !== 6) return;
     ctx.twin.setPose(js.map((j) => j.pos), 'live');
     ctx.twin.setLocked?.(js.map((j) => !!j.locked));
+    const gripped = !!st.grip?.on;
+    ctx.twin.setGripped?.(gripped);
     // ctx.dragTarget (set by joints.js while a range bar is dragged) wins over the server target.
+    // A gripped gripper rests where the object stops it: its ghost jaw follows the live one.
     const drag = ctx.dragTarget;
-    const tgt = js.map((j, i) => drag?.[i] ?? (j.target == null ? j.pos : j.target));
+    const tgt = js.map((j, i) => (gripped && i === 5 ? j.pos : drag?.[i] ?? (j.target == null ? j.pos : j.target)));
     const far = js.some((j, i) => Math.abs(tgt[i] - j.pos) > (i === 5 ? 4 : 2.5)) && (!!st.torque || !!drag) && st.state !== 'TELEOP';  // in TELEOP the leader twin shows the intent
     ctx.twin.setPose(tgt, 'ghost');
     if (far !== ghostOn) { ghostOn = far; ctx.twin.showGhost(far); }

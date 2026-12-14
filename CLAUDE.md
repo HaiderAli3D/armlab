@@ -41,6 +41,8 @@ unless the user asks for hardware.
 - Every goal is clamped to the soft range. Stale positions are never used as goals.
 - The only exception to these three: a program's own packets inside `ProgramBus.wire_packet`, which only a virtual
   follower has. Never give a real bus such a way in.
+- A gripped gripper (PROTOCOL.md "Grip") is the one goal below the soft range (its calibrated closed end, at a
+  20 % torque limit) and the one motor that stays powered while the arm is relaxed.
 - The leader never gets torque or goals (`LeaderBusGuard` enforces this; do not bypass it).
 - Shutdown freezes the arm and keeps holding; it never relaxes, because the arm would drop.
 

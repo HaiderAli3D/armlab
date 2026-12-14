@@ -126,6 +126,7 @@ change to a real arm safely.
 
 - **Keyboard, mouse or gamepad:** hold a key, drag a joint's bar, or drag the arm itself in the 3D view.
 - **Point and reach:** drag the blue ball at the gripper, and ArmLab works out how to bend the joints to get there.
+- **Grip:** press Grip on the gripper's card and it closes on whatever it holds, squeezing gently (20 % effort) until you press Ungrip. Nothing else moves the gripper meanwhile: tricks, the leader, Relax and calibration work on the rest of the arm.
 - **Leader arm:** move a second arm by hand and the first one copies it.
 - **Two pairs at once:** up to two followers and two leaders on one computer.
 

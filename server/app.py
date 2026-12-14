@@ -119,6 +119,11 @@ LOST = ("FAULT", "DISCONNECTED", "ABSENT")   # the follower faulted or left: scr
 _CUR_SCRIPT: contextvars.ContextVar = contextvars.ContextVar("armlab_script", default=None)
 
 
+def _skip(skip: tuple) -> dict:
+    """calibration.py's ``skip`` (a gripped gripper, PROTOCOL.md "Grip"), only when there is one."""
+    return {"skip": skip} if skip else {}
+
+
 class ScriptRefused(ArmError):
     """A script's command that is refused; ``code`` goes into the reply ("not_for_scripts",
     "script_hold")."""
@@ -308,6 +313,7 @@ class PairState:
         self.cal_old: list[dict] = []
         self.cal_acc: dict | None = None
         self.cal_eeprom_changed = False
+        self.cal_skip: tuple = ()             # servos the wizard leaves alone (a gripped gripper)
         self.restoring = False               # File > Restore calibration is writing
         self.ms = None
         self._ms_saved = None
@@ -333,7 +339,7 @@ class PairState:
 
 PAIR_ATTRS = ("arm", "port", "leader", "follower_info", "leader_info", "leader_calibration",
               "calibration", "cal_dir", "leader_cal_dir", "cal_arm", "_sweep_task", "cal_step",
-              "cal_backup", "cal_old", "cal_acc", "cal_eeprom_changed", "restoring", "ms", "_ms_saved",
+              "cal_backup", "cal_old", "cal_acc", "cal_eeprom_changed", "cal_skip", "restoring", "ms", "_ms_saved",
               "_ms_task", "idle", "last_active")
 
 
@@ -539,12 +545,15 @@ class ArmLab:
         try:
             ctl = self._ctl(self.cal_arm or "follower")
             if self.cal_eeprom_changed and self.cal_backup:
-                path = self.cal_backup
-                await asyncio.to_thread(ctl.run_exclusive, lambda bus: calib.revert(bus, path), 10.0)
+                path, skip = self.cal_backup, self.cal_skip
+                await asyncio.to_thread(ctl.run_exclusive,
+                                        lambda bus: calib.revert(bus, path, **_skip(skip)), 10.0)
                 print(f"[armlab] Calibration was not finished: restored {Path(path).name}")
                 self._clear_interrupted(self.cal_arm or "follower")
             else:
-                await asyncio.to_thread(ctl.run_exclusive, calib.finish_unlocked, 10.0)
+                skip = self.cal_skip
+                await asyncio.to_thread(ctl.run_exclusive,
+                                        lambda bus: calib.finish_unlocked(bus, **_skip(skip)), 10.0)
         except Exception as e:
             self.exit_problems.append(f"The unfinished calibration could not be undone ({e}). "
                                       "ArmLab tries again at the next start.")
@@ -579,7 +588,7 @@ class ArmLab:
             arm = p.arm
             if self._is_virtual("follower", pid):
                 continue
-            if arm.torque_on:
+            if arm.torque_on or arm.grip:
                 status = "holding"
             elif arm.maybe_powered and arm.state != "ABSENT":
                 status = "unknown"
@@ -631,7 +640,7 @@ class ArmLab:
         """Relax every holding arm and have each motor confirm it. Returns what went wrong."""
         failed = []
         for pid, p in self.pairs.items():
-            if not p.arm.torque_on:
+            if self._is_virtual("follower", pid) or not (p.arm.torque_on or p.arm.grip):
                 continue
             try:
                 await asyncio.to_thread(p.arm.relax_confirmed)
@@ -721,7 +730,8 @@ class ArmLab:
                 self._pending_revert[key] = before
                 if which == "follower":
                     self.arm.arm_block = RESTORE_FIRST
-                cal = await self._excl_on(which, lambda bus: calib.revert(bus, src))
+                skip = self._grip_skip(which)
+                cal = await self._excl_on(which, lambda bus: calib.revert(bus, src, **_skip(skip)))
                 self._clear_interrupted(which, key)
             finally:
                 try:
@@ -916,7 +926,8 @@ class ArmLab:
         if bus is not None:
             slots = bus.observe()
             snap["joints"] = program_joints(p.arm, slots)
-            snap["torque"] = any(s["torque"] == 1 for s in slots)
+            held = bus.held        # a gripped gripper is not "the arm holding" (PROTOCOL.md "Grip")
+            snap["torque"] = any(s["torque"] == 1 for s in slots if s["slot"] != held)
         return snap
 
     def program_frame(self) -> dict | None:
@@ -1420,6 +1431,9 @@ class ArmLab:
             vel = msg.get("vel") or [0] * 6
             if self.jog_block:
                 vel = [0] * 6
+            if self.arm.grip and isinstance(vel, list) and len(vel) > 5:
+                vel = list(vel)
+                vel[5] = 0                    # the grip holds the gripper: no arming, no takeover
             if getattr(client, "jog_hold_until", 0.0):
                 if any(bool(v) for v in vel) and time.monotonic() < client.jog_hold_until:
                     if req is not None:
@@ -1554,6 +1568,7 @@ class ArmLab:
         self.cal_step = None
         self.cal_acc = None
         self.cal_eeprom_changed = False
+        self.cal_skip = ()
         self.cal_arm = None
 
     # ---- motion commands
@@ -1594,6 +1609,8 @@ class ArmLab:
         seed, lims = self.arm.ik_frame()
         if 4 in self.arm.locked_joints():
             roll = None                       # a locked wrist_roll stays where it is
+        if self.arm.grip:
+            grip = None                       # the grip holds the gripper
         if roll is not None:
             roll = min(max(roll, lims[4][0]), lims[4][1])
             seed[4] = roll
@@ -1647,6 +1664,26 @@ class ArmLab:
         j = msg.get("joint")
         k = -1 if j == "all" else int(j if j is not None else -9)
         return {"locked": self.arm.set_lock(k, bool(msg.get("on")))}
+
+    async def cmd_grip(self, msg):
+        """Grip / Ungrip (PROTOCOL.md "Grip"). Not for scripts: only a person lets go."""
+        on = msg.get("on")
+        if not isinstance(on, bool):
+            raise ValueError("on must be true or false")
+        p = self.pairs[_CUR_PAIR.get()]
+        bus = p.program_bus
+        if bus is not None and not on and bus.held is not None:
+            # a program drives the virtual arm: the bus itself lets go (the arm is set aside)
+            bus.release_held(self.arm.ids[5])
+            self.arm.forget_grip()
+            self.event("grip", "Let go", {"on": False})
+            return {"on": False}
+        return {"on": await self._call(self.arm.set_grip, on)}
+
+    def _grip_skip(self, which: str) -> tuple:
+        """Servos calibration must leave alone: a gripped follower's gripper (it keeps squeezing
+        and keeps its calibration)."""
+        return (self.arm.ids[5],) if which == "follower" and self.arm.grip else ()
 
     async def cmd_speed(self, msg):
         return {"pct": self.arm.set_speed(float(msg.get("pct", 40)))}
@@ -2018,6 +2055,8 @@ class ArmLab:
             raise ArmError("Swap needs both arms plugged in")
         if fb["virtual"] or lb["virtual"]:   # the real one would be saved with the wrong role
             raise ArmError("Swap needs two real arms")
+        if self.arm.grip:                   # a leader is never powered: the object would drop
+            raise ArmError("Ungrip first")
         await self._set_role(fb, "leader", _CUR_PAIR.get())
         return {"boards": self.boards_frame(),
                 "follower": dict(self.follower_info), "leader": dict(self.leader_info or {})}
@@ -2214,8 +2253,10 @@ class ArmLab:
                     self.idle = None
                     self.arm.absent_why = PROGRAM_DRIVES
                     p.program_bus = bus
+                    # a gripped gripper stays gripped: the program can't move or relax it
+                    # (decided by detach on the controller thread, see ProgramBus.hold)
                     try:
-                        await self._call(self.arm.detach)
+                        await self._call(self.arm.detach, False, False, True)
                     except (ArmError, TimeoutError, OSError) as e:
                         asyncio.create_task(self._program_back(pid, bus))
                         raise Refused(f"ArmLab could not let go of the arm ({e or 'no answer'})") from None
@@ -2256,7 +2297,7 @@ class ArmLab:
             self._end_program(pid)
             with self._as(pid):
                 try:
-                    await asyncio.to_thread(self.arm.attach, bus)
+                    await asyncio.to_thread(self.arm.attach, bus, False, True)
                 except (ArmError, TimeoutError, OSError) as e:
                     print(f"[armlab] virtual follower: {e}")
                 await self._refresh_calibration()
@@ -2759,8 +2800,9 @@ class ArmLab:
             if path:
                 await self._set_cal(role, True)    # relaxed, no goals, while EEPROM is written
                 try:
-                    cal = await asyncio.to_thread(ctl.run_exclusive,
-                                                  lambda bus: calib.revert(bus, path), 10.0)
+                    skip = self._grip_skip(role)
+                    cal = await asyncio.to_thread(
+                        ctl.run_exclusive, lambda bus: calib.revert(bus, path, **_skip(skip)), 10.0)
                 finally:
                     await self._set_cal(role, False)
                 self._store_cal(role, cal)
@@ -2768,7 +2810,9 @@ class ArmLab:
                 self.event("saved", "Calibration was interrupted: restored the previous values",
                            {"calibration": cal, "backup": path, "arm": role})
             else:
-                await asyncio.to_thread(ctl.run_exclusive, calib.finish_unlocked, 10.0)
+                skip = self._grip_skip(role)
+                await asyncio.to_thread(ctl.run_exclusive,
+                                        lambda bus: calib.finish_unlocked(bus, **_skip(skip)), 10.0)
         except Exception as e:
             print(f"[armlab] could not undo the interrupted calibration: {e}")
             self._pending_revert[b["key"]] = path
@@ -2849,6 +2893,12 @@ class ArmLab:
         prev_pid = (b.get("pair") or "A") if prev else None
         pid = pid or prev_pid or self.board_pairs.get(b["key"]) or _CUR_PAIR.get()
         touched = [x for x in PAIRS if x in (pid, prev_pid)]
+        # a gripped follower never leaves its board by a role change (the object would drop)
+        if prev == "follower" and (role, pid) != (prev, prev_pid) and self.pairs[prev_pid].arm.grip:
+            raise ArmError("Ungrip first")
+        held = self._attached("follower", pid) if role == "follower" else None
+        if held is not None and held is not b and self.pairs[pid].arm.grip:
+            raise ArmError("Ungrip first")
         for x in touched:
             p = self.pairs[x]
             if p.cal_step:
@@ -3032,8 +3082,9 @@ class ArmLab:
             self._no_virtual(which)          # changed meanwhile? From here on it cannot any more
             self.cal_old = await self._excl_on(which, calib.read_calibration)
             serial = self._board_serial(which)
+            skip = self.cal_skip = self._grip_skip(which)   # the whole wizard leaves it alone
             self.cal_backup = await self._excl_on(
-                which, lambda bus: calib.begin(bus, directory, serial))
+                which, lambda bus: calib.begin(bus, directory, serial, **_skip(skip)))
         except Exception:
             await self._set_cal(which, False)
             raise
@@ -3052,7 +3103,8 @@ class ArmLab:
         if which == "follower":          # also if it drops out of CALIBRATING (power blip)
             self.arm.arm_block = RESTORE_FIRST
         self.cal_eeprom_changed = True   # set first: a failure half way still needs a revert
-        res = await self._excl_on(which, calib.set_middle)
+        skip = self.cal_skip
+        res = await self._excl_on(which, lambda bus: calib.set_middle(bus, **_skip(skip)))
         self.cal_step = "middle"
         await self._start_sweep()
         self.event("cal_step", "Move every joint end to end, then click Done",
@@ -3096,10 +3148,11 @@ class ArmLab:
         acc = self.cal_acc
         snap = self._ctl(which).snapshot()   # last sample, in case the 20 Hz loop missed it
         calib.sweep_update(acc, {j["id"]: j["raw"] for j in snap.get("joints", [])})
-        kept = calib.validate_sweep(acc)
+        skip = self.cal_skip
+        kept = calib.validate_sweep(acc, **_skip(skip))
         old = self.cal_old
         warnings: list[str] = []
-        new = await self._excl_on(which, lambda bus: calib.commit(bus, acc, old, warnings))
+        new = await self._excl_on(which, lambda bus: calib.commit(bus, acc, old, warnings, **_skip(skip)))
         await self._set_cal(which, False)
         self._store_cal(which, new)
         self._clear_interrupted(which)
@@ -3143,8 +3196,9 @@ class ArmLab:
             if which == "leader":
                 await self._call(self.arm.teleop_stop, "calibrate")
             await self._set_cal(which, True)   # relax, no goal writes / no teleop meanwhile
+        skip = self.cal_skip if in_wizard else self._grip_skip(which)
         try:
-            cal = await asyncio.to_thread(ctl.run_exclusive, lambda bus: calib.revert(bus, path))
+            cal = await asyncio.to_thread(ctl.run_exclusive, lambda bus: calib.revert(bus, path, **_skip(skip)))
         finally:
             await self._set_cal(which, False)
         if in_wizard:
@@ -3161,13 +3215,13 @@ class ArmLab:
         if self.cal_step is None:
             return {}
         which = self._wizard_arm(msg)
-        backup = self.cal_backup
+        backup, skip = self.cal_backup, self.cal_skip
         if self.cal_eeprom_changed and backup:
-            cal = await self._excl_on(which, lambda bus: calib.revert(bus, backup))
+            cal = await self._excl_on(which, lambda bus: calib.revert(bus, backup, **_skip(skip)))
             self._store_cal(which, cal)
             self._clear_interrupted(which)
         else:
-            await self._excl_on(which, calib.finish_unlocked)
+            await self._excl_on(which, lambda bus: calib.finish_unlocked(bus, **_skip(skip)))
         await self._set_cal(which, False)
         self._cal_reset()
         self.event("cal_step", "Calibration cancelled - nothing changed", {"step": None, "arm": which})
@@ -3311,6 +3365,8 @@ class ArmLab:
         if method not in ("chain", "loose"):
             raise ValueError("method must be 'chain' or 'loose'")
         self._no_virtual(which)
+        if which == "follower" and self.arm.grip and self.arm.state not in ("FAULT", "NEEDS_SETUP"):
+            raise ArmError("Ungrip first: motor setup switches every motor off")
         if self.restoring:
             raise ArmError(RESTORING)
         if self.cal_step:
@@ -3457,6 +3513,8 @@ class ArmLab:
     async def cmd_motors_fix_baud(self, msg):
         which = self._arm_arg(msg)
         self._no_virtual(which)
+        if which == "follower" and self.arm.grip and self.arm.state not in ("FAULT", "NEEDS_SETUP"):
+            raise ArmError("Ungrip first: motor setup switches every motor off")
         if self.ms is not None:
             raise ArmError("Motor setup is running")
         if self.cal_step:

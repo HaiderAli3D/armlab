@@ -249,32 +249,39 @@ def tag_untagged_backups(directory, usb_serial: str | None) -> int:
 
 # --------------------------------------------------------------------------- wizard
 
-def begin(bus, directory, usb_serial: str | None = None) -> str:
-    """Wizard step 1: back up, torque off, unlock. Returns the backup path."""
+def begin(bus, directory, usb_serial: str | None = None, skip=()) -> str:
+    """Wizard step 1: back up, torque off, unlock. Returns the backup path. ``skip``: servos
+    left as they are through the whole wizard (a gripped gripper, PROTOCOL.md "Grip"): no
+    torque change, no EEPROM write; they keep their calibration."""
     path = backup(bus, directory, usb_serial)
-    for sid in IDS:
+    for sid in _ids(skip):
         _wr_checked(bus, sid, "Torque_Enable", 0)
         _wr_checked(bus, sid, "Lock", 0)
     return path
 
 
-def set_middle(bus) -> list[dict]:
+def _ids(skip=()) -> list[int]:
+    return [sid for sid in IDS if sid not in skip]
+
+
+def set_middle(bus, skip=()) -> list[dict]:
     """Wizard step 2 (arm held by hand in the middle pose).
 
     For every joint (wrist_roll included): clear Homing_Offset and open the limits to 0..4095
     so Present_Position is the raw encoder reading p, then write offset = p - 2047
     (clamped to +-2047, sign-magnitude bit 11). Afterwards every joint reads ~2047.
-    Returns [{id, raw, offset}].
+    Returns [{id, raw, offset}] (not for the ``skip`` servos, see begin()).
     """
+    ids = _ids(skip)
     _eeprom_write(bus, {sid: [("Homing_Offset", 0), ("Min_Position_Limit", 0),
-                              ("Max_Position_Limit", RES_MAX)] for sid in IDS})
+                              ("Max_Position_Limit", RES_MAX)] for sid in ids})
     time.sleep(0.05)  # let the next position sample reflect the cleared offset
     pos = _present_positions(bus)
-    missing = [sid for sid in IDS if sid not in pos]
+    missing = [sid for sid in ids if sid not in pos]
     if missing:
         raise CalibrationError(f"no position from servo(s) {missing}")
     result, writes = [], {}
-    for sid in IDS:
+    for sid in ids:
         p = pos[sid]
         off = max(-MAX_OFFSET, min(MAX_OFFSET, p - HALF_TURN))
         writes[sid] = [("Homing_Offset", encode_sm(off, OFFSET_BIT))]
@@ -308,12 +315,15 @@ def sweep_sample(bus, acc: dict) -> dict:
     return sweep_update(acc, _present_positions(bus))
 
 
-def validate_sweep(acc: dict) -> list[str]:
+def validate_sweep(acc: dict, skip=()) -> list[str]:
     """Joints that were not swept (empty list = every joint moved). Informational only:
     commit() keeps the old limits for these joints."""
     problems = []
     for i, (sid, name) in enumerate(zip(IDS, NAMES)):
         if sid in FULL_TURN_IDS:
+            continue
+        if sid in skip:
+            problems.append(f"{name}: kept (gripping)")
             continue
         mn, mx = acc["min"][i], acc["max"][i]
         if mn is None or mx is None:
@@ -356,23 +366,26 @@ def _kept_range(old: dict | None, new_offset: int | None) -> tuple[int, int]:
     return (mn, mx) if mx > mn else (0, RES_MAX)
 
 
-def commit(bus, acc: dict, old: list[dict] | None = None, warnings: list[str] | None = None) -> list[dict]:
+def commit(bus, acc: dict, old: list[dict] | None = None, warnings: list[str] | None = None,
+           skip=()) -> list[dict]:
     """Wizard step 4: write Min/Max limits, lock. Returns the new calibration read back.
 
     One shot, never refuses: a joint swept less than MIN_SPAN ticks keeps its ``old`` limits
     (from the backup, shifted into the new offset frame); wrist_roll is always 0..4095.
     A servo whose write/readback fails is skipped with a warning (appended to ``warnings``)
-    instead of aborting the whole commit.
+    instead of aborting the whole commit. ``skip``: see begin() (nothing written).
     """
     old_by_id = {int(c["id"]): c for c in (old or [])}
     new_offsets = {}
-    for sid in IDS:
+    for sid in _ids(skip):
         try:
             new_offsets[sid] = decode_sm(_read_required(bus, sid, "Homing_Offset"), OFFSET_BIT)
         except CalibrationError:
             new_offsets[sid] = None
     writes = {}
     for i, sid in enumerate(IDS):
+        if sid in skip:
+            continue
         mn, mx = acc["min"][i], acc["max"][i]
         if sid in FULL_TURN_IDS:
             mn, mx = 0, RES_MAX
@@ -385,14 +398,15 @@ def commit(bus, acc: dict, old: list[dict] | None = None, warnings: list[str] | 
     return read_calibration(bus)
 
 
-def revert(bus, backup_path) -> list[dict]:
-    """Restore offsets and limits from a backup file. Returns the calibration read back."""
+def revert(bus, backup_path, skip=()) -> list[dict]:
+    """Restore offsets and limits from a backup file. Returns the calibration read back.
+    ``skip``: servos left as they are (a gripped gripper keeps its calibration)."""
     data = json.loads(Path(backup_path).read_text(encoding="utf-8"))
     cal = data["calibration"] if isinstance(data, dict) else data
     writes = {}
     for c in cal:
         sid = int(c["id"])
-        if sid not in IDS:
+        if sid not in IDS or sid in skip:
             continue
         off = max(-MAX_OFFSET, min(MAX_OFFSET, int(c["homing_offset"])))
         writes[sid] = [("Homing_Offset", encode_sm(off, OFFSET_BIT)),
@@ -402,8 +416,8 @@ def revert(bus, backup_path) -> list[dict]:
     return read_calibration(bus)
 
 
-def finish_unlocked(bus):
+def finish_unlocked(bus, skip=()):
     """Re-lock every servo (used when the wizard is cancelled before set_middle)."""
-    for sid in IDS:
+    for sid in _ids(skip):
         _wr(bus, sid, "Torque_Enable", 0)
         _wr(bus, sid, "Lock", 1)

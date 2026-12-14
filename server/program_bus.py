@@ -37,6 +37,9 @@ MAX_STEP_S = 0.005                 # longer steps would make the acceleration wr
 MIN_STEP_S = 0.001                 # shorter ones only cost time (a flood of packets)
 PACKET_PAUSE_S = 0.05              # the rest of a packet comes sooner than this, or never
 LOG_LEN = 5000
+# A gripped gripper (PROTOCOL.md "Grip") keeps these as ArmLab left them while a program drives:
+# ID 5 is not in it (a program may renumber), everything that powers, moves or re-homes it is.
+HELD = frozenset((*range(9, 13), *range(31, 34), *range(40, 50)))
 
 
 class Session:
@@ -105,6 +108,7 @@ class ProgramBus(SimBus):
         self.opened = 0                    # counts begin_program()
         self._pending: dict[int, tuple[int, bytes]] = {}        # REG_WRITE waiting for ACTION
         self._limp_goal: set[int] = set()  # motors that got a goal while their torque was off
+        self.held: int | None = None       # motor (slot) a grip holds: a program can't touch it
         super().__init__(*args, **kw)
         self.write_log = deque(maxlen=LOG_LEN)
         self.eeprom_violations = deque(maxlen=LOG_LEN)
@@ -122,14 +126,33 @@ class ProgramBus(SimBus):
                 self._last = time.perf_counter()
                 self.speed_override[6] = GRIPPER_STEPS_PER_S
                 for s in self.mem:
-                    self._power_up(s)
+                    if s != self.held:
+                        self._power_up(s)
             self.session = session
             self.opened += 1
+
+    def hold(self, slot: int | None) -> None:
+        """Before begin_program: ``slot`` is gripped (None: nothing is). Its torque, goal,
+        torque limit, limits and offset stay as they are until release_held or end_program."""
+        with self.lock:
+            self.held = slot
+
+    def release_held(self, slot: int) -> None:
+        """Ungrip while a program drives: hold where it is now at the normal torque limit."""
+        with self.lock:
+            if self.held != slot or slot not in self.mem:
+                return
+            self.held = None
+            pos = round(self._present(slot)) % 4096
+            self._set(slot, "Goal_Position", pos)
+            self._use[slot]["goal"] = pos
+            self._set(slot, "Torque_Limit", self._get(slot, "Max_Torque_Limit"))
 
     def end_program(self) -> None:
         """ArmLab has the arm again: undo what would keep it from working, keep the pose."""
         with self.lock:
             self.session = None
+            held, self.held = self.held, None
             if not self.program:
                 return
             self.program = False
@@ -137,9 +160,14 @@ class ProgramBus(SimBus):
             cal = self.calibration()
             if usable(cal):
                 self._good = cal
-            powered = any(m[TORQUE_ENABLE_ADDR] == 1 for m in self.mem.values())
+            powered = any(m[TORQUE_ENABLE_ADDR] == 1 for s, m in self.mem.items() if s != held)
             for s in self.mem:
                 mn, mx, off = self._good[s]
+                if s == held:                # gripped: only what a program may have changed
+                    for name, value in (("ID", s), ("Baud_Rate", 0), ("Response_Status_Level", 1),
+                                        ("Lock", 1)):
+                        self._set(s, name, value)
+                    continue
                 for name, value in (("ID", s), ("Baud_Rate", 0), ("Response_Status_Level", 1),
                                     ("Operating_Mode", 0), ("Min_Position_Limit", mn),
                                     ("Max_Position_Limit", mx), ("Homing_Offset", off), ("Lock", 1),
@@ -317,11 +345,16 @@ class ProgramBus(SimBus):
     def _wire_store(self, s: int, addr: int, data: bytes) -> None:
         data = data[:256 - addr]
         self._log(s, addr, int.from_bytes(data, "little"), len(data))
-        motion = {n for n in MOTION_REGS if addr <= REG[n][0] < addr + len(data)}
+        if s == self.held:
+            # gripped: the program's packet goes to the other registers only (a motor that
+            # ignores it, as far as the program can tell)
+            motion = set()
+        else:
+            motion = {n for n in MOTION_REGS if addr <= REG[n][0] < addr + len(data)}
         if motion:               # only another motion packet replaces one that is not used yet
             self._written[s] = motion
         for a, value in enumerate(data, addr):
-            if a in READ_ONLY:
+            if a in READ_ONLY or (s == self.held and a in HELD):
                 continue
             if a == TORQUE_ENABLE_ADDR and value not in (0, 1, 2):
                 if value == 128:
