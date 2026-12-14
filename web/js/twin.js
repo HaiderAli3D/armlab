@@ -488,7 +488,7 @@ export function createTwin(container, config) {
   }
 
   // ---------- interaction / idle auto-orbit ----------
-  let autoOrbitEnabled = true;
+  let autoOrbitEnabled = false;
   let lastInteract = performance.now();
   let userMoved = false;      // the user orbited/zoomed since the last frameHome()
   let movedBeforeStart = false;   // userMoved before the current press (a plain click restores it)
