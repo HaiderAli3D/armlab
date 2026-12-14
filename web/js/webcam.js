@@ -1,10 +1,11 @@
-// Webcam view: a floating card over the 3D stage showing a camera on this computer (for example the
-// one mounted on the arm). Page only: the camera never goes through the server or the arm buses.
-// Move it by its header, resize it from the corner, double-click the header for the default spot.
-// Remembered per browser: armlab.camOn, camId, camMirror, camBox ({x, y, w} in px).
+// Webcam view: while on, the 3D view's open area splits in two, the arm on one side and a camera on
+// this computer (for example the one mounted on the arm) on the other. Page only: the camera never
+// goes through the server or the arm buses. Drag the divider to resize (double-click: half and
+// half); the swap button changes sides.
+// Remembered per browser: armlab.camOn, camId, camMirror, camSplit (3D share), camSide.
 
-const K = { on: 'armlab.camOn', id: 'armlab.camId', mirror: 'armlab.camMirror', box: 'armlab.camBox' };
-const MIN_W = 180;
+const K = { on: 'armlab.camOn', id: 'armlab.camId', mirror: 'armlab.camMirror', split: 'armlab.camSplit', side: 'armlab.camSide' };
+const MIN_SPLIT = 0.2, MAX_SPLIT = 0.8;
 
 function load(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function save(k, v) {
@@ -17,9 +18,12 @@ export function initWebcam(ctx) {
   if (!btn || !card) return { toggle() {} };
 
   card.innerHTML = `
-    <div class="cam-head" title="Drag to move (double-click: default spot)">
+    <div class="cam-head">
       <span class="cam-title">Camera</span>
       <select class="cam-pick" aria-label="Which camera"></select>
+      <button class="icon-btn cam-swap" title="Swap sides with the 3D view" aria-label="Swap sides">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h15M15 4l4 4-4 4"/><path d="M20 16H5M9 12l-4 4 4 4"/></svg>
+      </button>
       <button class="icon-btn cam-mirror" title="Mirror the picture" aria-pressed="false">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M9 7L4 12l5 5z"/><path d="M15 7l5 5-5 5z"/></svg>
       </button>
@@ -31,72 +35,65 @@ export function initWebcam(ctx) {
       <video class="cam-video" autoplay muted playsinline></video>
       <div class="cam-msg" hidden></div>
     </div>
-    <div class="cam-grip" title="Drag to resize" aria-hidden="true"></div>`;
+    <div class="cam-divider" title="Drag to resize (double-click: half and half)" aria-hidden="true"></div>`;
 
   const $ = (s) => card.querySelector(s);
-  const head = $('.cam-head'), pick = $('.cam-pick'), mirrorBtn = $('.cam-mirror');
-  const video = $('.cam-video'), msg = $('.cam-msg'), grip = $('.cam-grip');
-  const stage = document.getElementById('stage') || document.body; // bounds; the card itself sits on <body>
+  const pick = $('.cam-pick'), mirrorBtn = $('.cam-mirror'), swapBtn = $('.cam-swap');
+  const video = $('.cam-video'), msg = $('.cam-msg'), divider = $('.cam-divider');
+  const stage = document.getElementById('stage') || document.body;
 
-  let stream = null, on = false, ratio = 16 / 9, token = 0;
+  let stream = null, on = false, token = 0;
   let mirror = load(K.mirror) === '1';
 
-  // ---------------- box (position / size) ----------------
-  let box = null;
-  try { box = JSON.parse(load(K.box) || 'null'); } catch { box = null; }
+  // ---------------- split (3D share, which side) ----------------
+  // body.cam-on narrows the scene's open area (--f-left / --f-right in styles.css) to the 3D pane,
+  // so twin.js re-frames the arm there; the camera pane fills the rest of the open area.
+  const clamp = (v) => Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, v));
+  let split = clamp(parseFloat(load(K.split)) || 0.5);
+  let side = load(K.side) === 'left' ? 'left' : 'right';
+  save('armlab.camBox', null); // old floating-card position
 
-  function defaultBox() {
-    const r = stage.getBoundingClientRect();
-    const cs = getComputedStyle(document.documentElement);
-    const px = (v) => parseFloat(cs.getPropertyValue(v)) || 0;
-    const w = Math.round(Math.min(360, Math.max(MIN_W, r.width * 0.28)));
-    const right = px('--f-right') || 16, top = px('--f-top') || 80;
-    return { x: Math.max(8, r.width - right - w - 12), y: top + 8, w };
+  function applySplit() {
+    document.body.style.setProperty('--cam-split', String(split));
+    document.body.dataset.cam = side;
   }
+  applySplit();
 
-  function place() {
-    if (!box) box = defaultBox();
-    const r = stage.getBoundingClientRect();
-    const headH = head.offsetHeight || 34;
-    const w = Math.min(Math.max(MIN_W, box.w), Math.max(MIN_W, r.width - 16));
-    const h = w / ratio + headH;
-    box.w = w;
-    box.x = Math.min(Math.max(8, box.x), Math.max(8, r.width - w - 8));
-    box.y = Math.min(Math.max(8, box.y), Math.max(8, r.height - h - 8));
-    card.style.left = `${box.x}px`;
-    card.style.top = `${box.y}px`;
-    card.style.width = `${w}px`;
-    card.style.setProperty('--cam-ratio', String(ratio));
-  }
-  const keep = () => save(K.box, JSON.stringify({ x: Math.round(box.x), y: Math.round(box.y), w: Math.round(box.w) }));
+  // the whole open area (both panes), measured on a hidden element so a CSS page scale is respected
+  const area = document.createElement('div');
+  area.className = 'cam-area';
+  area.setAttribute('aria-hidden', 'true');
+  stage.append(area);
 
-  function drag(el, onMove) {
-    el.addEventListener('pointerdown', (ev) => {
-      if (ev.button !== 0 || ev.target.closest('select,button')) return;
-      ev.preventDefault();
-      el.setPointerCapture(ev.pointerId);
-      const start = { px: ev.clientX, py: ev.clientY, ...box };
-      card.classList.add('is-dragging');
-      const move = (e) => { onMove(start, e.clientX - start.px, e.clientY - start.py); place(); };
-      const up = () => {
-        el.removeEventListener('pointermove', move);
-        el.removeEventListener('pointerup', up);
-        el.removeEventListener('pointercancel', up);
-        card.classList.remove('is-dragging');
-        keep();
-      };
-      el.addEventListener('pointermove', move);
-      el.addEventListener('pointerup', up);
-      el.addEventListener('pointercancel', up);
-    });
-  }
-  drag(head, (s, dx, dy) => { box.x = s.x + dx; box.y = s.y + dy; });
-  drag(grip, (s, dx, dy) => { box.w = s.w + Math.max(dx, dy * ratio); });
-  head.addEventListener('dblclick', (ev) => {
-    if (ev.target.closest('select,button')) return;
-    box = defaultBox(); place(); save(K.box, null);
+  divider.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    divider.setPointerCapture(ev.pointerId);
+    document.body.classList.add('cam-resizing');
+    const move = (e) => {
+      const r = area.getBoundingClientRect();
+      if (r.width < 1) return;
+      const f = (e.clientX - r.left) / r.width; // 0..1 from the left edge of the open area
+      split = clamp(side === 'right' ? f : 1 - f);
+      applySplit();
+    };
+    const up = () => {
+      divider.removeEventListener('pointermove', move);
+      divider.removeEventListener('pointerup', up);
+      divider.removeEventListener('pointercancel', up);
+      document.body.classList.remove('cam-resizing');
+      save(K.split, split.toFixed(3));
+    };
+    divider.addEventListener('pointermove', move);
+    divider.addEventListener('pointerup', up);
+    divider.addEventListener('pointercancel', up);
   });
-  window.addEventListener('resize', () => { if (on) place(); });
+  divider.addEventListener('dblclick', () => { split = 0.5; applySplit(); save(K.split, null); });
+  swapBtn.addEventListener('click', () => {
+    side = side === 'right' ? 'left' : 'right';
+    applySplit();
+    save(K.side, side === 'left' ? 'left' : null);
+  });
 
   // ---------------- camera ----------------
   function say(text) { msg.textContent = text || ''; msg.hidden = !text; video.hidden = !!text; }
@@ -159,9 +156,6 @@ export function initWebcam(ctx) {
     listCameras().catch(() => {});
   }
 
-  video.addEventListener('loadedmetadata', () => {
-    if (video.videoWidth && video.videoHeight) { ratio = video.videoWidth / video.videoHeight; place(); }
-  });
   pick.addEventListener('change', () => { save(K.id, pick.value || null); start(); });
   navigator.mediaDevices?.addEventListener?.('devicechange', () => {
     if (!on) return;
@@ -182,9 +176,10 @@ export function initWebcam(ctx) {
     if (next === on) return;
     on = next;
     card.hidden = !on;
+    document.body.classList.toggle('cam-on', on);
     btn.setAttribute('aria-pressed', String(on));
     save(K.on, on ? '1' : null);
-    if (on) { place(); start(); } else { token++; stopStream(); }
+    if (on) start(); else { token++; stopStream(); }
   }
   btn.addEventListener('click', () => toggle());
   $('.cam-x').addEventListener('click', () => toggle(false));
