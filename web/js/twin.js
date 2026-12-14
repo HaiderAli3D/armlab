@@ -797,6 +797,35 @@ export function createTwin(container, config) {
   ikHandle.renderOrder = 20;
   ikHandle.visible = false;
   scene.add(ikHandle);
+  // X / Y / Z arrows on the IK handle (robot base frame: X forward, Y left, Z up). Dragging one
+  // moves the handle along that axis only.
+  const ikAxes = new THREE.Group();
+  ikAxes.visible = false;
+  scene.add(ikAxes);
+  const IK_AXES = [
+    { name: 'x', dir: new THREE.Vector3(1, 0, 0), color: 0xe5534b },
+    { name: 'y', dir: new THREE.Vector3(0, 0, -1), color: 0x3fb950 },
+    { name: 'z', dir: new THREE.Vector3(0, 1, 0), color: 0x3d8bfd },
+  ];
+  const AX_LEN = 0.05;
+  const axisPicks = [];
+  for (const a of IK_AXES) {
+    const mat = new THREE.MeshBasicMaterial({ color: a.color, transparent: true, opacity: 0.85, depthTest: false, toneMapped: false });
+    const arm = new THREE.Group();
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0018, 0.0018, AX_LEN, 8), mat);
+    shaft.position.y = AX_LEN / 2;
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.0055, 0.014, 14), mat);
+    tip.position.y = AX_LEN + 0.007;
+    const pick = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, AX_LEN + 0.016, 8),
+      new THREE.MeshBasicMaterial({ visible: false }));
+    pick.position.y = (AX_LEN + 0.016) / 2 + 0.006;
+    pick.userData.axis = a;
+    for (const m of [shaft, tip]) m.renderOrder = 21;
+    arm.add(shaft, tip, pick);
+    arm.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), a.dir);
+    ikAxes.add(arm);
+    axisPicks.push(pick);
+  }
   const IK_OK = new THREE.Color('#3d8bfd');
   const IK_BAD = new THREE.Color('#e5534b');
   // A script's ik_target (PROTOCOL.md): the same sphere, at its target, fading out when it stops.
@@ -861,7 +890,6 @@ export function createTwin(container, config) {
   /** Damped least squares on joints 0-3 (user degrees) toward a world target. `trace` (an array)
    *  collects { err (m), p (tip, base frame), q (4 angles) } at the start and after every step. */
   let lockedJ = [];          // joints locked on the arm (state frame "locked")
-  const livePose = [];
   function solveIK(target, seed, params = ikParams, trace = null) {
     if (!solver || !solverTip) return null;
     solverGroup.position.copy(mainGroup.position);
@@ -922,6 +950,10 @@ export function createTwin(container, config) {
   /** What a pointer at (x, y) would grab: {kind:'ik'} | {kind:'joint', ji} | null. */
   function grabAt(clientX, clientY) {
     if (!canDrag() || !setNdc(clientX, clientY)) return null;
+    if (ikAxes.visible) {
+      const ah = raycaster.intersectObjects(axisPicks, false)[0];
+      if (ah) return { kind: 'ik', axis: ah.object.userData.axis };
+    }
     if (ikHandle.visible && raycaster.intersectObject(ikHandle, false).length) return { kind: 'ik' };
     const hit = raycaster.intersectObject(live, true)[0];
     for (let o = hit?.object; o && o !== live; o = o.parent) {
@@ -992,9 +1024,18 @@ export function createTwin(container, config) {
     emitDrag(pose, false);
   }
 
-  function startIkDrag(e) {
+  function startIkDrag(e, axis = null) {
     const camDir = camera.getWorldDirection(new THREE.Vector3());
     const start = ikHandle.position.clone();
+    if (axis) {
+      // a plane through the axis, facing the camera as much as it can
+      const n = camDir.clone().sub(axis.dir.clone().multiplyScalar(camDir.dot(axis.dir)));
+      if (n.lengthSq() < 1e-6) n.set(axis.dir.y, axis.dir.z, axis.dir.x);
+      plane.setFromNormalAndCoplanarPoint(n.normalize(), start);
+      const hit = rayOnPlane();
+      beginDrag(e, { kind: 'ik', axis, start, hit0: hit ? hit.clone() : start.clone(), offset: new THREE.Vector3(), seed: livePose.slice() });
+      return true;
+    }
     const vertical = e.shiftKey;
     const n = vertical ? new THREE.Vector3(camDir.x, 0, camDir.z) : camDir;
     if (n.lengthSq() < 1e-6) n.set(0, 0, 1);
@@ -1008,7 +1049,8 @@ export function createTwin(container, config) {
     setNdc(e.clientX, e.clientY);
     const p = rayOnPlane();
     if (!p) return;
-    const target = p.add(d.offset);
+    let target = p.add(d.offset);
+    if (d.axis) target = d.start.clone().addScaledVector(d.axis.dir, p.sub(d.hit0).dot(d.axis.dir));
     if (d.vertical) { target.x = d.start.x; target.z = d.start.z; }
     target.y = Math.max(0.005, target.y);   // never under the floor
     ikHandle.position.copy(target);
@@ -1046,7 +1088,7 @@ export function createTwin(container, config) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const g = grabAt(e.clientX, e.clientY);
     if (!g) return;
-    const ok = g.kind === 'ik' ? startIkDrag(e) : startJointDrag(e, g);
+    const ok = g.kind === 'ik' ? startIkDrag(e, g.axis) : startJointDrag(e, g);
     if (!ok) return;
     e.stopPropagation();
     e.preventDefault();
@@ -1076,6 +1118,8 @@ export function createTwin(container, config) {
       ikHandle.visible = show;
       if (show) tipLink.getWorldPosition(ikHandle.position);
     }
+    ikAxes.visible = ikHandle.visible;
+    ikAxes.position.copy(ikHandle.position);
   }
 
   // ---------- overlays (Maths tab) ----------
@@ -1230,7 +1274,6 @@ export function createTwin(container, config) {
     ready,
     setLocked(flags) { lockedJ = Array.isArray(flags) ? flags.map(Boolean) : []; },
     setPose(pose, which = 'live') {
-      if (which === 'live' && Array.isArray(pose)) pose.forEach((v, i) => { livePose[i] = v; });
       if (!pose) return;
       const dst = which === 'ghost' ? ghostPose : livePose;
       for (let i = 0; i < 6; i++) if (pose[i] != null && !Number.isNaN(pose[i])) dst[i] = Number(pose[i]);
