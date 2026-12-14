@@ -1404,3 +1404,8 @@ body.show .dock-title::after { display: none; }
 .cam-grip { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; touch-action: none;
   background: linear-gradient(135deg, transparent 50%, rgba(255,255,255,.35) 50% 58%, transparent 58% 70%, rgba(255,255,255,.35) 70% 78%, transparent 78%); }
 @container cam (max-width: 240px) { .cam-title { display: none; } }
+
+.jc-lock { background: none; border: 0; padding: 0 2px; cursor: pointer; font-size: 13px; opacity: .55; }
+.jc-lock:hover, .jcard.locked .jc-lock { opacity: 1; }
+.jcard.locked { border-color: color-mix(in srgb, var(--muted) 70%, transparent); }
+.jcard.locked .jc-bar { opacity: .45; pointer-events: none; }

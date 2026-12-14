@@ -181,6 +181,7 @@ class Arm:
         self.goal_dps: list[float | None] = [None] * N  # its speed cap (set_target "dps"), joints 0..4
         self.goal_sent: list[int | None] = [None] * N
         self.jog_vel = [0.0] * N
+        self.locked: list[float | None] = [None] * N   # raw hold goal of a locked joint
         self.speed_pct = float(config.get("speed_default_pct", 100))
         self.player: PlayerLike | None = None
         self.play_name: str | None = None
@@ -380,6 +381,18 @@ class Arm:
                 raise ArmError("cancelled")
             self._do_set_target(pose, dps)
         self._submit(go)
+
+    def set_lock(self, k: int, on: bool) -> bool:
+        """Lock joint k where it is now: nothing moves it until it is unlocked."""
+        if not 0 <= k < N:
+            raise ValueError("joint must be 0-5")
+        with self._lock:
+            if on:
+                here = self.cmd[k] if self.torque_on else self.raw[k]
+                self.locked[k] = float(here if here is not None else self.cmd[k])
+            else:
+                self.locked[k] = None
+        return on
 
     def ik_frame(self) -> tuple[list[float], list[tuple[float, float]]]:
         """For ik_target: where the arm is headed (each joint's goal, else its command, else its
@@ -1480,6 +1493,7 @@ class Arm:
         if not self.torque_on:
             # relaxed: the target follows the arm so arming / teaching never jumps
             self.cmd = [float(r) if r is not None else c for r, c in zip(self.raw, self.cmd)]
+            self.locked = [None if l is None else c for l, c in zip(self.locked, self.cmd)]
             return
         with self._lock:
             scale = self.speed_pct / 100.0
@@ -1545,6 +1559,11 @@ class Arm:
         elif self.state == "MOVING":          # the jog ended
             self.state = "HOLDING"
             self._drop_lead()
+        for k in range(N):                    # a locked joint stays where it was locked
+            if self.locked[k] is not None:
+                self.cmd[k] = self.locked[k]
+                self.goal[k] = None
+                self.goal_dps[k] = None
         # invariant 3: every goal is clamped to the soft range
         self.cmd = [self.clamp_raw(k, c) for k, c in enumerate(self.cmd)]
 
@@ -1651,6 +1670,7 @@ class Arm:
                 "vel": None if absent or r is None else round(vel, 1),
                 "moving": False if absent else self.moving[k],
                 "out_of_range": oor,
+                "locked": self.locked[k] is not None,
                 "warn": warn,
             })
         snap = {

@@ -54,6 +54,7 @@ export default function init(ctx) {
           <span class="jc-num">${i + 1}</span>
           <span class="jc-name"></span>
           <span class="jc-badge" hidden></span>
+          <button class="jc-lock" type="button" title="Lock this motor: nothing moves it until unlocked">🔓</button>
           <span class="jc-keys" title="Jog keys: + / -">${keys}</span>
         </div>
         <div class="jc-main">
@@ -93,10 +94,14 @@ export default function init(ctx) {
         scLo: q('.sc-lo'), scHi: q('.sc-hi'),
         raw: q('.m-raw'), off: q('.m-off'), rng: q('.m-rng'), tmp: q('.m-tmp'), load: q('.m-load'),
         geom: null, dragging: false,
-        cancelDrag: null,       // set by wireDrag: drop a drag without sending anything
+        cancelDrag: null, lock: q('.jc-lock'), locked: false,       // set by wireDrag: drop a drag without sending anything
       };
       cards.push(c);
       card.querySelector('.jc-head').addEventListener('click', () => ctx.keys?.select?.(i));
+      c.lock.addEventListener('click', (e) => {
+        e.stopPropagation();
+        ctx.ws.send({ cmd: 'lock', joint: i, on: !c.locked });
+      });
       wireDrag(c, i);
     });
     markSelected(ctx.keys?.selected ?? 0);
@@ -255,8 +260,12 @@ export default function init(ctx) {
 
       // states
       c.card.classList.toggle('oor', !!js.out_of_range);
+      c.locked = !!js.locked;
+      c.card.classList.toggle('locked', c.locked);
+      c.lock.textContent = c.locked ? '🔒' : '🔓';
+      c.lock.title = c.locked ? 'Locked: click to unlock' : 'Lock this motor: nothing moves it until unlocked';
       c.card.classList.toggle('moving', !!js.moving);
-      const badge = js.warn === 'comm' ? 'NO SIGNAL' : js.out_of_range ? 'OUT OF RANGE'
+      const badge = js.locked ? 'LOCKED' : js.warn === 'comm' ? 'NO SIGNAL' : js.out_of_range ? 'OUT OF RANGE'
         : js.warn === 'load' ? 'STRAIN' : js.warn === 'range' ? 'AT LIMIT' : '';
       c.badge.hidden = !badge;
       c.badge.textContent = badge;

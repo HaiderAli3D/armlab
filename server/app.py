@@ -1634,6 +1634,9 @@ class ArmLab:
             return await self._call(self.arm.arm, True, False, **kw)
         return await self._call(self.arm.arm, True, bool(msg.get("unlock")))
 
+    async def cmd_lock(self, msg):
+        return {"locked": self.arm.set_lock(int(msg.get("joint", -1)), bool(msg.get("on")))}
+
     async def cmd_speed(self, msg):
         return {"pct": self.arm.set_speed(float(msg.get("pct", 40)))}
 
