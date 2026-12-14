@@ -626,7 +626,7 @@ function ik(m) {
 // ---------------------------------------------------------------- specs (in the sheet)
 function specs(m) {
   const c = m.ctx.config, servo = m.ctx.store.hello?.servo || {}, e = servo.eeprom || {}, g = servo.gripper || {};
-  const links = m.model.links, zero = fk(m.model, poseToRad(m.model, [0, 0, 0, 0, 0, 30])), j = zero.joints;
+  const links = m.model.links, zero = fk(m.model, poseToRad(m.model, [0, 0, 0, 0, 0, 30], [0, 0, 0, 0, 0, 0])), j = zero.joints;
   const mm = (a, b) => `${Math.round(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * 1000)} mm`;
   const kg = (n) => `${Math.round(links[n].mass * 1000)} g`;
   const val = (v, unitText = '') => (v == null ? NONE : `${v}${unitText}`);

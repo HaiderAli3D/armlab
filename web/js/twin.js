@@ -35,7 +35,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import URDFLoader from 'urdf-loader';
-import { IK_DEFAULTS, cleanIkParams } from './kinematics.js';
+import { IK_DEFAULTS, cleanIkParams, zeroShift as kinShift } from './kinematics.js';
 
 const URDF_URL = './vendor/so101/so101_new_calib.urdf';
 const URDF_JOINTS = ['shoulder_pan', 'shoulder_lift', 'elbow_flex', 'wrist_flex', 'wrist_roll', 'gripper'];
@@ -368,8 +368,23 @@ export function createTwin(container, config) {
   let ghostWanted = false;
   let preview = null;   // {stop} while a keyframe preview owns the ghost
   let poseDirty = true;
+  // Calibration puts the hand-held middle pose at raw 2047 (the URDF zero), but user degrees
+  // count from the middle of the swept range. zeroShift[i] = (mid - 2047) in degrees moves the
+  // model back onto the real arm; set from each arm's calibrated min/max (setCalibration).
+  const followerShift = [0, 0, 0, 0, 0, 0];
+  const leaderShift = [0, 0, 0, 0, 0, 0];
+  const shiftFrom = (joints, dst) => {
+    let changed = false;
+    for (let i = 0; i < 5; i++) {
+      const j = joints?.[i];
+      const v = j && Number.isFinite(j.min) && Number.isFinite(j.max) && j.max > j.min
+        ? ((j.min + j.max) / 2 - 2047) * 360 / 4096 : 0;
+      if (Math.abs(v - dst[i]) > 1e-6) { dst[i] = v; changed = true; }
+    }
+    return changed;
+  };
 
-  function userToUrdf(i, value) {
+  function userToUrdf(i, value, shift = followerShift) {
     const j = (config.joints || [])[i] || {};
     const dir = j.dir === -1 ? -1 : 1;
     if (i === 5) {
@@ -380,15 +395,15 @@ export function createTwin(container, config) {
       const hi = jt?.limit?.upper ?? GRIP_UPPER;
       return lo + (pct / 100) * (hi - lo);
     }
-    return dir * (Number(value) || 0) * Math.PI / 180;
+    return dir * ((Number(value) || 0) + (shift[i] || 0)) * Math.PI / 180;
   }
 
-  function applyPose(robot, pose) {
+  function applyPose(robot, pose, shift = followerShift) {
     if (!robot) return;
     for (let i = 0; i < 6; i++) {
       const v = pose[i];
       if (v == null || Number.isNaN(v)) continue;
-      robot.joints[URDF_JOINTS[i]]?.setJointValue(userToUrdf(i, v));
+      robot.joints[URDF_JOINTS[i]]?.setJointValue(userToUrdf(i, v, shift));
     }
   }
 
@@ -423,7 +438,7 @@ export function createTwin(container, config) {
       leader = lr;
       tintLeader(leader);
       leaderGroup.add(leader);
-      applyPose(leader, leaderPose);
+      applyPose(leader, leaderPose, leaderShift);
       if (hlIndex != null) hlApply();
     }).catch((err) => console.warn('[twin] leader model failed', err));
     return true;
@@ -816,7 +831,7 @@ export function createTwin(container, config) {
       const pct = ((rad - lo) / (hi - lo)) * 100;
       return dir === -1 ? 100 - pct : pct;
     }
-    return dir * rad * 180 / Math.PI;
+    return dir * rad * 180 / Math.PI - (followerShift[i] || 0);
   }
   function limitOf(i) {
     const l = limits?.[i];
@@ -1111,7 +1126,7 @@ export function createTwin(container, config) {
     if (autoOrbitEnabled && !controls.autoRotate && now - lastInteract > IDLE_ORBIT_MS) controls.autoRotate = true;
     if (preview && !drag) preview.tick(now);
     if (hlIndex != null) hlMat.emissiveIntensity = 0.15 + 0.75 * (0.5 + 0.5 * Math.sin(now / 160));
-    if (leaderDirty && leader && leaderGroup.visible) { applyPose(leader, leaderPose); leaderDirty = false; }
+    if (leaderDirty && leader && leaderGroup.visible) { applyPose(leader, leaderPose, leaderShift); leaderDirty = false; }
     for (const ex of extras.values()) {
       if (ex.dirty && ex.robot && ex.group.visible) { applyPose(ex.robot, ex.pose); ex.dirty = false; }
     }
@@ -1244,6 +1259,14 @@ export function createTwin(container, config) {
       lastInteract = performance.now();
     },
     get autoOrbit() { return autoOrbitEnabled; },
+    /** Calibrated ranges ({min,max} raw per joint) of the follower / leader, from state frames. */
+    setCalibration(followerJoints, leaderJoints) {
+      if (followerJoints && shiftFrom(followerJoints, followerShift)) {
+        poseDirty = true;
+        for (let i = 0; i < 6; i++) kinShift[i] = followerShift[i];
+      }
+      if (leaderJoints && shiftFrom(leaderJoints, leaderShift)) leaderDirty = true;
+    },
     setLeaderPose(pose) {
       if (!pose) return;
       for (let i = 0; i < 6; i++) if (pose[i] != null && !Number.isNaN(pose[i])) leaderPose[i] = Number(pose[i]);

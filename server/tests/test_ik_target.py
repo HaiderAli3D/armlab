@@ -38,6 +38,12 @@ def test_solver_is_cheap_enough_for_30_hz():
     assert (time.perf_counter() - t) / 10 < 0.15
 
 
+def mtip(arm, pose):
+    """Tip of a user pose on this arm: the model is zeroed at the calibrated middle pose."""
+    sh = arm.model_shift()
+    return ik.tip_xyz([v + sh[k] for k, v in enumerate(list(pose)[:5])])
+
+
 def armed(one):  # noqa: F811
     lab, arm, run, do = one
     s = Script(lab)
@@ -58,7 +64,7 @@ def test_script_moves_the_tip_there(one):  # noqa: F811
     assert ev["script"] is True and ev["xyz"] == target and ev["ok"] is True
     run(4.0)
     p = arm.pose()
-    tip = ik.tip_xyz(p)
+    tip = mtip(arm, p)
     assert math.dist(tip, target) < 0.004
     assert abs(p[4] - 30) < 1.5 and abs(p[5] - 50) < 3
 
@@ -72,7 +78,7 @@ def test_out_of_reach_goes_as_close_as_it_can(one):  # noqa: F811
     for k in range(4):                                           # the goal is inside the soft range
         assert lims[k][0] - 0.01 <= d["pose"][k] <= lims[k][1] + 0.01
     run(4.0)
-    assert ik.tip_xyz(arm.pose())[0] > 0.35                      # it reached out toward it
+    assert mtip(arm, arm.pose())[0] > 0.35                      # it reached out toward it
 
 
 @pytest.mark.parametrize("msg,word", [
@@ -108,19 +114,19 @@ def test_freeze_in_armlab_holds_it(one):  # noqa: F811
 def test_dps_caps_the_joints(one):  # noqa: F811
     lab, arm, run, do, s = armed(one)
     start = arm.pose()
-    target = ik.tip_xyz([start[0] + 60] + start[1:5])                   # 60 degrees of pan away
+    target = mtip(arm, [start[0] + 60] + start[1:5])                   # 60 degrees of pan away
     do(s, cmd="ik_target", xyz=list(target), dps=30, req=2)
     assert s.reply(2)["data"]["ok"]
     run(1.0)
     assert 20 < abs(arm.pose()[0] - start[0]) < 36                      # ~30 deg in 1 s, not 60
     run(2.0)
-    assert math.dist(ik.tip_xyz(arm.pose()), target) < 0.004
+    assert math.dist(mtip(arm, arm.pose()), target) < 0.004
 
 
 def test_over_a_real_websocket(live):  # noqa: F811
     lab, tc = live
     with tc.websocket_connect("/ws", headers=PAGE) as pg, tc.websocket_connect("/ws?name=reach") as script:
-        r = ask(script, cmd="ik_target", xyz=[0.25, 0.0, 0.15], pitch=-30, req=1)
+        r = ask(script, cmd="ik_target", xyz=[0.25, 0.0, 0.15], pitch=None, req=1)
         assert r["ok"] and r["data"]["ok"] and len(r["data"]["pose"]) == 6
         ev = next_of(pg, "ik")
         assert ev["script"] is True and ev["xyz"] == [0.25, 0.0, 0.15]
