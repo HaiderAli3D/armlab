@@ -67,6 +67,8 @@ pairs and the idle delay. Close ArmLab before you edit it.
 | `joints[n].dir` | Set to -1 or 1 to flip a joint that turns the wrong way in the 3D view |
 | `leader_map` | Per joint: follower = leader × `scale` + `offset`, e.g. `{"scale": -1, "offset": 0}` flips a joint |
 | `max_joint_speed_dps` | Top joint speed (270°/s) |
+| `stall_assist` | On by default (not in the file; add `false` to turn it off). A joint left short of its target under load, and not getting there by itself, is pushed a little harder until it arrives (PROTOCOL.md "Speed") |
+| `stall_assist_max_deg` | The most the stall assist may push, in degrees past the target (default 4, 0 to 8; 0 turns it off) |
 | `lead_in_dps` | Top speed of the move to a trick's first pose (150°/s) |
 | `gripper_sync` | On by default and not in the file. Add `false` so that tricks don't wait for a slow gripper |
 | `load_autofreeze` | `true` freezes the arm when a joint is at 75 % load or more for 1.5 s (`load_crit_pct`, `load_crit_secs`). The STRAIN label already shows at 50 %. Off by default |
