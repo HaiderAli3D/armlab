@@ -1409,3 +1409,6 @@ body.show .dock-title::after { display: none; }
 .jc-lock:hover, .jcard.locked .jc-lock { opacity: 1; }
 .jcard.locked { border-color: color-mix(in srgb, var(--muted) 70%, transparent); }
 .jcard.locked .jc-bar { opacity: .45; pointer-events: none; }
+
+.jc-lockall { width: 100%; margin-bottom: 6px; padding: 4px 8px; cursor: pointer; border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--muted) 50%, transparent); background: var(--panel); color: inherit; }

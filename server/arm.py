@@ -384,8 +384,12 @@ class Arm:
 
     def set_lock(self, k: int, on: bool) -> bool:
         """Lock joint k where it is now: nothing moves it until it is unlocked."""
+        if k == -1:                           # every joint
+            for j in range(N):
+                self.set_lock(j, on)
+            return on
         if not 0 <= k < N:
-            raise ValueError("joint must be 0-5")
+            raise ValueError("joint must be 0-5, or \"all\"")
         with self._lock:
             if on:
                 here = self.cmd[k] if self.torque_on else self.raw[k]
@@ -396,16 +400,20 @@ class Arm:
 
     def ik_frame(self) -> tuple[list[float], list[tuple[float, float]]]:
         """For ik_target: where the arm is headed (each joint's goal, else its command, else its
-        reading; user units) and the soft limits in user units."""
+        reading; user units) and the soft limits in user units. A locked joint: where it is locked."""
         with self._lock:
             seed, lims = [], []
             for k in range(N):
-                r = self.goal[k] if self.goal[k] is not None else (
-                    self.cmd[k] if self.torque_on and self.cmd[k] is not None else self.raw[k])
+                r = self.locked[k] if self.locked[k] is not None else (
+                    self.goal[k] if self.goal[k] is not None else (
+                    self.cmd[k] if self.torque_on and self.cmd[k] is not None else self.raw[k]))
                 seed.append(0.0 if r is None else self.to_user(k, r))
                 lo, hi = (self.to_user(k, v) for v in self.soft_range(k))
                 lims.append((min(lo, hi), max(lo, hi)))
             return seed, lims
+
+    def locked_joints(self) -> list[int]:
+        return [k for k in range(N) if self.locked[k] is not None]
 
     def freeze(self) -> None:
         try:

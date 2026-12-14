@@ -1592,6 +1592,8 @@ class ArmLab:
         if msg.get("dps") is not None:
             kw["dps"] = num("dps", msg["dps"], 1e-9)
         seed, lims = self.arm.ik_frame()
+        if 4 in self.arm.locked_joints():
+            roll = None                       # a locked wrist_roll stays where it is
         if roll is not None:
             roll = min(max(roll, lims[4][0]), lims[4][1])
             seed[4] = roll
@@ -1601,7 +1603,9 @@ class ArmLab:
         sh = self.arm.model_shift() if hasattr(self.arm, "model_shift") else [0.0] * 6
         mseed = [v + sh[k] for k, v in enumerate(seed)]
         mlims = [(lo + sh[k], hi + sh[k]) for k, (lo, hi) in enumerate(lims)]
-        q, err, perr = await asyncio.to_thread(ikmod.solve_ik, xyz, mseed, mlims, pitch, dirs)
+        fixed = tuple(self.arm.locked_joints())
+        q, err, perr = await asyncio.to_thread(ikmod.solve_ik, xyz, mseed, mlims, pitch, dirs,
+                                               fixed=fixed)
         q = [v - sh[k] for k, v in enumerate(q)]
         ok = err * 1000 <= ikmod.OK_MM and (perr is None or perr <= ikmod.OK_PITCH_DEG)
         await self._call(self.arm.set_target, q[:4] + [roll, grip], **kw)
@@ -1640,7 +1644,9 @@ class ArmLab:
         return await self._call(self.arm.arm, True, bool(msg.get("unlock")))
 
     async def cmd_lock(self, msg):
-        return {"locked": self.arm.set_lock(int(msg.get("joint", -1)), bool(msg.get("on")))}
+        j = msg.get("joint")
+        k = -1 if j == "all" else int(j if j is not None else -9)
+        return {"locked": self.arm.set_lock(k, bool(msg.get("on")))}
 
     async def cmd_speed(self, msg):
         return {"pct": self.arm.set_speed(float(msg.get("pct", 40)))}

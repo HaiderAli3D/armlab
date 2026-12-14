@@ -200,10 +200,12 @@ def _wrap(a):
 
 
 def solve_ik(xyz, seed, limits, pitch_deg=None, dirs=(1, 1, 1, 1, 1, 1),
-             lam=LAMBDA, iters=ITERS, tol=TOL_M, max_step_deg=MAX_STEP_DEG):
+             lam=LAMBDA, iters=ITERS, tol=TOL_M, max_step_deg=MAX_STEP_DEG, fixed=()):
     """Joints 0..3 that put the tip at xyz (metres), starting from seed (5 user degrees; seed[4] =
     wrist_roll stays as it is). limits: 5 (lo, hi) pairs in degrees. Always gives its best try.
+    fixed: joints (0..3) that are locked: they stay at their seed and the others solve without them.
     Returns (5 degrees, position error in metres, pitch error in degrees or None)."""
+    free = [k for k in range(4) if k not in set(fixed)]
     target = tuple(float(v) for v in xyz)
     q = [float(v) for v in seed[:5]]
     lims = [(min(lo, hi), max(lo, hi)) for lo, hi in limits[:5]]
@@ -218,11 +220,13 @@ def solve_ik(xyz, seed, limits, pitch_deg=None, dirs=(1, 1, 1, 1, 1, 1),
         J = [[0.0] * 4 for _ in range(3)]
         for k in range(4):
             c = _cross(jz[k], _sub(tp, jp[k]))
-            J[0][k], J[1][k], J[2][k] = c
+            if k in free:
+                J[0][k], J[1][k], J[2][k] = c
         if want is not None:
             fwd = _forward_dir(jz, math.radians(q[0]))
             e.append(PITCH_WEIGHT * _wrap(want - _pitch(tR, fwd)))
-            J.append([PITCH_WEIGHT * v for v in _pitch_row(jz, tR, fwd)])
+            J.append([PITCH_WEIGHT * v if k in free else 0.0
+                      for k, v in enumerate(_pitch_row(jz, tR, fwd))])
         if _norm(e) < tol:
             break
         n = len(e)
@@ -236,7 +240,7 @@ def solve_ik(xyz, seed, limits, pitch_deg=None, dirs=(1, 1, 1, 1, 1, 1),
             break
         big = max(abs(d) for d in dq)
         scale = max_step_deg / big if big > max_step_deg else 1.0
-        for k in range(4):
+        for k in free:
             q[k] = min(max(q[k] + dq[k] * scale, lims[k][0]), lims[k][1])
     jp, jz, tR, tp = forward(q, dirs)
     err = _norm(_sub(target, tp))

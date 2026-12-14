@@ -290,6 +290,7 @@ function wireStateToTwin(ctx) {
     const js = st.joints || [];
     if (js.length !== 6) return;
     ctx.twin.setPose(js.map((j) => j.pos), 'live');
+    ctx.twin.setLocked?.(js.map((j) => !!j.locked));
     // ctx.dragTarget (set by joints.js while a range bar is dragged) wins over the server target.
     const drag = ctx.dragTarget;
     const tgt = js.map((j, i) => drag?.[i] ?? (j.target == null ? j.pos : j.target));
