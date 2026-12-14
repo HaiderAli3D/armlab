@@ -14,6 +14,7 @@ import { clock, jointLines, nameField, ENDED } from './record.js';
 
 const DRAFT_KEY = 'armlab.teach.draft';   // the pose filmstrip of older versions, never saved
 const isRec = (t) => t.kind === 'recording';
+const isPose = (t) => !!t.pose;
 const length = (t) => (isRec(t) ? Number(t.duration) || 0 : (t.keyframes || []).reduce((s, k) => s + (Number(k.t) || 0), 0));
 
 export default function init(ctx) {
@@ -40,6 +41,13 @@ export default function init(ctx) {
     onclick: toggleHand, 'aria-pressed': 'false',
     title: 'The motors let go, so that you can move the arm by hand. Support it first.',
   }, h('span', { html: icon('hand', 18) }), 'Move by hand');
+  let poseBusy = false;
+  const poseBtn = h('button.m-btn.m-btn-big.m-posebtn', {
+    onclick: savePose, title: 'Save where the arm is now. Click the pose later to go back there and hold.',
+  }, h('span', { html: icon('target', 18) }), 'Save pose');
+  const poseCount = h('span.m-muted');
+  const poseGrid = h('div.m-tk-grid.m-pose-grid');
+  const poseEmpty = h('p.m-muted.m-tk-empty', {}, 'No poses yet. Put the arm where you want it and press Save pose.');
   const sayTitle = h('b');
   const sayMore = h('span');
   const say = h('div.m-rec-say', {}, sayTitle, sayMore);
@@ -53,9 +61,11 @@ export default function init(ctx) {
 
   root.append(
     banner,
-    h('div.m-rec-bar', {}, recBtn, handBtn, say, leadBtn),
+    h('div.m-rec-bar', {}, recBtn, handBtn, poseBtn, say, leadBtn),
     savedRow,
     draftNote,
+    h('div.m-tc-head', {}, h('h3.m-sec', { html: `${icon('target', 16)} Your poses` }), poseCount),
+    poseGrid, poseEmpty,
     h('div.m-tc-head', {}, h('h3.m-sec', { html: `${icon('film', 16)} Your movements` }), count),
     grid, empty);
 
@@ -71,6 +81,10 @@ export default function init(ctx) {
       : 'Record a movement: it starts when the arm moves (C)');
     recTxt.textContent = phase === 'recording' ? 'Stop recording' : phase ? 'Move the arm…' : 'Record';
     recTime.textContent = phase === 'recording' ? clock(st.rec.t) : '';
+    poseBtn.disabled = poseBusy || !!phase || !st || st.state === 'ABSENT';
+    poseBtn.title = phase ? 'Stop the recording first'
+      : (!st || st.state === 'ABSENT') ? 'No arm connected'
+        : 'Save where the arm is now. Click the pose later to go back there and hold.';
     handBtn.classList.toggle('is-on', limp);
     handBtn.setAttribute('aria-pressed', String(limp));
     const virt = !!st?.virtual && !limp;            // nobody can take hold of that one
@@ -119,9 +133,30 @@ export default function init(ctx) {
     } finally { handBusy = false; renderBar(ctx.store.state); }
   }
 
+  /** Save pose: the server stores where the arm is now (PROTOCOL.md "Saved poses"). */
+  async function savePose() {
+    if (poseBusy) return;
+    poseBusy = true;
+    renderBar(ctx.store.state);
+    try { await ctx.ws.request({ cmd: 'save_pose' }); } catch (err) {
+      ctx.ui.toast(`Could not save the pose: ${err?.message || err}`, 'error');
+    } finally { poseBusy = false; renderBar(ctx.store.state); }
+  }
+
   function showSaved(trick, reason) {
     const field = nameField(ctx, trick);
     saved = { trick, field };
+    if (isPose(trick)) {
+      savedRow.replaceChildren(
+        h('span.rec-ok', { html: icon('check', 16) }),
+        h('span.m-rec-in', {}, 'Pose saved as'),
+        field,
+        h('button.m-btn.m-btn-primary', { title: 'Move the arm to this pose and hold it there', onclick: () => goPose(trick) },
+          h('span', { html: icon('target', 14) }), 'Go to pose'),
+        h('button.m-icon-btn', { title: 'Close (it stays saved)', 'aria-label': 'Close', html: icon('x', 14), onclick: closeSaved }));
+      savedRow.hidden = false;
+      return;
+    }
     savedRow.replaceChildren(
       h('span.rec-ok', { html: icon('check', 16) }),
       h('span.m-rec-in', {}, 'Saved as'),
@@ -137,7 +172,7 @@ export default function init(ctx) {
 
   // --- your movements ---------------------------------------------------------
   function mine() {
-    return tricks.filter((t) => t.builtin === false && !t.idle)
+    return tricks.filter((t) => t.builtin === false && !t.idle && !isPose(t))
       .sort((a, b) => isRec(b) - isRec(a) || (isRec(a) ? String(b.created).localeCompare(String(a.created)) : a.name.localeCompare(b.name)));
   }
 
@@ -162,6 +197,36 @@ export default function init(ctx) {
     h('div.m-tk-acts', {},
       h('button.m-btn.m-tk-play', { onclick: () => (el.classList.contains('is-playing') ? ctx.tricksApi?.stop() : play(trick)) }, 'Play'),
       rec ? h('button.m-btn.m-tk-again', { title: 'Play it again and again until you stop it', onclick: () => play(trick, true) }, h('span', { html: icon('loop', 14) }), 'Repeat') : null,
+      h('button.m-icon-btn.m-danger-hover', { title: 'Delete', 'aria-label': `Delete ${trick.name}`, html: icon('trash', 15), onclick: () => ctx.tricksApi?.remove(trick.id) })),
+    h('div.m-tk-tilebar'));
+    if (trick.id === newId) { el.classList.add('is-new'); newId = null; }
+    return el;
+  }
+
+  function poses() {
+    return tricks.filter((t) => t.builtin === false && isPose(t))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  }
+
+  function goPose(trick) { endPreview(); ctx.tricksApi?.play(trick.id); }
+
+  function poseTile(trick) {
+    const name = h('span.m-tk-name', {}, trick.name);
+    const el = h('div.m-tk-tile.m-tk-pose', {
+      dataset: { id: trick.id }, role: 'group', 'aria-label': trick.name,
+      onmouseenter: () => preview(trick), onmouseleave: endPreview,
+    },
+    h('button.m-tk-ico', { title: `Go to "${trick.name}" and hold`, 'aria-label': `Go to ${trick.name}`,
+      onclick: () => goPose(trick), html: icon('target', 26) }),
+    h('div.m-tk-recname', {}, name,
+      h('button.m-icon-btn', { title: 'Rename', 'aria-label': `Rename ${trick.name}`, html: icon('pencil', 14), onclick: () => {
+        const field = nameField(ctx, trick, { onDone: () => render() });
+        name.replaceWith(field);
+        field.focus();
+        field.select();
+      } })),
+    h('div.m-tk-acts', {},
+      h('button.m-btn.m-tk-play', { title: 'Move the arm to this pose and hold it there', onclick: () => goPose(trick) }, 'Go'),
       h('button.m-icon-btn.m-danger-hover', { title: 'Delete', 'aria-label': `Delete ${trick.name}`, html: icon('trash', 15), onclick: () => ctx.tricksApi?.remove(trick.id) })),
     h('div.m-tk-tilebar'));
     if (trick.id === newId) { el.classList.add('is-new'); newId = null; }
@@ -197,7 +262,12 @@ export default function init(ctx) {
   }
   function render() {
     if (pressed) { renderLater = true; return; }
-    if (grid.contains(document.activeElement) && document.activeElement.matches('.rec-name')) return;
+    if ((grid.contains(document.activeElement) || poseGrid.contains(document.activeElement))
+      && document.activeElement.matches('.rec-name')) return;
+    const ps = poses();
+    poseGrid.replaceChildren(...ps.map(poseTile));
+    poseEmpty.hidden = ps.length > 0;
+    poseCount.textContent = ps.length ? `${ps.length}` : '';
     const list = mine();
     grid.replaceChildren(...list.map(tile));
     empty.hidden = list.length > 0;
@@ -207,6 +277,9 @@ export default function init(ctx) {
 
   function syncPlaying(st) {
     const p = st?.playing;
+    poseGrid.querySelectorAll('.m-tk-tile').forEach((el) => {
+      el.classList.toggle('is-playing', !!p && !st.idle && el.dataset.id === p.name);
+    });
     grid.querySelectorAll('.m-tk-tile').forEach((el) => {
       const on = !!p && !st.idle && el.dataset.id === p.name;
       el.classList.toggle('is-playing', on);
@@ -265,7 +338,10 @@ export default function init(ctx) {
     const d = ev.data || {};
     if (ev.kind !== 'saved') return;
     if (Array.isArray(d.tricks)) tricks = d.tricks;
-    if (d.recorded && d.pair === ctx.pair && !ctx.store.state?.rec) {
+    if (d.pose && d.trick && d.pair === ctx.pair) {
+      newId = d.trick.id;
+      showSaved(d.trick);
+    } else if (d.recorded && d.pair === ctx.pair && !ctx.store.state?.rec) {
       newId = d.trick.id;
       showSaved(d.trick, d.reason);
     } else if (saved && d.deleted === saved.trick.id) closeSaved();

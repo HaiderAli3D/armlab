@@ -72,6 +72,14 @@ This is the single source of truth all ArmLab modules code against. If you need 
  "keyframes":[{"pose":[0,-30,40,-20,0],"grip":60,"t":1.2}, ...]}
 ```
 `pose` = 5 joint degrees (null = keep previous), `grip` = % open (null = keep), `t` = seconds from previous keyframe at 100% speed.
+
+### Saved poses
+A trick with `"pose": true` is one pose: one keyframe, the arm moves there and then holds
+(`HOLDING`). The builtins Home, Ready and Rest carry it; the Tricks tab shows these under
+"Poses", the other builtins under "Tricks". `{"cmd":"save_pose"}` (Teach, "Save pose") stores the
+measured pose of the client's arm as a user trick `pose_<n>` named "Pose N", and answers
+`{trick, tricks}`; the `saved` event carries `pose: true` and `pair`. Refused with no arm or while
+a recording runs. Rename and delete use `rename_trick` / `delete_trick`.
 Optional top-level fields (added for the leader): `"interp": "cosine" | "linear"` (default `"cosine"`) and `"source": "leader" | "teach" | null` (default null). `validate_trick` always outputs both keys (`interp` normalised, an unknown `interp` value -> ValueError; an unknown `source` -> null). `MAX_KEYFRAMES` is 3000. A recorded movement has `"kind": "recording"` and no keyframes: see "Recorded movements".
 
 ## Safety invariants (must hold; reviewers check these)

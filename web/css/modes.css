@@ -854,3 +854,10 @@ body.show .m-mot-big { font-size: clamp(24px, 2.4vw, 34px); }
 @media (prefers-reduced-motion: reduce) {
   .m-tk-tile:active { transform: none; }
 }
+
+/* ---- Saved poses (Teach "Your poses", Tricks "Poses") ---- */
+.m-tk-pose { flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 8px 10px; cursor: default; }
+.m-tk-pose .m-tk-ico { width: 100%; height: 44px; cursor: pointer; font: inherit; }
+.m-tk-pose.is-new { animation: m-pop var(--t-med, 200ms) var(--m-ease); border-color: color-mix(in srgb, var(--m-ok) 60%, var(--m-line)); }
+.m-tk-posegrid { margin-bottom: 14px; }
+.m-tk-posegrid[hidden] { display: none; }

@@ -100,6 +100,11 @@ export default function init(ctx) {
   const hint = h('div.m-tk-hint', {},
     h('span', { html: icon('info', 16) }),
     'Hover a tile to preview it on the ghost. Click to play.');
+  const poseHead = h('div.m-tk-idlehead', {},
+    h('h3.m-sec', {}, 'Poses'),
+    h('span.m-muted', {}, 'The arm goes there and holds. Save your own in the Teach tab.'));
+  const poseGrid = h('div.m-tk-grid.m-tk-posegrid');
+  const trickHead = h('div.m-tk-idlehead', {}, h('h3.m-sec', {}, 'Tricks'));
   const builtinGrid = h('div.m-tk-grid');
   // Idle animations: gentle loops the arm can be left doing (PROTOCOL.md "Idle animations").
   const AUTO_CHOICES = [[0, 'Off'], [30, 'After 30 s'], [120, 'After 2 min'], [600, 'After 10 min']];
@@ -113,7 +118,7 @@ export default function init(ctx) {
     h('span.m-muted', {}, 'Keeps going until you stop it or move the arm.'),
     h('label.m-tk-autolab', {}, 'When left alone', autoSel));
   const idleGrid = h('div.m-tk-grid.m-tk-idlegrid');
-  root.append(h('div.m-tk-top', {}, hint, statusBar), builtinGrid, idleHead, idleGrid);
+  root.append(h('div.m-tk-top', {}, hint, statusBar), poseHead, poseGrid, trickHead, builtinGrid, idleHead, idleGrid);
 
   // --- rendering ------------------------------------------------------------
   function speedPct() { return ctx.store.state?.speed_pct || ctx.config?.speed_default_pct || 100; }
@@ -138,7 +143,9 @@ export default function init(ctx) {
       h('div.m-tk-name', {}, trick.name || trick.id),
       h('div.m-tk-desc', {}, trick.desc || ''),
       h('div.m-tk-meta', {},
-        h('span.m-tk-dur', {}, h('span', { html: icon('clock', 13) }), h('span.m-tk-durv', {}, durationLabel(trick))))),
+        trick.pose
+          ? h('span.m-tk-dur', {}, h('span', { html: icon('lock', 13) }), h('span', {}, 'goes there and holds'))
+          : h('span.m-tk-dur', {}, h('span', { html: icon('clock', 13) }), h('span.m-tk-durv', {}, durationLabel(trick))))),
     h('div.m-tk-tilebar'));
     return el;
   }
@@ -165,7 +172,12 @@ export default function init(ctx) {
 
   function render() {
     const idles = tricks.filter((t) => t.idle);
-    const builtin = tricks.filter((t) => t.builtin !== false && !t.idle);
+    const builtin = tricks.filter((t) => t.builtin !== false && !t.idle && !t.pose);
+    const poses = tricks.filter((t) => t.builtin !== false && t.pose && !t.idle).concat(
+      tricks.filter((t) => t.builtin === false && t.pose)
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })));
+    poseHead.hidden = poseGrid.hidden = poses.length === 0;
+    poseGrid.replaceChildren(...poses.map(tile));
     idleHead.hidden = idleGrid.hidden = idles.length === 0;
     idleGrid.replaceChildren(...(idles.length > 1 ? [SHUFFLE] : []).concat(idles).map(idleTile));
     builtinGrid.replaceChildren(...builtin.map(tile));
@@ -342,7 +354,7 @@ export default function init(ctx) {
     refresh,
     // (only what this tab shows: a movement last played from Teach is not drawn here)
     playSelected: () => {
-      const shown = (t) => t.builtin !== false && !t.idle;
+      const shown = (t) => (t.builtin !== false || t.pose) && !t.idle;
       return play((tricks.find((t) => t.id === selectedId && shown(t)) || tricks.find(shown))?.id);
     },
     get selected() { return selectedId; },

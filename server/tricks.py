@@ -110,6 +110,8 @@ def validate_trick(trick: dict) -> dict:
     }
     if trick.get("idle"):
         out_trick["idle"] = True      # a gentle looping animation (Tricks tab "Idle" group)
+    if trick.get("pose"):
+        out_trick["pose"] = True      # one pose to go to and hold (Tricks tab "Poses" group)
     return out_trick
 
 
@@ -214,6 +216,19 @@ def with_trick(tricks: list[dict], trick: dict) -> list[dict]:
 def next_movement_name(tricks: list[dict]) -> str:
     used = [int(m[1]) for t in tricks if (m := re.fullmatch(r"Movement (\d{1,6})", t["name"]))]
     return f"Movement {max(used, default=0) + 1}"
+
+
+def next_pose_name(tricks: list[dict]) -> str:
+    used = [int(m[1]) for t in tricks if (m := re.fullmatch(r"Pose (\d{1,6})", t["name"]))]
+    return f"Pose {max(used, default=0) + 1}"
+
+
+def pose_trick(pose5, grip, name: str, tid: str) -> dict:
+    """A saved pose: one keyframe the arm moves to and then holds."""
+    return {"id": tid, "name": name, "icon": "target", "desc": "Your saved pose", "builtin": False,
+            "pose": True, "source": "teach",
+            "keyframes": [{"pose": [round(float(v), 2) for v in pose5], "grip": round(float(grip), 1),
+                           "t": 1.0}]}
 
 
 def free_id(tid: str, tricks: list[dict]) -> str:
