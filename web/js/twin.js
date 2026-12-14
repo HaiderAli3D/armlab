@@ -828,6 +828,8 @@ export function createTwin(container, config) {
   ];
   const AX_LEN = 0.07;           // arrows start outside the ball's grab sphere
   const axisPicks = [];
+  const axisArms = [];
+  let axesOn = localStorage.getItem('armlab.ikAxes') !== '0';
   for (const a of IK_AXES) {
     const mat = new THREE.MeshBasicMaterial({ color: a.color, transparent: true, opacity: 0.85, depthTest: false, toneMapped: false });
     const arm = new THREE.Group();
@@ -844,6 +846,7 @@ export function createTwin(container, config) {
     arm.add(shaft, tip, pick);
     arm.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), a.dir);
     ikAxes.add(arm);
+    axisArms.push(arm);
     axisPicks.push(pick);
   }
   const IK_OK = new THREE.Color('#3d8bfd');
@@ -972,7 +975,7 @@ export function createTwin(container, config) {
     if (!canDrag() || !setNdc(clientX, clientY)) return null;
     if (ikHandle.visible && (raycaster.intersectObject(ikPick, false).length
         || raycaster.intersectObject(ikHandle, false).length)) return { kind: 'ik' };
-    if (ikAxes.visible) {
+    if (ikAxes.visible && axesOn) {
       const ah = raycaster.intersectObjects(axisPicks, false)[0];
       if (ah) return { kind: 'ik', axis: ah.object.userData.axis };
     }
@@ -1140,6 +1143,7 @@ export function createTwin(container, config) {
       if (show) tipLink.getWorldPosition(ikHandle.position);
     }
     ikAxes.visible = ikHandle.visible;
+    for (const a of axisArms) a.visible = axesOn;
     ikAxes.position.copy(ikHandle.position);
     // Zoomed out, the ball is small on screen: grow its grab sphere and the arrows with distance.
     ikAxes.scale.setScalar(Math.max(1, camera.position.distanceTo(ikHandle.position) / 0.6));
@@ -1381,6 +1385,9 @@ export function createTwin(container, config) {
     /** [[lo, hi] x6] user-unit limits the drags are clamped to (null = URDF limits). */
     setLimits(l) { limits = Array.isArray(l) ? l : null; },
     setIkHandle(on) { ikOn = !!on; },
+    /** X/Y/Z arrows on the IK handle on/off (remembered). */
+    setIkAxes(on) { axesOn = !!on; try { localStorage.setItem('armlab.ikAxes', axesOn ? '1' : '0'); } catch { /* private mode */ } },
+    get ikAxes() { return axesOn; },
     /** Show a script's IK target: xyz in the arm's base frame (m), red when it is out of reach. */
     showIkTarget(xyz, ok = true) {
       if (!Array.isArray(xyz) || xyz.length !== 3 || !xyz.every(Number.isFinite)) return;
@@ -1468,7 +1475,7 @@ export function createNullTwin() {
     setAutoOrbit: noop, resetView: noop, setLeaderPose: noop, showLeader: noop, setFollowerDim: noop, setTrailColor: noop, retint: noop, dispose: noop,
     highlightJoint: noop,
     setArms: noop, onPick: () => noop,
-    onDrag: () => noop, cancelDrag: noop, setLimits: noop, setIkHandle: noop, showIkTarget: noop,
+    onDrag: () => noop, cancelDrag: noop, setLimits: noop, setIkHandle: noop, setIkAxes: noop, showIkTarget: noop,
     get dragging() { return false; },
     get ikHandle() { return false; },
     urdfToUser: (i, r) => (i === 5 ? ((r - GRIP_LOWER) / (GRIP_UPPER - GRIP_LOWER)) * 100 : r * 180 / Math.PI),

@@ -276,6 +276,14 @@ export function createUI(ctx) {
     $('ikBtn').setAttribute('aria-pressed', String(on));
     toast(on ? 'IK handle on' : 'IK handle off');
   });
+  // (the 3D view may not exist yet: read the remembered setting directly)
+  if ($('ikAxesBtn')) $('ikAxesBtn').setAttribute('aria-pressed', String(localStorage.getItem('armlab.ikAxes') !== '0'));
+  $('ikAxesBtn')?.addEventListener('click', () => {
+    const on = $('ikAxesBtn').getAttribute('aria-pressed') !== 'true';
+    ctx.twin?.setIkAxes?.(on);
+    $('ikAxesBtn').setAttribute('aria-pressed', String(on));
+    toast(on ? 'IK arrows on' : 'IK arrows off');
+  });
   $('orbitBtn').addEventListener('click', () => {
     const on = !ctx.twin?.autoOrbit;
     ctx.twin?.setAutoOrbit(on);
