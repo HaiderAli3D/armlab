@@ -6,7 +6,8 @@
 // filled gauge from the middle (or from closed, for the gripper) to the live marker,
 // and a hollow ring at the goal. Dragging on the bar sends set_target.
 
-import { followerGone } from './program.js';
+import { followerGone, programDrives } from './program.js';
+import { icon } from './icons.js';
 
 const DEG_PER_TICK = 360 / 4096;
 const PAD_FRAC = 0.07;        // outside-limit margin drawn on each side, fraction of span
@@ -70,6 +71,7 @@ export default function init(ctx) {
           <span class="jc-val">--<small>${unit}</small></span>
           <span class="jc-tgt" title="Target"></span>
           <span class="jc-lead" title="Leader arm (mapped to this joint)"></span>
+          ${i === 5 ? '<button class="jc-grip" type="button" aria-pressed="false"></button>' : ''}
         </div>
         <div class="jc-bar" title="Drag to set a target">
           <div class="bar-track">
@@ -104,6 +106,7 @@ export default function init(ctx) {
         raw: q('.m-raw'), off: q('.m-off'), rng: q('.m-rng'), tmp: q('.m-tmp'), load: q('.m-load'),
         geom: null, dragging: false,
         cancelDrag: null, lock: q('.jc-lock'), locked: false,       // set by wireDrag: drop a drag without sending anything
+        grip: q('.jc-grip'), gripped: false, gripBusy: false, gripKey: '',
       };
       cards.push(c);
       card.querySelector('.jc-head').addEventListener('click', () => ctx.keys?.select?.(i));
@@ -111,6 +114,7 @@ export default function init(ctx) {
         e.stopPropagation();
         ctx.ws.send({ cmd: 'lock', joint: i, on: !c.locked });
       });
+      if (c.grip) wireGrip(c);
       wireDrag(c, i);
     });
     markSelected(ctx.keys?.selected ?? 0);
@@ -123,6 +127,39 @@ export default function init(ctx) {
     const lo = js.min - pad;
     const hi = js.max + pad;
     return { lo, hi, pct: (raw) => ((raw - lo) / (hi - lo)) * 100, raw: (pct) => lo + (pct / 100) * (hi - lo) };
+  }
+
+  // Grip / Ungrip on the gripper card. The server holds the grip and ignores every other
+  // gripper command meanwhile; update() shows what it reports.
+  const gripPct = (st) => Math.round(st?.grip?.effort_pct ?? ctx.store.hello?.servo?.grip_effort_pct ?? 20);
+  function paintGrip(c, on, pct) {
+    const key = `${on}|${pct}`;
+    if (key === c.gripKey) return;
+    c.gripKey = key;
+    c.grip.innerHTML = `${icon('pick', 13)}<span>${on ? 'Ungrip' : 'Grip'}</span>`;
+    c.grip.setAttribute('aria-pressed', String(on));
+    c.grip.title = on ? `Gripping at ${pct} %: click to let go`
+      : `Close the gripper and hold whatever is in it at ${pct} % effort. Nothing else moves the gripper until Ungrip.`;
+  }
+  function wireGrip(c) {
+    paintGrip(c, false, gripPct(lastState));
+    c.grip.disabled = !lastState;   // until the arm's first frame
+    c.grip.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (c.gripBusy) return;
+      const on = !c.gripped;
+      c.gripBusy = true;
+      c.grip.disabled = true;
+      try {
+        await ctx.ws.request({ cmd: 'grip', on });
+      } catch (err) {
+        ctx.ui.toast(`Could not ${on ? 'grip' : 'let go'}: ${err?.message || err}`, 'error');
+      } finally {
+        c.gripBusy = false;
+        if (lastState) updateGrip(lastState);
+        else c.grip.disabled = true;
+      }
+    });
   }
 
   function wireDrag(c, i) {
@@ -209,6 +246,7 @@ export default function init(ctx) {
       const c = cards[i];
       if (!c || js == null) return;
       const isGrip = i === 5;
+      const gripped = isGrip && !!st.grip?.on;   // the server holds it: no target, bar or lock
       const g = geometry(js);
       c.geom = g;
       c.card.classList.add('has-data');
@@ -217,7 +255,10 @@ export default function init(ctx) {
       const v = js.pos;
       c.val.firstChild.nodeValue = isGrip ? (v == null ? '--' : `${Math.round(v)}`) : fmt(v, 1);
       const diff = js.target != null && v != null ? Math.abs(js.target - v) : 0;
-      if (!c.dragging) {
+      if (gripped) {
+        c.tgt.classList.add('on');
+        c.tgt.textContent = 'gripping';
+      } else if (!c.dragging) {
         const showT = diff > (isGrip ? 1.5 : 0.8);
         c.tgt.classList.toggle('on', showT);
         if (showT) c.tgt.textContent = `→ ${fmt(js.target, isGrip ? 0 : 1)}${c.unit}`;
@@ -241,7 +282,7 @@ export default function init(ctx) {
       c.fill.style.width = `${Math.abs(pLive - from)}%`;
       c.live.style.left = `${pLive}%`;
       if (!c.dragging && js.goal_raw != null) c.tgtM.style.left = `${Math.max(0, Math.min(100, g.pct(js.goal_raw)))}%`;
-      c.tgtM.hidden = !st.torque && !c.dragging; // no goal is meaningful with torque off
+      c.tgtM.hidden = gripped || (!st.torque && !c.dragging); // no goal is meaningful with torque off
 
       // leader marker (diamond) + readout, from leader.joints[i].mapped (follower units)
       const lj = st.leader?.connected ? st.leader.joints?.[i] : null;
@@ -276,13 +317,30 @@ export default function init(ctx) {
       c.locked = !!js.locked;
       c.card.classList.toggle('locked', c.locked);
       c.lock.textContent = c.locked ? '🔒' : '🔓';
-      c.lock.title = c.locked ? 'Locked: click to unlock' : 'Lock this motor: nothing moves it until unlocked';
+      c.lock.title = gripped ? 'The grip holds the gripper'
+        : c.locked ? 'Locked: click to unlock' : 'Lock this motor: nothing moves it until unlocked';
+      c.lock.disabled = gripped;
       c.card.classList.toggle('moving', !!js.moving);
-      const badge = js.locked ? 'LOCKED' : js.warn === 'comm' ? 'NO SIGNAL' : js.out_of_range ? 'OUT OF RANGE'
-        : js.warn === 'load' ? 'STRAIN' : js.warn === 'range' ? 'AT LIMIT' : '';
+      // Gripping squeezes on purpose (strain) and wins over LOCKED; a lost signal still shows.
+      const badge = gripped && js.warn !== 'comm' ? 'GRIPPING'
+        : js.locked ? 'LOCKED' : js.warn === 'comm' ? 'NO SIGNAL' : js.out_of_range ? 'OUT OF RANGE'
+          : js.warn === 'load' ? 'STRAIN' : js.warn === 'range' ? 'AT LIMIT' : '';
       c.badge.hidden = !badge;
       c.badge.textContent = badge;
+      c.badge.classList.toggle('is-grip', badge === 'GRIPPING');
     });
+    updateGrip(st);
+  }
+
+  // Outside the joint loop: with no follower the frame may carry no joints at all.
+  function updateGrip(st) {
+    const c = cards[5];
+    if (!c?.grip) return;
+    c.gripped = !!st.grip?.on;
+    c.card.classList.toggle('gripped', c.gripped);
+    paintGrip(c, c.gripped, gripPct(st));
+    // while a program drives, only Ungrip (Grip is refused there anyway)
+    c.grip.disabled = c.gripBusy || followerGone(st) || (programDrives(st) && !c.gripped);
   }
 
   build();

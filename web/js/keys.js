@@ -45,6 +45,7 @@ export function createKeys(ctx) {
     const mag = shift ? FINE : 1;
     for (const [i, h] of held) vel[i] += ((h.plus ? 1 : 0) - (h.minus ? 1 : 0)) * mag;
     vel[selected] += ((arrowHeld.plus ? 1 : 0) - (arrowHeld.minus ? 1 : 0)) * mag;
+    if (ctx.store?.state?.grip?.on) vel[5] = 0;   // the grip holds the gripper
     return vel.map((v) => Math.max(-1, Math.min(1, v)));
   }
 

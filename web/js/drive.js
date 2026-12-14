@@ -104,12 +104,23 @@ export default function init(ctx) {
       }, String(i + 1))))));
 
   function unit(i) { return i === 5 ? '%' : '°'; }
+  const stepTitle = (s) => `${s > 0 ? '+' : ''}${s}${unit(sel)}`;
 
   function renderSteps() {
     stepRow.replaceChildren(...STEPS.map((s) => h('button.m-btn.m-step', {
-      title: `${s > 0 ? '+' : ''}${s}${unit(sel)}`,
+      title: gripHeld ? GRIP_HELD : stepTitle(s), disabled: gripHeld,
       onclick: () => step(s),
     }, `${s > 0 ? '+' : '−'}${Math.abs(s)}${unit(sel)}`)));
+  }
+
+  // The selected joint is a gripped gripper: the server ignores its moves, so offer none.
+  const GRIP_HELD = 'The grip holds the gripper: Ungrip on its card first';
+  let gripHeld = false;
+  function setGripHeld(on) {
+    gripHeld = on;
+    stepRow.querySelectorAll('button').forEach((b, k) => { b.disabled = on; b.title = on ? GRIP_HELD : stepTitle(STEPS[k]); });
+    centreBtn.disabled = on;
+    if (on) centreBtn.title = GRIP_HELD; else centreBtn.removeAttribute('title');
   }
 
   function select(i, fromUi = true) {
@@ -144,10 +155,12 @@ export default function init(ctx) {
   function centre() { sendTarget(sel === 5 ? 50 : 0); }
 
   function updateReadout(s) {
+    const held = sel === 5 && !!s?.grip?.on;
+    if (held !== gripHeld) setGripHeld(held);
     const j = s?.joints?.[sel];
     if (!j) { fineVal.textContent = '--'; fineTgt.textContent = ''; fine.classList.remove('is-oor'); return; }
     fineVal.textContent = typeof j.pos === "number" ? `${j.pos.toFixed(1)}${unit(sel)}` : "--";
-    fineTgt.textContent = typeof j.target === 'number' ? `target ${j.target.toFixed(1)}${unit(sel)}` : '';
+    fineTgt.textContent = held ? 'gripping' : typeof j.target === 'number' ? `target ${j.target.toFixed(1)}${unit(sel)}` : '';
     fine.classList.toggle('is-oor', !!j.out_of_range);
   }
 

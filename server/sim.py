@@ -76,6 +76,8 @@ GRAVITY = {2: (-0.0859, -0.4022), 3: (-0.3356, -0.0124), 4: (-0.1168, -0.0039)}
 STALL_NM = 2.942                 # STS3215 at 12 V: load 100 %
 CURRENT_PER_LOAD = 4.2           # Present_Current units (6.5 mA) per % load: torque / 1.079 N.m/A
 LOAD_MAX = 45.0                  # %, below load_warn_pct: the sim never warns by itself
+SQUEEZE_PER_TICK = 0.5           # load % per tick a powered joint is held short of its goal by an
+                                 # obstacle (P-only loop), up to its Torque_Limit
 
 
 def _a(name):
@@ -111,6 +113,11 @@ class SimBus:
         self.temp_override: dict[int, int] = {}     # id -> deg C
         self.speed_override: dict[int, float] = {}  # id -> steps/s: a motor that can't go faster
         self.servo_model: dict[int, dict] = {}      # id -> {"sag", "stick", "kin"} (see the top)
+        # id -> homed position it can't go below (something in the gripper): a powered joint
+        # pushing on it reads a load that grows with how far its goal is past it, up to its
+        # Torque_Limit (PROTOCOL.md "Grip")
+        self.obstacle: dict[int, float] = {}
+        self._squeeze: dict[int, float] = {}
         self._model_moving: dict[int, bool] = {}
         self.offline: set[int] = set()              # ids that do not answer
         self.fail = False                           # True -> every call raises OSError
@@ -187,6 +194,8 @@ class SimBus:
         self._set(sid, "Present_Velocity", encode_sm(max(-32767, min(32767, v)), 15))
         if sid in self.load_override:
             load = self.load_override[sid]
+        elif sid in self._squeeze:
+            load = -self._squeeze[sid]
         else:
             load = self._vel[sid] / FAST_STEPS_PER_S * 40.0 + self._hold.get(sid, 0.0)
             load = max(-LOAD_MAX, min(LOAD_MAX, load))
@@ -341,6 +350,17 @@ class SimBus:
                     old = self._enc[sid]
                     self._enc[sid] = (base + amp * math.sin(2 * math.pi * el / WIGGLE_PERIOD_S)) % 4096
                     v = (self._enc[sid] - old) / dt
+            ob = self.obstacle.get(sid)
+            self._squeeze.pop(sid, None)
+            if ob is not None:
+                cur = self._present(sid)
+                if cur < ob:
+                    self._enc[sid] = (self._enc[sid] + ob - cur) % 4096
+                    v = 0.0
+                goal = self._use[sid]["goal"]
+                if torque == 1 and goal is not None and goal < ob:
+                    cap = self._get(sid, "Torque_Limit") / 10.0
+                    self._squeeze[sid] = min(cap, (ob - goal) * SQUEEZE_PER_TICK)
             self._vel[sid] = v
         self._update_hold()
         for sid in self.mem:

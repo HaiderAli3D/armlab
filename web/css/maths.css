@@ -137,6 +137,7 @@ body[data-tab="maths"].follower-absent .rail { pointer-events: auto; }
 body[data-tab="maths"].follower-absent .rail > * { opacity: .75; filter: none; }
 body[data-tab="maths"].follower-absent .jc-bar { pointer-events: none; }
 .jc-strain { margin-left: auto; font: 550 12px/1 var(--f-ui); font-variant-numeric: tabular-nums; color: var(--text-2); white-space: nowrap; }
+body[data-tab="maths"] .jc-grip { order: 1; margin-left: 0; }   /* after the strain, which pushes both right */
 :is(.jc-strain, .m-mth .m-mth-verdict)[data-level="warn"] { color: color-mix(in srgb, var(--amber) 80%, #fff); }
 :is(.jc-strain, .m-mth .m-mth-verdict)[data-level="crit"] { color: color-mix(in srgb, var(--red) 55%, #fff); font-weight: 650; }
 .jc-mth { display: flex; flex-direction: column; gap: 2px; }
@@ -360,6 +361,7 @@ body:has(#banner:not([hidden])) .m-mth-sheet { max-height: calc(100vh - var(--f-
   body[data-tab="maths"] .jc-main { gap: 8px; }
   body[data-tab="maths"] .jc-val { font-size: 15px; }
   body[data-tab="maths"] .jc-strain { font-size: 11px; }
+  body[data-tab="maths"] .jc-grip { height: 20px; padding: 0 6px; font-size: 11px; }
   body[data-tab="maths"] :is(.jc-bar, .jc-mth) { grid-column: 1 / -1; }
   body[data-tab="maths"] .rail { gap: 4px; }
   .m-mth-track { height: 9px; }

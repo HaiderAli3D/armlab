@@ -95,7 +95,7 @@ export default function init(ctx) {
       shape(-(ax[3] ?? 0)),       // elbow: right stick up = +
       dpad * 0.6,                 // wrist flex: D-pad, fixed moderate speed
       shape(ax[2] ?? 0),          // wrist roll: right stick X
-      Math.abs(trig) < DEADZONE ? 0 : trig, // gripper: RT open, LT close
+      (Math.abs(trig) < DEADZONE || ctx.store?.state?.grip?.on) ? 0 : trig, // gripper: RT open, LT close (not while gripped)
     ].map((v) => Math.round(v * 100) / 100);
   }
 

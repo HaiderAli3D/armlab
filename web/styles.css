@@ -909,6 +909,7 @@ body.follower-absent .panel[data-panel="teach"] > .absent-empty {
 }
 /* A program drives the virtual arm: the same, but the arm and its readings stay in full view. */
 body.program-drives .rail { pointer-events: none; }
+body.program-drives .rail .jc-grip[aria-pressed="true"] { pointer-events: auto; }   /* Ungrip still works */
 body.program-drives .btn-arm { border-color: var(--line-2); color: var(--muted); background: transparent; }
 body.program-drives .panel[data-panel="drive"] > :not(.program-empty),
 body.program-drives .panel[data-panel="tricks"] > :not(.program-empty),
@@ -1428,3 +1429,18 @@ body[data-cam="left"] .cam-divider { right: -11px; }
 
 .jc-lockall { width: 100%; margin-bottom: 6px; padding: 4px 8px; cursor: pointer; border-radius: 6px;
   border: 1px solid color-mix(in srgb, var(--muted) 50%, transparent); background: var(--panel); color: inherit; }
+.jc-lock:disabled { opacity: .3; cursor: not-allowed; }
+
+/* Grip / Ungrip on the gripper card: the server holds the gripper, so its bar and goal ring rest */
+.jc-grip { display: inline-flex; align-items: center; gap: 5px; align-self: center; margin-left: auto; flex: none;
+  height: 23px; padding: 0 9px; cursor: pointer; border-radius: 6px; font: 600 11.5px/1 var(--f-ui); white-space: nowrap;
+  border: 1px solid color-mix(in srgb, var(--muted) 50%, transparent); background: var(--panel); color: var(--text-2); }
+.jc-grip:hover:not(:disabled) { color: var(--text); border-color: var(--line-2); }
+.jc-grip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.jc-grip:disabled { opacity: .45; cursor: not-allowed; }
+.jc-grip[aria-pressed="true"] { color: var(--accent-hover); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+.jc-lead.on ~ .jc-grip { margin-left: 0; }   /* the leader readout already pushes the row right */
+.jcard.gripped:not(.oor) { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.jcard.gripped .jc-bar { opacity: .45; pointer-events: none; }
+.jcard.gripped .jc-tgt { color: var(--accent-hover); }
+.jc-badge.is-grip { background: var(--accent-soft); color: color-mix(in srgb, var(--accent) 45%, #fff); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent); }

@@ -293,11 +293,17 @@ export default function init(ctx) {
     renderBody(true);
   }
 
+  // The follower's gripper is gripping: the server leaves it out of the calibration.
+  function gripNote() {
+    return wizArm !== 'leader' && ctx.store.state?.grip?.on
+      ? ' The gripper is gripping, so it keeps holding and keeps its calibration.' : '';
+  }
+
   function renderBody(rebuild = false) {
     if (step === 1) {
       body.replaceChildren(h('div.m-wiz-step', {},
         h('p.m-wiz-lead', {}, 'Put the arm in the middle pose, then click Set middle'),
-        h('p.m-muted', {}, `${wizArm === 'leader' ? 'Calibrating the LEADER arm. ' : ''}The motors are limp now. Match the see-through ghost arm: upright, elbow bent, wrist straight, gripper half open.`),
+        h('p.m-muted', {}, `${wizArm === 'leader' ? 'Calibrating the LEADER arm. ' : ''}The motors are limp now. Match the see-through ghost arm: upright, elbow bent, wrist straight, gripper half open.${gripNote()}`),
         h('button.m-btn.m-btn-primary.m-btn-big', { disabled: busy, onclick: setMiddle },
           busy ? 'Working...' : 'Set middle', h('span', { html: icon('right', 20) }))));
     } else if (step === 2) {
@@ -325,7 +331,7 @@ export default function init(ctx) {
       });
       body.replaceChildren(h('div.m-wiz-step.m-wiz-sweep', {},
         h('p.m-wiz-lead', {}, `Move each ${wizArm === 'leader' ? 'leader ' : ''}joint all the way to both ends, then click Done`),
-        h('p.m-muted', {}, 'The bars grow as you go. A joint you skip keeps its old range. Wrist roll is a full turn: skip it.'),
+        h('p.m-muted', {}, `The bars grow as you go. A joint you skip keeps its old range. Wrist roll is a full turn: skip it.${gripNote()}`),
         h('div.m-sw-list', {}, ...sweepRows.map((r) => r.row)),
         doneBtn));
     }

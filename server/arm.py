@@ -80,6 +80,11 @@ GRIPPER_EEPROM_CONFIG = {      # LeRobot-style gripper protection
     "Protection_Current": 250,
     "Overload_Torque": 25,
 }
+# Grip (PROTOCOL.md "Grip"): the gripper closes on whatever is in it and keeps squeezing at a fixed
+# effort (RAM Torque_Limit, 0.1 % units) until Ungrip; nothing else moves or relaxes it meanwhile.
+GRIP_EFFORT_PCT = 20           # default of config "grip_effort_pct"
+GRIP_EFFORT_RANGE = (5, 24)    # stays under Overload_Torque (25 %): the servo never cuts out
+GRIP_CHECK_S = 1.0             # while gripped: read the gripper's torque and limit back this often
 
 # The 15-byte status block starting at Present_Position (56).
 BLOCK_ADDR, BLOCK_LEN = REG["Present_Position"][0], 15
@@ -189,6 +194,10 @@ class Arm:
         self.goal_wire: list[int | None] = [None] * N   # what Goal_Position got: + the stall assist
         self.jog_vel = [0.0] * N
         self.locked: list[float | None] = [None] * N   # raw hold goal of a locked joint
+        self.grip = False                 # the gripper is gripped (see set_grip)
+        self._grip_cmd: float | None = None   # its command, ramping to the closed end
+        self._grip_checked = 0.0
+        self._relax_silent = False        # the last relax could not confirm every motor
         self.speed_pct = float(config.get("speed_default_pct", 100))
         self.player: PlayerLike | None = None
         self.play_name: str | None = None
@@ -364,6 +373,8 @@ class Arm:
             x = float(vel[k]) if k < len(vel) and vel[k] is not None else 0.0
             v.append(0.0 if not math.isfinite(x) else max(-1.0, min(1.0, x)))
         with self._lock:
+            if self.grip:
+                v[GRIPPER] = 0.0          # the grip holds the gripper
             self.jog_vel = [0.0] * N if self.motion_block else v
             now = self.clock()
             self.last_hb = now
@@ -426,6 +437,153 @@ class Arm:
     def locked_joints(self) -> list[int]:
         return [k for k in range(N) if self.locked[k] is not None]
 
+    # ---- grip (PROTOCOL.md "Grip")
+    def grip_effort(self) -> int:
+        """Config "grip_effort_pct" (% of the motor's full torque), kept in GRIP_EFFORT_RANGE."""
+        try:
+            pct = float(self.cfg.get("grip_effort_pct", GRIP_EFFORT_PCT))
+        except (TypeError, ValueError):
+            pct = GRIP_EFFORT_PCT
+        if not math.isfinite(pct):
+            pct = GRIP_EFFORT_PCT
+        lo, hi = GRIP_EFFORT_RANGE
+        return int(round(min(hi, max(lo, pct))))
+
+    def set_grip(self, on: bool) -> bool:
+        """Grip: close the gripper and keep squeezing at grip_effort() until Ungrip. Ungrip: hold
+        where the jaws are now at normal strength (on a relaxed arm the gripper relaxes too)."""
+        return self._submit(lambda: self._do_grip(bool(on)), keep=not on)
+
+    def forget_grip(self) -> None:
+        """A program let go of a gripped virtual arm's gripper itself (app.py): no motor is touched."""
+        with self._lock:
+            self.grip, self._grip_cmd = False, None
+
+    def _do_grip(self, on: bool) -> bool:
+        k, sid = GRIPPER, self.ids[GRIPPER]
+        if on:
+            if self.grip:
+                return True
+            if self.state == "ABSENT":
+                raise ArmError(self.absent_why)
+            if self.state in SETUP_STATES:
+                raise ArmError(NUMBER_FIRST)
+            if self.state in ("FAULT", "DISCONNECTED", "CALIBRATING"):
+                raise ArmError(f"Can't grip while {self.state.lower()}")
+            self._check_block()
+            if self.torque[k] != 1 and self.arm_block:
+                raise ArmError(self.arm_block)
+            r = self.raw[k]
+            if r is None:
+                raise ArmError(f"No position for the {self.names[k]}")
+            lim = self.grip_effort() * 10
+            for _ in range(2):            # a lost ack doesn't mean the write failed: read it back
+                self._w(sid, "Torque_Limit", lim)
+                if self._r(sid, "Torque_Limit") == lim:
+                    break
+            else:
+                self._w(sid, "Torque_Limit", GRIPPER_EEPROM_CONFIG["Max_Torque_Limit"])
+                raise ArmError(f"The {self.names[k]} did not take the grip strength")
+            # where it is, within the grip's range (no jump open first)
+            start = self.cmd[k] if self.torque[k] == 1 else float(
+                min(max(r, self.lim[k][0]), self.soft_range(k)[1]))
+            if self.torque[k] != 1:
+                # a relaxed arm: only the gripper is powered, where it is (invariant 2)
+                self._easing[k] = False
+                self._send_one(k, int(round(start)))
+                self.maybe_powered = True
+                if (self._w(sid, "Torque_Enable", 1) or self._w(sid, "Torque_Enable", 1)
+                        or self._r(sid, "Torque_Enable") == 1):
+                    self.torque[k] = 1
+                else:
+                    self._relax_one(k)
+                    self._w(sid, "Torque_Limit", GRIPPER_EEPROM_CONFIG["Max_Torque_Limit"])
+                    raise ArmError(f"The {self.names[k]} did not accept torque-on")
+            self._easing[k] = False
+            self.goal[k] = self.goal_dps[k] = None
+            self.grip, self._grip_cmd = True, float(start)
+            self._grip_checked = self.clock()
+            self._emit("grip", f"Gripping at {self.grip_effort()} %", {"on": True})
+            return True
+        if not self.grip:
+            return False
+        if self.state in ("FAULT", "DISCONNECTED") + SETUP_STATES:
+            raise ArmError("Reconnect the arm first")
+        r = self.raw[k]
+        if r is None:                     # invariant 8: never hold at an unknown position
+            raise ArmError(f"No position for the {self.names[k]}")
+        self.grip = False                 # (the normal soft range from here on)
+        try:
+            here = self.clamp_raw(k, r)
+            if self.torque[k] == 1:
+                self._send_one(k, int(round(here)))  # stop squeezing BEFORE the normal limit
+            self._w(sid, "Torque_Limit", GRIPPER_EEPROM_CONFIG["Max_Torque_Limit"])
+        except BaseException:
+            self.grip = True              # nothing changed on the motor: still gripped
+            raise
+        self._grip_cmd = None
+        self.cmd[k] = here
+        self.goal[k] = self.goal_dps[k] = None
+        if self.locked[k] is not None:
+            self.locked[k] = here
+        if not self.torque_on and self.torque[k] == 1:
+            ok = self._relax_one(k)                  # the rest of the arm is limp: so is it now
+            self.maybe_powered = self._relax_silent or not ok
+        self._emit("grip", "Let go", {"on": False})
+        return False
+
+    def _end_grip(self, why: str) -> None:
+        """The grip ended without Ungrip (the gripper lost power, the board went): no write."""
+        if not self.grip:
+            return
+        self.grip, self._grip_cmd = False, None
+        self._alert(why)
+        self._emit("grip", why, {"on": False, "lost": True})
+
+    def _grip_step(self, dt: float) -> None:
+        """The gripped gripper's command ramps to the closed end at the gripper's speed; the object
+        stops the jaws and the 20 % limit sets how hard they squeeze."""
+        tgt = float(self.lim[GRIPPER][0])
+        cur = self._grip_cmd if self._grip_cmd is not None else tgt
+        step = self.max_rate(GRIPPER) * max(0.1, self.speed_pct / 100.0) * dt
+        self._grip_cmd = tgt if abs(tgt - cur) <= step else cur + math.copysign(step, tgt - cur)
+        self.cmd[GRIPPER] = self._grip_cmd
+        self.goal[GRIPPER] = self.goal_dps[GRIPPER] = None
+
+    def _grip_watch(self, now: float) -> None:
+        """While gripped, about once a second: the gripper still has torque (else the servo cut
+        out: overheating, overload, power) and still has the grip's limit."""
+        if not self.grip or now - self._grip_checked < GRIP_CHECK_S:
+            return
+        self._grip_checked = now
+        sid = self.ids[GRIPPER]
+        te = self._r(sid, "Torque_Enable")
+        if te is not None and te != 1:
+            self.torque[GRIPPER] = te
+            self._w(sid, "Torque_Limit", GRIPPER_EEPROM_CONFIG["Max_Torque_Limit"])   # (it is off)
+            self._end_grip(f"Grip lost: the {self.names[GRIPPER]} switched itself off")
+            return
+        lim = self.grip_effort() * 10
+        tl = self._r(sid, "Torque_Limit")
+        if tl is not None and tl != lim:
+            self._w(sid, "Torque_Limit", lim)
+
+    def _send_one(self, k: int, goal: int) -> None:
+        """Acceleration, goal and speed of one motor (the gripped gripper of a limp arm)."""
+        self.bus.sync_write(MOTION_ADDR, MOTION_LEN, {
+            self.ids[k]: self._accel() | encode_sm(goal, 15) << 8 | encode_sm(NORMAL_GOAL_SPEED, 15) << 40})
+        self.goal_sent[k] = self.goal_wire[k] = goal
+
+    def _relax_one(self, k: int) -> bool:
+        """Damping (2) for one motor, else torque off. False: it may still be on."""
+        sid = self.ids[k]
+        self._w(sid, "Torque_Enable", 2)
+        if self._r(sid, "Torque_Enable") == 2:
+            self.torque[k] = 2
+            return True
+        self.torque[k] = 0
+        return bool(self._w(sid, "Torque_Enable", 0) or self._r(sid, "Torque_Enable") in (0, 2))
+
     def freeze(self) -> None:
         try:
             self._submit(lambda: self._do_freeze("Frozen"), keep=True)
@@ -439,6 +597,9 @@ class Arm:
         """Relax and read it back from all six motors. ArmError names every joint that did not
         confirm it (no answer counts as still powered)."""
         def go():
+            if self.grip and self.raw[GRIPPER] is not None:
+                self._do_grip(False)             # everything: the grip lets go too
+            self.grip, self._grip_cmd = False, None
             self._do_relax()
             self.maybe_powered = True            # until every motor has said otherwise
             bad = []
@@ -586,6 +747,11 @@ class Arm:
         was_hand = self._hand is not None
         if self.torque_on:
             goals = self.goal_sent
+            if self.grip and self.raw[GRIPPER] is not None:
+                # where the jaws are, not the grip's goal: replayed without the grip's 20 % limit,
+                # that goal would squeeze at full strength
+                goals = list(goals)
+                goals[GRIPPER] = int(round(self.clamp_raw(GRIPPER, self.raw[GRIPPER])))
             self._hand = None
         elif all(v is not None for v in self.raw):     # limp: where arming would hold it
             goals = [int(round(self.clamp_raw(k, v))) for k, v in enumerate(self._follow_hand())]
@@ -623,10 +789,14 @@ class Arm:
                 self._hand[k] = float(v)
         return list(self._hand)
 
-    def switch_bus(self, bus, powered: bool = False) -> None:
+    def switch_bus(self, bus, powered: bool = False, keep_grip: bool = False) -> None:
         """swap_arms: let go of the current board (relax) and connect to another one.
-        ``powered``: that board was last seen holding (until its motors say otherwise)."""
+        ``powered``: that board was last seen holding (until its motors say otherwise).
+        ``keep_grip``: the same board comes back (a program had the virtual arm): a grip that
+        is still on there goes on."""
         def go():
+            if not keep_grip:
+                self._end_grip("Grip ended: another board")
             if self.state == "TELEOP":
                 self._end_teleop("stop")
             if self.torque_on or self.state == "TEACH":
@@ -644,19 +814,34 @@ class Arm:
             self._do_connect()
         self._submit(go, timeout=10.0, keep=True)
 
-    def attach(self, bus, powered: bool = False) -> None:
+    def attach(self, bus, powered: bool = False, keep_grip: bool = False) -> None:
         """A follower board was plugged in: adopt this (freshly made) bus and connect."""
-        self.switch_bus(bus, powered)
+        self.switch_bus(bus, powered, keep_grip)
 
-    def detach(self, relax: bool = False, only_if_limp: bool = False) -> None:
+    def detach(self, relax: bool = False, only_if_limp: bool = False,
+               keep_grip: bool = False) -> None:
         """The follower board left (or was given another role): end teleop / tricks / teach,
         close the bus (relax first only when ``relax`` and the board is still there), state
         ABSENT. Never raises for a dead port. ``only_if_limp``: ArmError, and nothing is changed,
         while the motors are on (checked here, where nothing can arm it in between)."""
         def go():
             from .ports import AbsentBus
+            if only_if_limp and self.grip:
+                raise ArmError("Ungrip first")
             if only_if_limp and self.torque_on:
                 raise ArmError("Relax the follower first (support it by hand)")
+            if not keep_grip:
+                self._end_grip("Grip ended: the follower left")
+            hold = getattr(self.bus, "hold", None)
+            if keep_grip and hold is not None:
+                # a program takes the virtual arm: the gripper goes on gripping (fully closed
+                # goal now, the loop stops) and the program can't touch it (ProgramBus.hold)
+                if self.grip and self.torque[GRIPPER] == 1:
+                    self._grip_cmd = float(self.lim[GRIPPER][0])
+                    self._send_one(GRIPPER, int(self._grip_cmd))
+                hold(self.ids[GRIPPER] if self.grip else None)
+            elif keep_grip:
+                self._end_grip("Grip ended: the follower left")
             self._end_teleop("unplugged")
             if relax and (self.torque_on or self.state == "TEACH"):
                 try:
@@ -740,6 +925,10 @@ class Arm:
                 raise ArmError("Finish or cancel calibration first")
             if self.state == "ABSENT":
                 raise ArmError(self.absent_why)
+            if self.grip and self.state in ("FAULT", "DISCONNECTED") + SETUP_STATES:
+                self._end_grip("Grip ended: motor setup")   # out of reach: no Ungrip possible
+            elif self.grip:
+                raise ArmError("Ungrip first: motor setup switches every motor off")
             self._end_teleop("setup")
             self._cancel_motion()
             self.rearm_preview = None
@@ -825,6 +1014,8 @@ class Arm:
     def soft_range(self, k: int) -> tuple[int, int]:
         mn, mx = self.lim[k]
         m = self.margin * (mx - mn)
+        if k == GRIPPER and self.grip:   # the grip closes to the calibrated closed end (20 % cap)
+            return int(mn), int(mx - m)
         return int(mn + m), int(mx - m)
 
     def range_ok(self, k: int, raw: float) -> bool:
@@ -872,7 +1063,7 @@ class Arm:
         r = self.raw[GRIPPER]
         mn, mx = self.lim[GRIPPER]
         on = bool(self.cfg.get("gripper_sync", True))
-        if r is None or not on or dt <= 0 or mx <= mn:
+        if r is None or not on or dt <= 0 or mx <= mn or self.grip:   # a grip never waits
             self._grip_prev, self._grip_wait = None, 0.0
         else:
             span = float(mx - mn)
@@ -906,6 +1097,7 @@ class Arm:
         on, cap = self._assist_cfg()
         return {"eeprom": dict(EEPROM_CONFIG), "gripper": dict(GRIPPER_EEPROM_CONFIG),
                 "accel": self._accel(), "rearm_accel": REARM_ACCEL,
+                "grip_effort_pct": self.grip_effort(),
                 "assist": {"on": on, "max_deg": round(cap / STEPS_PER_DEG, 2),
                            "rate_dps": round(GROW_TPS / STEPS_PER_DEG, 1)}}
 
@@ -1025,11 +1217,16 @@ class Arm:
     def _apply_config(self) -> None:
         """PID / return delay / gripper protection (EEPROM, only written when different, with
         torque off and Lock=0 ... Lock=1)."""
+        pending = False
         for k, sid in enumerate(self.ids):
             want = dict(EEPROM_CONFIG)
             if k == GRIPPER:
                 want.update(GRIPPER_EEPROM_CONFIG)
             diff = {n: v for n, v in want.items() if self._r(sid, n) != v}
+            if k == GRIPPER and self.grip:
+                # gripping: its torque and limit stay as they are (the EEPROM waits for Ungrip)
+                pending = pending or bool(diff)
+                continue
             if diff:
                 self._w(sid, "Torque_Enable", 0)
                 self.torque[k] = 0
@@ -1039,7 +1236,7 @@ class Arm:
                 self._w(sid, "Lock", 1)
             if k == GRIPPER:   # RAM copy of the torque cap only reloads at power-up
                 self._w(sid, "Torque_Limit", GRIPPER_EEPROM_CONFIG["Max_Torque_Limit"])
-        self._config_pending = False
+        self._config_pending = pending
 
     def _read_state(self) -> None:
         data = self.bus.sync_read_bytes(self.ids, BLOCK_ADDR, BLOCK_LEN) or {}
@@ -1110,12 +1307,27 @@ class Arm:
         torques = [self._r(sid, "Torque_Enable") for sid in self.ids]
         self.torque = [t or 0 for t in torques]
         self.maybe_powered = any(t not in (0, 2) for t in torques)
-        if any(t == 1 for t in torques):
+        if self.grip and torques[GRIPPER] is None:
+            # unknown: it may still be squeezing at the grip's limit. Try again later.
+            raise OSError(f"no torque reading from the {self.names[GRIPPER]}")
+        if self.grip and torques[GRIPPER] != 1:
+            # a reconnect within this session: the gripper lost power. Never close it again.
+            self._end_grip(f"Grip lost: the {self.names[GRIPPER]} lost power")
+        gs = self.ids[GRIPPER]
+        if any(t == 1 for k, t in enumerate(torques) if not (k == GRIPPER and self.grip)):
             # Torque was already on (app restarted while holding): do NOT drop the arm.
             # Hold in place safely (re-arm style) and defer the EEPROM config to the next arm().
             self._config_pending = True
             self._raise_accel_cap()
             self._hold_here_slowly()
+            # HOLDING means every motor holds: one found limp (only the gripper was on, after a
+            # restart while gripping) is powered where it is, its goal written just above.
+            for k, sid in enumerate(self.ids):
+                if self.torque[k] != 1 and (self._w(sid, "Torque_Enable", 1)
+                                            or self._r(sid, "Torque_Enable") == 1):
+                    self.torque[k] = 1
+            if not self.grip:   # a restart ends a grip: it holds there at normal strength now
+                self._w(gs, "Torque_Limit", GRIPPER_EEPROM_CONFIG["Max_Torque_Limit"])
             self.state = "HOLDING"
             self._emit("armed", "Arm was already powered: holding position", {})
         else:
@@ -1124,6 +1336,12 @@ class Arm:
         self.cmd = [float(r) for r in self.raw]
         if self.state == "HOLDING":
             self.cmd = [self.clamp_raw(k, r) for k, r in enumerate(self.raw)]
+        if self.grip:                       # still gripping (a cable glitch, a program's turn)
+            if self._grip_cmd is None:
+                self._grip_cmd = self.clamp_raw(GRIPPER, self.raw[GRIPPER])
+            self.cmd[GRIPPER] = self._grip_cmd
+            self._w(gs, "Torque_Limit", self.grip_effort() * 10)
+            self._grip_checked = self.clock()
 
     def _close_quietly(self) -> None:
         try:
@@ -1178,6 +1396,7 @@ class Arm:
             self.raw = [None] * N
         self.torque = [0] * N
         self.setup_summary = scan
+        self._end_grip("Grip ended: the motors need numbering")
         self.state = "NEEDS_SETUP"
         self._emit("fault", "Arm motors need numbering (Motors tab)", {"setup": True, "error": None})
 
@@ -1196,6 +1415,9 @@ class Arm:
         goals = [int(round(self.clamp_raw(k, self.raw[k]))) for k in range(N)]
         self._assist_reset()
         self._easing = [True] * N
+        if self.grip and self._grip_cmd is not None:   # it is on already: it keeps squeezing
+            goals[GRIPPER] = int(round(self._grip_cmd))
+            self._easing[GRIPPER] = False
         self._easing_since = self.clock()
         self._send_goals(goals)
         return goals
@@ -1264,6 +1486,11 @@ class Arm:
         self._emit("teleop", "Leader released", {"active": False, "reason": reason})
 
     def _do_set_target(self, pose, dps: float | None = None) -> None:
+        if self.grip and len(pose) > GRIPPER and pose[GRIPPER] is not None:
+            pose = list(pose)
+            pose[GRIPPER] = None          # the grip holds the gripper
+            if all(p is None for p in pose):
+                return                    # nothing else to move: no side effects either
         self._check_block()
         self._end_teleop("move")
         self._require_torque("move")
@@ -1297,6 +1524,8 @@ class Arm:
         if self.torque_on and self.state not in ("FAULT", "DISCONNECTED"):
             self.cmd = [self.clamp_raw(k, self.raw[k] if self.raw[k] is not None else self.cmd[k])
                         for k in range(N)]
+            if self.grip and self._grip_cmd is not None:
+                self.cmd[GRIPPER] = self._grip_cmd     # a stop never loosens the grip
             self._write_goals()
             self.state = "HOLDING"
         if reason and reason != "Frozen":
@@ -1328,6 +1557,8 @@ class Arm:
         damping = True
         self.maybe_powered, silent = True, False
         for k, sid in enumerate(self.ids):
+            if k == GRIPPER and self.grip:
+                continue                  # the grip holds on (PROTOCOL.md "Grip")
             self._w(sid, "Torque_Enable", 2)
             if self._r(sid, "Torque_Enable") == 2:
                 self.torque[k] = 2
@@ -1337,7 +1568,8 @@ class Arm:
                         or self._r(sid, "Torque_Enable") in (0, 2)):
                     silent = True            # this motor may still be on
                 self.torque[k] = 0
-        self.maybe_powered = silent
+        self._relax_silent = silent
+        self.maybe_powered = silent or self.grip
         self.alerts = []   # deliberate relax/teach/calibrate: old auto-freeze reasons are stale
         self.state = state
         self._emit("relax", "Relaxed (damping)" if damping else "Relaxed", {"damping": damping})
@@ -1368,6 +1600,8 @@ class Arm:
         if self._config_pending:
             self._apply_config()
         goals = self._hold_here_slowly()        # Goal_Position BEFORE torque (invariant 2)
+        if not self.grip:   # a grip that ended by itself (or a lost Ungrip write) left 20 %
+            self._w(self.ids[GRIPPER], "Torque_Limit", GRIPPER_EEPROM_CONFIG["Max_Torque_Limit"])
         failed = []
         self.maybe_powered = True
         for k, sid in enumerate(self.ids):
@@ -1480,6 +1714,11 @@ class Arm:
                 if self.torque_on:
                     self._assist_step(now, dt)
                     self._write_goals()
+                elif self.grip and self.torque[GRIPPER] == 1:
+                    # relaxed / teaching / calibrating: only the gripped gripper gets a goal
+                    self._grip_step(dt)
+                    self._send_one(GRIPPER, int(round(self.clamp_raw(GRIPPER, self.cmd[GRIPPER]))))
+                self._grip_watch(now)
             except OSError as e:
                 self._fault(e)
         self._rec_step(now)
@@ -1516,7 +1755,7 @@ class Arm:
         lcrit = float(self.cfg.get("load_crit_pct", 75))
         lsecs = float(self.cfg.get("load_crit_secs", 1.5))
         for k in range(N):
-            if abs(self.load[k]) >= lcrit:
+            if abs(self.load[k]) >= lcrit and not (k == GRIPPER and self.grip):
                 if self._load_since[k] is None:
                     self._load_since[k] = now
                 elif now - self._load_since[k] >= lsecs:
@@ -1553,7 +1792,8 @@ class Arm:
     def _integrate(self, dt: float) -> None:
         if not self.torque_on:
             # relaxed: the target follows the arm so arming / teaching never jumps
-            self.cmd = [float(r) if r is not None else c for r, c in zip(self.raw, self.cmd)]
+            self.cmd = [c if (k == GRIPPER and self.grip) else float(r) if r is not None else c
+                        for k, (r, c) in enumerate(zip(self.raw, self.cmd))]
             self.locked = [None if l is None else c for l, c in zip(self.locked, self.cmd)]
             return
         with self._lock:
@@ -1625,6 +1865,8 @@ class Arm:
                 self.cmd[k] = self.locked[k]
                 self.goal[k] = None
                 self.goal_dps[k] = None
+        if self.grip:                         # the grip outranks everything, a lock too
+            self._grip_step(dt)
         # invariant 3: every goal is clamped to the soft range
         self.cmd = [self.clamp_raw(k, c) for k, c in enumerate(self.cmd)]
 
@@ -1663,6 +1905,7 @@ class Arm:
                         rate = rearm * STEPS_PER_DEG
                     self._toward(k, target[k], rate, dt)
                 if all(self._easing[k]         # (a blocked joint does not slow the others down)
+                       or self.locked[k] is not None or (k == GRIPPER and self.grip)  # held
                        or abs(self.to_user(k, self.cmd[k]) - self.to_user(k, target[k])) <= tol
                        for k in range(N)):
                     self.tele_phase = "follow"
@@ -1737,7 +1980,7 @@ class Arm:
         if not self.torque_on:
             return
         for k, r in enumerate(self.raw):
-            if (not self._easing[k] or r is None
+            if (not self._easing[k] or r is None or (k == GRIPPER and self.grip)
                     or abs(r - self.clamp_raw(k, r)) > REARM_SETTLE_TICKS):
                 continue
             self._easing[k] = False
@@ -1764,7 +2007,7 @@ class Arm:
             r = self.raw[k]
             oor = r is not None and not self.range_ok(k, r)
             warn = ("comm" if self._miss[k] >= SERVO_STALE_CYCLES else
-                    "load" if abs(self.load[k]) >= lwarn else
+                    "load" if abs(self.load[k]) >= lwarn and not (k == GRIPPER and self.grip) else
                     "range" if oor else None)
             tgt = self.cmd[k] if self.torque_on else r
             if self._easing[k] and self.goal[k] is not None:
@@ -1794,7 +2037,9 @@ class Arm:
             "type": "state",
             "t": round(self.clock() - self._t0, 3),
             "state": self.state,
-            "torque": any(t == 1 for t in self.torque),
+            # (a gripped gripper is not "the arm holding": it stays on while the arm is relaxed)
+            "torque": any(t == 1 for k, t in enumerate(self.torque) if not (k == GRIPPER and self.grip)),
+            "grip": {"on": self.grip, "effort_pct": self.grip_effort()},
             "damping": self.state in ("RELAXED", "TEACH", "CALIBRATING") and any(t == 2 for t in self.torque),
             "speed_pct": self.speed_pct,
             "port": getattr(self.bus, "port", None),

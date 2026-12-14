@@ -20,6 +20,7 @@
 //   onDrag(fn) -> off()                        fn({pose, final}) while a joint of the selected arm or
 //                                              the IK handle (sphere at the tip) is dragged in 3D
 //   cancelDrag(), setLimits([[lo,hi]x6]), setIkHandle(bool)
+//   setGripped(bool)                           gripper gripping: accent tint on the moving jaw, no jaw drag
 //   Hooks for the Maths tab (maths.js, twin-maths.js):
 //   pose, limits                               what the live robot shows / may reach, user units
 //   addOverlay(ov) -> off()                    ov = {group, update(pose6, view), dispose()}, drawn on
@@ -51,6 +52,7 @@ const LINK_JOINT = {
 };
 const GRIP_LOWER = -0.174533;
 const GRIP_UPPER = 1.74533;
+const GRIP_GLOW = '#2f74e0';   // --accent: the gripped jaw's tint
 const TRAIL_SECS = 3;
 const TRAIL_MAX = 240;
 const IDLE_ORBIT_MS = 20000;
@@ -295,6 +297,16 @@ export function createTwin(container, config) {
     return robot;
   }
 
+  // Gripped: the live arm's moving jaw glows faintly in the accent colour. Only the emissive of
+  // its own printed material changes, so dimApply / hlApply (which swap materials) keep it.
+  let jawMat = null;
+  let gripOn = false;
+  function paintGrip() {
+    if (!jawMat) return;
+    jawMat.emissive.set(gripOn ? GRIP_GLOW : '#000000');
+    jawMat.emissiveIntensity = gripOn ? 0.35 : 1;
+  }
+
   // Paint each link's meshes (not descending into child links, which are painted separately).
   // `look` (optional) = { color(c) -> c, roughness, servo, made: [] } paints a variant with its
   // own materials (collected in `made`); the default is the main robot's look.
@@ -310,6 +322,7 @@ export function createTwin(container, config) {
         roughness: look?.roughness ?? 0.62, metalness: 0.0,
       });
       look?.made.push(printed);
+      if (!look && ji === 5) { jawMat = printed; paintGrip(); }
       const walk = (obj) => {
         for (const child of obj.children) {
           if (child.isURDFJoint) continue;
@@ -983,6 +996,7 @@ export function createTwin(container, config) {
     for (let o = hit?.object; o && o !== live; o = o.parent) {
       if (o.isURDFLink && o.name in LINK_JOINT) {
         const ji = LINK_JOINT[o.name];
+        if (ji === 5 && gripOn) return null;   // the grip holds the jaw
         return ji >= 0 ? { kind: 'joint', ji, point: hit.point } : null;
       }
     }
@@ -1301,6 +1315,13 @@ export function createTwin(container, config) {
   return {
     ready,
     setLocked(flags) { lockedJ = Array.isArray(flags) ? flags.map(Boolean) : []; },
+    /** The gripper is gripping: tint the moving jaw and do not drag it. */
+    setGripped(on) {
+      on = !!on;
+      if (on === gripOn) return;
+      gripOn = on;
+      paintGrip();
+    },
     setPose(pose, which = 'live') {
       if (!pose) return;
       const dst = which === 'ghost' ? ghostPose : livePose;
@@ -1465,7 +1486,7 @@ export function createNullTwin() {
   const pose = DEFAULT_POSE.slice();
   return {
     ready: Promise.resolve(false),
-    setLocked: noop,
+    setLocked: noop, setGripped: noop,
     setPose(p, which = 'live') { if (p && which === 'live') p.forEach((v, i) => { if (v != null) pose[i] = Number(v); }); },
     get pose() { return pose.slice(); },
     limits: null, addOverlay: () => null, setServoGlow: noop,
