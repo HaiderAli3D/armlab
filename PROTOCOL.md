@@ -628,3 +628,10 @@ A row is `[seconds, 5 joint degrees, grip %]` (2..15000 rows, time rising from 0
 - Gripper: `max_gripper_speed_pps` is 100 (% of the gripper's travel per second), measured on a real SO-101 gripper (~107 %/s; a second arm's gripper measured only ~51 %/s with a 0.35 s start delay, same register settings). **Gripper sync** (`Arm._grip_sync`, config `gripper_sync`, default true): while a trick plays, its clock runs slower whenever the gripper is more than `GRIP_SYNC_LAG_PCT` (4 %) behind its commanded position and still travelling or not yet started, down to `GRIP_SYNC_MIN` (0.12 x real time) at 16 % behind; the rate is smoothed over ~80 ms. A gripper that does not move for `GRIP_SYNC_STALL_S` (0.6 s) is not waited for (it is holding something or blocked). So every gripper move completes on every arm, a slow gripper simply makes the trick take longer. `Arm.play_rate` is the current clock rate.
 - Built-in tricks: rhythmic gripper beats (clap, chomp, dance...) swing at most ~35 % so their rhythm survives on a real gripper; grabs and reveals (pick & place, inspect, weightlifter, cobra, peekaboo, ta-da) keep full-size gripper moves and simply get the time they need.
 
+
+## Motor lock
+
+`{"cmd":"lock","joint":k,"on":true|false}` locks joint k (0-5) at its current command. While
+locked, every motion source (jog, set_target, tricks, recordings, teleop, programs) leaves that
+joint where it was locked; its command is still clamped to the soft range. While relaxed the lock
+follows the arm, so arming never jumps. Each joint in the state frame has `"locked": bool`.
