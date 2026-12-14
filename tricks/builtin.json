@@ -1,11 +1,11 @@
 [
-  {"id": "home", "name": "Home", "icon": "home", "desc": "Every joint to the middle of its range", "builtin": true, "keyframes": [
+  {"id": "home", "name": "Home", "icon": "home", "desc": "Every joint to the middle of its range", "builtin": true, "pose": true, "keyframes": [
     {"pose": [0, 0, 0, 0, 0], "grip": 30, "t": 1.2}
   ]},
-  {"id": "ready", "name": "Ready", "icon": "ready", "desc": "Ready pose, safe above the table", "builtin": true, "keyframes": [
+  {"id": "ready", "name": "Ready", "icon": "ready", "desc": "Ready pose, safe above the table", "builtin": true, "pose": true, "keyframes": [
     {"pose": [0, -15, 15, 0, 0], "grip": 30, "t": 0.9}
   ]},
-  {"id": "rest", "name": "Rest", "icon": "rest", "desc": "Fold up to the resting pose", "builtin": true, "keyframes": [
+  {"id": "rest", "name": "Rest", "icon": "rest", "desc": "Fold up to the resting pose", "builtin": true, "pose": true, "keyframes": [
     {"pose": [4, -70, 88, 36, 0], "grip": 5, "t": 1.5}
   ]},
   {"id": "wave", "name": "Wave hello", "icon": "wave", "desc": "Raises the gripper and waves side to side", "builtin": true, "keyframes": [

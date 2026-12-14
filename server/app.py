@@ -95,7 +95,7 @@ SHARED_CMDS = {"set_board_role", "sim_usb", "save_trick", "delete_trick", "renam
                "recheck_arms", "idle_auto"}
 # Handled beside the others of their socket: they can take long (a watcher pass, a leader without
 # power, a slow disk), and FREEZE comes on that same socket and must never wait.
-SLOW_CMDS = {"virtual_arm", "program_disconnect", "save_trick", "delete_trick", "rename_trick"}
+SLOW_CMDS = {"virtual_arm", "program_disconnect", "save_trick", "save_pose", "delete_trick", "rename_trick"}
 # still accepted while ArmLab is closing (a jog only when it stops one)
 CLOSING_CMDS = {"freeze", "stop", "teleop_stop", "rec_stop"}
 CLOSING = "ArmLab is closing"
@@ -2939,6 +2939,28 @@ class ArmLab:
             t = await self._call(tr.save_trick, TRICKS_DIR, msg.get("trick") or {}, USER_TRICKS_DIR)
             t = self._library_add(t)
         self.event("saved", f"Saved trick '{t['name']}'", {"trick": t, "tricks": self.tricks})
+        return {"trick": t, "tricks": self.tricks}
+
+    async def cmd_save_pose(self, msg):
+        """Save where the arm is now as a pose (one keyframe): going there later holds it."""
+        st = self.arm.snapshot()
+        if st.get("state") in ("ABSENT", None):
+            raise ArmError("No arm connected")
+        if st.get("rec"):
+            raise ArmError("Stop the recording first")
+        pose = self.arm.pose()
+        if len(pose) < 6 or any(v is None for v in pose[:6]):
+            raise ArmError("No arm connected: no position to save")
+        pair = _CUR_PAIR.get()
+        async with self._lib_lock:
+            n = 1
+            while tr.find_trick(self.tricks, f"pose_{n}"):
+                n += 1
+            t = tr.pose_trick(pose[:5], pose[5], tr.next_pose_name(self.tricks), f"pose_{n}")
+            t = await self._call(tr.save_trick, TRICKS_DIR, t, USER_TRICKS_DIR)
+            t = self._library_add(t)
+        self.event("saved", f"Saved '{t['name']}'",
+                   {"trick": t, "tricks": self.tricks, "pose": True, "pair": pair})
         return {"trick": t, "tricks": self.tricks}
 
     async def cmd_rename_trick(self, msg):
