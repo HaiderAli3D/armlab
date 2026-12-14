@@ -860,11 +860,13 @@ export function createTwin(container, config) {
   const toWorld = ([x, y, z]) => new THREE.Vector3(x + mainGroup.position.x, z, -y);
   /** Damped least squares on joints 0-3 (user degrees) toward a world target. `trace` (an array)
    *  collects { err (m), p (tip, base frame), q (4 angles) } at the start and after every step. */
+  let lockedJ = [];          // joints locked on the arm (state frame "locked")
+  const livePose = [];
   function solveIK(target, seed, params = ikParams, trace = null) {
     if (!solver || !solverTip) return null;
     solverGroup.position.copy(mainGroup.position);
     const base = seed.slice();
-    const q = seed.slice(0, 4).map((v, i) => clampJ(i, v));
+    const q = seed.slice(0, 4).map((v, i) => (lockedJ[i] ? livePose[i] ?? v : clampJ(i, v)));
     const D = 0.06;          // finite-difference step, degrees
     const LAMBDA2 = params.lambda * params.lambda;
     const TOL = params.tolMm / 1000;
@@ -881,6 +883,7 @@ export function createTwin(container, config) {
       const J = [];
       for (let k = 0; k < 4; k++) {
         const qq = q.slice(); qq[k] += D;
+        if (lockedJ[k]) { J.push(new THREE.Vector3()); continue; }   // locked: solve without it
         J.push(solverTipAt(qq, base).sub(p).divideScalar(D * toRad));
       }
       // A = J J^T + lambda^2 I (3x3)
@@ -897,7 +900,7 @@ export function createTwin(container, config) {
       const dq = J.map((c) => c.dot(y) / toRad);   // degrees
       for (const d of dq) maxStep = Math.max(maxStep, Math.abs(d));
       const s = maxStep > MAX_STEP ? MAX_STEP / maxStep : 1;
-      for (let k = 0; k < 4; k++) q[k] = clampJ(k, q[k] + dq[k] * s);
+      for (let k = 0; k < 4; k++) if (!lockedJ[k]) q[k] = clampJ(k, q[k] + dq[k] * s);
       if (trace && it === params.maxIter - 1) {      // out of steps: where the last one ended
         const end = solverTipAt(q, base);
         trace.push({ err: target.distanceTo(end), p: toBase(end), q: q.slice() });
@@ -1225,7 +1228,9 @@ export function createTwin(container, config) {
 
   return {
     ready,
+    setLocked(flags) { lockedJ = Array.isArray(flags) ? flags.map(Boolean) : []; },
     setPose(pose, which = 'live') {
+      if (which === 'live' && Array.isArray(pose)) pose.forEach((v, i) => { livePose[i] = v; });
       if (!pose) return;
       const dst = which === 'ghost' ? ghostPose : livePose;
       for (let i = 0; i < 6; i++) if (pose[i] != null && !Number.isNaN(pose[i])) dst[i] = Number(pose[i]);
@@ -1378,6 +1383,7 @@ export function createNullTwin() {
   const pose = DEFAULT_POSE.slice();
   return {
     ready: Promise.resolve(false),
+    setLocked: noop,
     setPose(p, which = 'live') { if (p && which === 'live') p.forEach((v, i) => { if (v != null) pose[i] = Number(v); }); },
     get pose() { return pose.slice(); },
     limits: null, addOverlay: () => null, setServoGlow: noop,

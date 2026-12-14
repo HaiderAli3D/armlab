@@ -631,7 +631,9 @@ A row is `[seconds, 5 joint degrees, grip %]` (2..15000 rows, time rising from 0
 
 ## Motor lock
 
-`{"cmd":"lock","joint":k,"on":true|false}` locks joint k (0-5) at its current command. While
+`{"cmd":"lock","joint":k,"on":true|false}` locks joint k (0-5, or `"all"` for every joint) at its current command. While
 locked, every motion source (jog, set_target, tricks, recordings, teleop, programs) leaves that
 joint where it was locked; its command is still clamped to the soft range. While relaxed the lock
 follows the arm, so arming never jumps. Each joint in the state frame has `"locked": bool`.
+`ik_target` (and the 3D view's IK handle) solve with locked joints left out: they stay where they
+are locked and only the free joints are used to reach the target. A locked wrist_roll ignores "roll".

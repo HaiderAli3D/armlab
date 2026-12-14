@@ -39,10 +39,19 @@ export default function init(ctx) {
   const rail = ctx.ui.mount.rail || document.getElementById('rail');
   const cards = [];
   let lastState = null;
+  let lockAll = null;
 
   function build() {
     rail.innerHTML = '';
     cards.length = 0;
+    const all = el('button', 'jc-lockall');
+    all.type = 'button';
+    all.textContent = '🔒 Lock all';
+    all.addEventListener('click', () => {
+      ctx.ws.send({ cmd: 'lock', joint: 'all', on: !cards.every((c) => c.locked) });
+    });
+    rail.appendChild(all);
+    lockAll = all;
     (ctx.config.joints || []).forEach((j, i) => {
       const unit = i === 5 ? '%' : '°';
       const keys = (j.keys || []).map((k) => `<kbd>${String(k).toUpperCase()}</kbd>`).join('');
@@ -260,6 +269,10 @@ export default function init(ctx) {
 
       // states
       c.card.classList.toggle('oor', !!js.out_of_range);
+      if (lockAll && i === 5) {
+        const every = (st.joints || []).length > 0 && st.joints.every((j) => j.locked);
+        lockAll.textContent = every ? '🔓 Unlock all' : '🔒 Lock all';
+      }
       c.locked = !!js.locked;
       c.card.classList.toggle('locked', c.locked);
       c.lock.textContent = c.locked ? '🔒' : '🔓';
