@@ -817,23 +817,28 @@ export function createTwin(container, config) {
   const ikAxes = new THREE.Group();
   ikAxes.visible = false;
   scene.add(ikAxes);
+  // Invisible grab sphere for the ball: about twice its size, checked before the arrows and the arm.
+  const BALL_PICK_R = 0.024;
+  const ikPick = new THREE.Mesh(new THREE.SphereGeometry(BALL_PICK_R, 16, 12), new THREE.MeshBasicMaterial({ visible: false }));
+  ikAxes.add(ikPick);
   const IK_AXES = [
     { name: 'x', dir: new THREE.Vector3(1, 0, 0), color: 0xe5534b },
     { name: 'y', dir: new THREE.Vector3(0, 0, -1), color: 0x3fb950 },
     { name: 'z', dir: new THREE.Vector3(0, 1, 0), color: 0x3d8bfd },
   ];
-  const AX_LEN = 0.05;
+  const AX_LEN = 0.07;           // arrows start outside the ball's grab sphere
   const axisPicks = [];
   for (const a of IK_AXES) {
     const mat = new THREE.MeshBasicMaterial({ color: a.color, transparent: true, opacity: 0.85, depthTest: false, toneMapped: false });
     const arm = new THREE.Group();
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0018, 0.0018, AX_LEN, 8), mat);
-    shaft.position.y = AX_LEN / 2;
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0018, 0.0018, AX_LEN - 0.014, 8), mat);
+    shaft.position.y = 0.014 + (AX_LEN - 0.014) / 2;
     const tip = new THREE.Mesh(new THREE.ConeGeometry(0.0055, 0.014, 14), mat);
     tip.position.y = AX_LEN + 0.007;
-    const pick = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, AX_LEN + 0.016, 8),
+    const pickLen = AX_LEN + 0.016 - BALL_PICK_R;
+    const pick = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, pickLen, 8),
       new THREE.MeshBasicMaterial({ visible: false }));
-    pick.position.y = (AX_LEN + 0.016) / 2 + 0.006;
+    pick.position.y = BALL_PICK_R + pickLen / 2;
     pick.userData.axis = a;
     for (const m of [shaft, tip]) m.renderOrder = 21;
     arm.add(shaft, tip, pick);
@@ -965,11 +970,12 @@ export function createTwin(container, config) {
   /** What a pointer at (x, y) would grab: {kind:'ik'} | {kind:'joint', ji} | null. */
   function grabAt(clientX, clientY) {
     if (!canDrag() || !setNdc(clientX, clientY)) return null;
+    if (ikHandle.visible && (raycaster.intersectObject(ikPick, false).length
+        || raycaster.intersectObject(ikHandle, false).length)) return { kind: 'ik' };
     if (ikAxes.visible) {
       const ah = raycaster.intersectObjects(axisPicks, false)[0];
       if (ah) return { kind: 'ik', axis: ah.object.userData.axis };
     }
-    if (ikHandle.visible && raycaster.intersectObject(ikHandle, false).length) return { kind: 'ik' };
     const hit = raycaster.intersectObject(live, true)[0];
     for (let o = hit?.object; o && o !== live; o = o.parent) {
       if (o.isURDFLink && o.name in LINK_JOINT) {
@@ -1135,6 +1141,9 @@ export function createTwin(container, config) {
     }
     ikAxes.visible = ikHandle.visible;
     ikAxes.position.copy(ikHandle.position);
+    // Zoomed out, the ball is small on screen: grow its grab sphere and the arrows with distance.
+    ikAxes.scale.setScalar(Math.max(1, camera.position.distanceTo(ikHandle.position) / 0.6));
+    ikAxes.updateMatrixWorld(true);
   }
 
   // ---------- overlays (Maths tab) ----------
