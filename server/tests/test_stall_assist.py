@@ -1,174 +1,228 @@
 """Stall assist (server/stall_assist.py, PROTOCOL.md "Speed").
 
-A loaded joint under a P-only position loop rests short of its goal, and a small move from rest
-never starts. The assist adds a growing offset to the Goal_Position written to that motor, only
-once the arm's command is still and the joint is not getting there by itself. The simulator's
-servo_model gives a joint that sag and stick-slip.
+A loaded joint under a P-only position loop rests short of its goal, and a small move from rest never
+starts. The assist adds a push to the Goal_Position written to that motor. The simulator's servo_model
+is a motor fitted to a real arm (2026-12-15), so these tests can ask for speed and smoothness too.
 """
+import math
+
 import pytest
 
-from server.arm import ASSIST_SETTLE_S, STEPS_PER_DEG
+from server.arm import ASSIST_MAX_DEG, STEPS_PER_DEG
 from server.feetech import REG
-from server.stall_assist import (BLEED_TPS, DONE, GIVEUP_S, GROW_TPS, MAX_FLIPS, REOPEN, UNBLOCK,
-                                 JointAssist)
+from server.stall_assist import (BLEED_TPS, DONE, EPISODE_S, FRICTION, GIVEUP_S, GROW_MAX, KNOWN_TPS,
+                                 MAX_FLIPS, REACT_S, REOPEN, UNBLOCK, JointAssist, known_push)
 from server.tests.test_teleop import CONFIG, make_rig
 
 GOAL = REG["Goal_Position"][0]
 DT = 0.02
-CAP = round(4.0 * STEPS_PER_DEG)             # the default stall_assist_max_deg in ticks
-LOADED = {"sag": 30, "stick": 15, "kin": 10}
-K, SID = 2, 3                                # the elbow
+CAP = round(ASSIST_MAX_DEG * STEPS_PER_DEG)
+SHOULDER, ELBOW, WRIST = 1, 2, 3
+K, SID = ELBOW, 3
 
 
 # ------------------------------------------------------------------------------ JointAssist alone
-def drive(a, c, raws, t0=0.0, cap=CAP, load=0.0, lo=0, hi=4095, may_grow=True):
-    """Feed one reading per cycle (``raws``: a list, or a function of the current offset)."""
-    t = t0
-    n = len(raws) if isinstance(raws, list) else raws[1]
-    for i in range(n):
-        t += DT
-        r = raws[i] if isinstance(raws, list) else raws[0](a.b)
-        a.step(c, r, t, DT, may_grow, load, cap, lambda x: min(max(x, lo), hi))
-    return t
+class Joint:
+    """Feeds one JointAssist; ``c`` is the command, time goes on by itself."""
+
+    def __init__(self, c=2000.0, cap=CAP, lo=0, hi=4095):
+        self.a, self.c, self.cap, self.lo, self.hi, self.t = JointAssist(), c, cap, lo, hi, 0.0
+
+    def feed(self, raws, still=True, push=True, gravity=0.0, load=0.0):
+        for r in raws:
+            self.t += DT
+            r = r(self.a.b) if callable(r) else r
+            self.a.step(self.c, r, self.t, DT, still, push, gravity, load, self.cap,
+                        lambda x: min(max(x, self.lo), self.hi))
+        return self.a
 
 
-def test_no_push_until_the_joint_was_watched_a_whole_window():
-    a = JointAssist()
-    drive(a, 2000, [1970] * 10)               # 0.2 s: the window just filled
-    assert a.b == 0
+def test_a_stalled_joint_is_pushed_soon_and_fast():
+    j = Joint()
+    assert j.feed([1970] * 5).b == 0                  # it may just not have reacted yet
+    j.feed([1970] * 10)                               # 0.3 s: the first version had not begun yet
+    assert 30 < j.a.b <= GROW_MAX * (0.3 - REACT_S) + 5 and j.a.mode == "push"
 
 
-def test_a_stalled_joint_gets_a_growing_push():
-    a = JointAssist()
-    drive(a, 2000, [1970] * 61)               # 1.2 s, 1 s of it growing
-    assert a.b == pytest.approx(GROW_TPS * 1.0, abs=2) and a.mode == "push"
+def test_what_the_pose_is_known_to_need_comes_without_waiting():
+    j = Joint()
+    j.c -= 11                                         # one step up
+    j.feed([2000], still=False, gravity=-20.0)
+    j.feed([2000] * 5, gravity=-20.0)                 # 0.1 s, and not more than that
+    assert j.a.b == pytest.approx(known_push(-20, -1))
 
 
-def test_no_push_while_the_arm_has_not_settled():
-    a = JointAssist()
-    drive(a, 2000, [1970] * 100, may_grow=False)
-    assert a.b == 0
+def test_a_joint_that_breaks_free_gives_the_surplus_back():
+    """It takes more push to start than to keep going: kept, it would carry the joint past."""
+    j = Joint()
+    j.c -= 60
+    j.feed([2000], still=False, gravity=-30.0)
+    j.feed([2000] * 20, gravity=-30.0)
+    stuck = j.a.b
+    assert stuck < known_push(-30, -1) - 10
+    j.feed([2000 - 8 * i for i in range(1, 6)], gravity=-30.0)       # 400 ticks/s
+    assert stuck < j.a.b <= known_push(-30, -1) + 1e-9
 
 
-def test_a_joint_getting_there_by_itself_is_left_alone():
-    a = JointAssist()
-    drive(a, 2000, [1900 + i for i in range(80)])     # 50 ticks/s toward its command
-    assert a.b == 0
+def test_a_swing_after_arriving_is_not_fought():
+    """Play in the gears: an arrived joint swings out of its band and back."""
+    j = Joint()
+    j.feed([1970] * 12 + [2000] * 3)
+    b = j.a.b
+    j.feed([2000 + round(12 * math.sin(i * 2 * math.pi * 3 * DT)) for i in range(60)])
+    assert j.a.b == b
+    j.feed([1985] * 20)                               # it stays out: worked on again
+    assert j.a.b > b
 
 
-def test_a_joint_that_just_follows_the_push_still_counts_as_stalled():
-    """Its progress is the push's own doing: the push keeps growing until it is there."""
-    a = JointAssist()
-    drive(a, 2000, (lambda b: 1970 + b, 150))         # rests 30 short of every goal
-    assert abs(2000 - (1970 + a.b)) <= DONE and a.mode == "held"
+def test_the_push_grows_less_the_faster_the_joint_closes_in():
+    grown = []
+    for per_cycle in (0, 3, 4, 5):                    # 0, 150, 200, 250 ticks/s toward the command
+        j = Joint(c=2100.0)
+        j.feed([2000 + i * per_cycle for i in range(12)])
+        grown.append(j.a.b)
+    assert grown == sorted(grown, reverse=True) and grown[0] > grown[1] > grown[2] > grown[3] > 0
+    j = Joint(c=2500.0)                               # still racing in from a big move
+    assert j.feed([2100 + 25 * i for i in range(12)]).b == 0
 
 
 def test_a_joint_sliding_away_is_pushed():
-    a = JointAssist()
-    drive(a, 2000, [1970 - i // 5 for i in range(60)])
-    assert a.b > 20
+    assert Joint().feed([1970 - i // 5 for i in range(20)]).b > 30
 
 
-def test_a_moving_command_takes_the_push_down_by_its_travel():
-    a = JointAssist()
-    a.b = 30.0
-    a.fade(-12)
-    assert a.b == pytest.approx(27.0)
-    a.fade(500)
-    assert a.b == 0
+def test_no_push_when_it_may_not():
+    assert Joint().feed([1970] * 100, push=False).b == 0
+
+
+def test_known_push_works_against_the_way_the_joint_travels():
+    assert known_push(-40, 0) == 0                    # nothing moved yet
+    assert known_push(-40, -1) == pytest.approx(-40 * (1 + FRICTION))   # lifting
+    assert known_push(-40, 1) == pytest.approx(-40 * (1 - FRICTION))    # lowering: friction helps
+    assert known_push(0, 1) == 0
+
+
+def test_the_known_push_comes_along_with_the_command():
+    j, seen = Joint(), []
+    for _ in range(20):
+        j.c -= 10
+        before = j.c + 10 + j.a.b
+        j.feed([2000], still=False, gravity=-30.0)
+        seen.append(j.c + j.a.b - before)             # how the written goal moved
+    assert j.a.b == pytest.approx(known_push(-30, -1))
+    assert all(-10 - KNOWN_TPS * DT - 2.5 - 1e-6 <= d < 0 for d in seen)
+
+
+def test_turning_round_never_makes_the_written_goal_run_backwards():
+    j = Joint()
+    for _ in range(30):
+        j.c -= 5
+        j.feed([2000], still=False, gravity=-30.0)
+    j.a.extra = -20.0
+    j.a.b -= 20.0
+    for _ in range(60):
+        before = j.c + j.a.b
+        j.c -= 1                                      # same way on, with ever less gravity
+        j.feed([2000], still=False, gravity=0.0)
+        assert j.c + j.a.b <= before + 1e-9
+
+
+def test_a_wobbling_command_is_no_turn():
+    """The leader's reading wobbles by a tick or two."""
+    j = Joint()
+    for _ in range(10):
+        j.c -= 5
+        j.feed([2000], still=False, gravity=-30.0)
+    for i in range(20):
+        j.c += 2 if i % 2 else -2
+        j.feed([2000], still=False, gravity=-30.0)
+    assert j.a.way == -1
 
 
 def test_an_arrived_joint_keeps_its_push_and_ignores_noise():
-    a = JointAssist()
-    t = drive(a, 2000, (lambda b: 1970 + b, 150))
-    b = a.b
-    drive(a, 2000, [1998, 2001, 1999, 2002, 1997, 2000] * 30, t0=t)   # +-3 ticks of noise
-    assert a.b == b and a.mode == "held"
+    j = Joint()
+    b = j.feed([1970] * 10 + [2000] * 10).b
+    assert b > 0 and j.a.mode == "held"
+    j.feed([1998, 2001, 1999, 2002, 1997, 2000] * 30)
+    assert j.a.b == b and j.a.mode == "held"
 
 
-def test_a_blocked_joint_gives_up_and_the_push_fades():
-    a = JointAssist()
-    t = drive(a, 2000, [1970] * int((0.2 + CAP / GROW_TPS + GIVEUP_S + 0.2) / DT))
-    assert a.mode == "blocked"
-    t = drive(a, 2000, [1970] * int((CAP / BLEED_TPS + 0.1) / DT), t0=t)
-    assert a.b == 0
-    drive(a, 2000, [1970 + UNBLOCK + 2] * 20, t0=t)    # it moved by itself: try again
-    assert a.mode != "blocked"
+def test_a_blocked_joint_gives_up_soon_and_the_push_fades():
+    j = Joint()
+    j.feed([1970] * int((CAP / 180 + GIVEUP_S + 0.1) / DT))
+    assert j.a.mode == "blocked"
+    j.feed([1970] * int((CAP / BLEED_TPS + 0.1) / DT))
+    assert j.a.b == 0
+    j.feed([1970 + UNBLOCK + 2] * 3)                  # it moved by itself: try again
+    assert j.a.mode != "blocked"
+
+
+def test_a_blocked_joint_is_tried_again_after_a_new_command():
+    j = Joint()
+    j.feed([1970] * 200)
+    assert j.a.mode == "blocked" and j.a.b == 0
+    j.c += 20
+    j.feed([1970], still=False)
+    j.feed([1970] * 10)
+    assert j.a.b > 0
 
 
 def test_a_push_that_helped_is_kept_at_its_cap():
     """Too heavy for the cap: it got closer, so the push stays rather than fading."""
-    a = JointAssist()
-    drive(a, 2000, (lambda b: 1920 + b, int((0.2 + CAP / GROW_TPS + GIVEUP_S + 0.5) / DT)))
+    a = Joint().feed([lambda b: 2000 - CAP - 20 + b] * 150)
     assert a.mode == "done" and a.b == CAP
 
 
 def test_no_push_against_a_heavy_load():
-    a = JointAssist()
-    drive(a, 2000, [1970] * 100, load=65)
-    assert a.b == 0
+    assert Joint().feed([1970] * 100, load=65).b == 0
 
 
-def test_the_written_goal_never_leaves_the_soft_range():
-    a = JointAssist()
-    drive(a, 2000, [1970] * 200, hi=2010)
-    assert 2000 + a.b <= 2010
+@pytest.mark.parametrize("gravity", [0.0, 60.0])
+def test_the_written_goal_never_leaves_the_soft_range(gravity):
+    j = Joint(hi=2010)
+    for _ in range(100):
+        j.feed([1970], gravity=gravity)
+        assert 2000 + j.a.b <= 2010
+    j.c = 2008.0
+    for _ in range(100):
+        j.feed([1970], still=False, gravity=gravity)
+        assert j.c + j.a.b <= 2010
 
 
 def test_a_hand_or_obstacle_far_off_gets_no_push():
-    a = JointAssist()
-    a.b = 20.0
-    drive(a, 2000, [1800] * 30)
-    assert a.b == 0
+    j = Joint()
+    j.a.b = 20.0
+    assert j.feed([1800] * 40).b == 0
 
 
 def test_turning_round_is_limited():
-    """A joint that jumps past every time: at most MAX_FLIPS turn rounds, then the push stays."""
-    a = JointAssist()
+    """A joint that jumps past every time: a few turn rounds at most, then the push stays."""
     pos = [1980.0]
 
     def jumpy(b):
         if b > 10:
-            pos[0] = 2030.0                  # breaks free far past the command
+            pos[0] = 2030.0
         elif b < -10:
             pos[0] = 1970.0
         return pos[0]
-    drive(a, 2000, (jumpy, 2000))
-    assert a.flips <= MAX_FLIPS + 1 and a.mode == "done"
+    a = Joint().feed([jumpy] * int((EPISODE_S + 1) / DT))
+    assert a.flips <= MAX_FLIPS and a.mode in ("done", "blocked")
 
 
-# ------------------------------------------------------------------------------ the simulator model
-def test_sim_without_a_model_tracks_exactly():
-    sim, _, arm, _, _, run, _ = ready()
-    move(arm, run, 1.0)
-    run(1.0)
-    assert sim._present(SID) == pytest.approx(arm.goal_sent[K], abs=0.5)
-
-
-def test_sim_model_small_moves_from_rest_never_start_and_big_ones_end_short():
-    sim, _, arm, _, _, run, _ = ready(on=False)
-    sim.servo_model[SID] = dict(LOADED)
-    run(1.0)
-    assert arm.cmd[K] - arm.raw[K] == pytest.approx(LOADED["sag"] - LOADED["kin"], abs=1)
-    here = arm.raw[K]
-    move(arm, run, 1.0)
-    run(2.0)
-    assert arm.raw[K] == here
-    move(arm, run, 20.0)
-    run(2.0)
-    assert arm.cmd[K] - arm.raw[K] == pytest.approx(LOADED["sag"] + LOADED["kin"], abs=1)
-
-
-# ------------------------------------------------------------------------------ the arm
-def ready(on=True, **cfg):
+# ------------------------------------------------------------------------------ on the arm
+def ready(on=True, model=None, **cfg):
+    """Armed and in range. ``model``: every arm joint is a real, loaded motor ({}: as measured)."""
     rig = make_rig(dict(CONFIG, stall_assist=on, **cfg))
     sim, _, arm, _, _, run, _ = rig
-    sim.push(2, 2200)                         # the simulated arm starts folded
+    sim.push(2, 2200)                                 # the simulated arm starts folded
     sim.push(3, 2000)
     run(0.1)
     arm.arm()
     run(3.0)
     assert not arm.snapshot()["rearming"]
+    if model is not None:
+        for sid in range(1, 6):
+            sim.servo_model[sid] = dict(model)
+        run(1.0)
     return rig
 
 
@@ -179,55 +233,87 @@ def move(arm, run, deg, k=K):
     run(DT)
 
 
-def loaded(on=True, model=LOADED):
-    rig = ready(on)
-    rig[0].servo_model[SID] = dict(model)
-    rig[5](3.0)
-    return rig
+def watch(arm, run, deg, k=K, secs=2.5):
+    """Move and judge it: seconds until it stays within REOPEN, separate starts, ticks past."""
+    pose = [None] * 6
+    pose[k] = arm.to_user(k, arm.cmd[k]) + deg
+    arm.set_target(pose)
+    xs = []
+    for _ in range(int(secs / DT)):
+        run(DT)
+        xs.append(arm.raw[k])
+    c, s = arm.cmd[k], 1 if deg > 0 else -1
+    late = [i for i, x in enumerate(xs) if abs(x - c) > REOPEN]
+    starts, rest = 0, 99
+    for a, b in zip(xs, xs[1:]):
+        if a != b:
+            starts, rest = starts + (rest >= 4), 0
+        else:
+            rest += 1
+    return (late[-1] + 2) * DT if late else 0.0, starts, max(0.0, max((x - c) * s for x in xs))
 
 
-@pytest.mark.parametrize("deg", [1.0, -1.0])
-def test_a_small_move_under_load_now_happens(deg):
-    _, _, off, _, _, run_off, _ = loaded(on=False)
-    move(off, run_off, deg)
-    run_off(5.0)
-    assert abs(off.cmd[K] - off.raw[K]) >= 15          # the bug: it never gets there (up: it
-                                                       # does not move; down: it sags short)
-
-    _, _, arm, _, _, run, _ = loaded()
-    move(arm, run, deg)
-    run(4.0)
-    snap = arm.snapshot()["joints"][K]
-    assert abs(arm.cmd[K] - arm.raw[K]) <= REOPEN
-    assert abs(snap["target"] - snap["pos"]) < 0.8      # no "-> x" text, no ghost
-    assert snap["goal_raw"] == arm.goal_sent[K] == round(arm.cmd[K])   # both stay unbiased
-    assert snap["assist"] == pytest.approx(arm._assist[K].b / STEPS_PER_DEG, abs=0.01)
+def error(arm, k=K):
+    return abs(arm.cmd[k] - arm.raw[k])
 
 
-def test_a_big_move_under_load_ends_where_it_was_sent():
-    _, _, arm, _, _, run, _ = loaded()
-    move(arm, run, -25.0)
-    run(3.0)
-    assert abs(arm.cmd[K] - arm.raw[K]) <= REOPEN and arm.state == "HOLDING"
+def test_without_the_assist_the_measured_motor_shows_the_fault():
+    _, _, arm, _, _, run, _ = ready(on=False, model={})
+    watch(arm, run, 10)
+    rest = arm.raw[K]
+    watch(arm, run, -1)
+    assert arm.raw[K] == rest                         # up 1 degree: nothing happens
+    watch(arm, run, -3)
+    assert error(arm) > 20
+
+
+@pytest.mark.parametrize("k", [SHOULDER, ELBOW, WRIST])
+@pytest.mark.parametrize("deg", [1, 3, 10, 25])
+def test_moves_under_load_arrive_fast_and_in_one_go(k, deg):
+    """Up, then back down. The first version took 1.4 to 2.4 s with 4 to 6 stops on a real arm."""
+    _, _, arm, _, _, run, _ = ready(model={})
+    watch(arm, run, -2, k)                            # the push of this pose is known by now
+    for d in (-deg, deg):
+        secs, starts, past = watch(arm, run, d, k)
+        assert error(arm, k) <= REOPEN
+        assert secs <= 0.7 and starts <= 2 and past <= REOPEN, (d, secs, starts, past)
+    snap = arm.snapshot()["joints"][k]
+    assert abs(snap["target"] - snap["pos"]) < 0.8    # no "-> x" text, no ghost
+    assert snap["goal_raw"] == arm.goal_sent[k] == round(arm.cmd[k])     # both stay unbiased
+
+
+@pytest.mark.parametrize("model", [{"load": 0.6}, {"load": 1.5}, {"mu": 0.3}, {"mu": 0.85}, {"stick": 1.1},
+                                   {"stick": 1.9}, {"delay": 0.04}, {"f0": 6}, {"tau": 0.07, "kd": 0.03}])
+def test_other_motors_and_loads_arrive_too_and_then_rest(model):
+    _, _, arm, _, _, run, _ = ready(model=model)
+    for k in (SHOULDER, ELBOW):
+        for d in (-3, 3, -20, 20):
+            secs, starts, _ = watch(arm, run, d, k)
+            assert error(arm, k) <= REOPEN and secs <= 1.5 and starts <= 3, (k, d, secs, starts)
+            wire = set()
+            for _ in range(50):
+                run(DT)
+                wire.add(tuple(arm.goal_wire))
+            assert len(wire) == 1                     # no hunting
 
 
 def test_a_saved_pose_is_reached_from_a_strained_one():
-    _, _, arm, _, _, run, _ = loaded()
-    move(arm, run, -20.0)
-    run(3.0)
+    _, _, arm, _, _, run, _ = ready(model={})
     pose = arm.pose()
-    move(arm, run, 30.0)
-    run(3.0)
+    for k in (SHOULDER, ELBOW):
+        watch(arm, run, 20, k)
     arm.set_target(pose)
-    run(4.0)
-    assert arm.pose()[K] == pytest.approx(pose[K], abs=REOPEN / STEPS_PER_DEG)
+    run(2.0)
+    for k in range(5):
+        assert arm.pose()[k] == pytest.approx(pose[k], abs=(REOPEN + 1) / STEPS_PER_DEG)
 
 
 def goal_writes(sim, sid, start):
     return [w[2] for w in sim.write_log[start:] if w[0] == sid and w[1] == GOAL]
 
 
-def test_moves_without_load_are_exactly_as_before():
+def test_moves_of_an_ideal_arm_are_exactly_as_without_it():
+    """The simulator and virtual arms have neither weight nor friction: nothing to add."""
     logs = []
     for on in (False, True):
         sim, _, arm, _, _, run, _ = ready(on)
@@ -238,68 +324,53 @@ def test_moves_without_load_are_exactly_as_before():
         arm.play([{"pose": [10, 10, 10, 10, 10], "grip": 40, "t": 1.0}], "trick")
         run(2.5)
         logs.append([goal_writes(sim, sid, start) for sid in range(1, 7)])
-        assert all(a.b == 0 for a in arm._assist)
     assert logs[0] == logs[1]
 
 
-def test_a_move_from_an_assisted_hold_is_not_bent():
-    """The written goal always moves the way the command does, the push only shrinks while the
-    command moves, and the commanded goals (what recordings keep) are those of a run without it."""
-    rigs = [loaded(on) for on in (True, False)]
-    _, _, arm, _, _, run, _ = rigs[0]
-    assert arm._assist[K].b > 10
-    arm.set_speed(20)
-    for _, _, a, _, _, _, _ in rigs:
-        a.set_speed(20)
-        pose = [None] * 6
-        pose[K] = a.to_user(K, a.cmd[K]) - 15
-        a.set_target(pose)
+@pytest.mark.parametrize("pct", [10, 40, 100])
+def test_a_move_is_not_bent(pct):
+    """The written goal always moves the way the command does, and the commanded goals (what
+    recordings keep) are those of a run without the assist."""
+    rigs = [ready(on, model={}) for on in (True, False)]
     sent = [[], []]
-    prev = (arm.cmd[K], arm.goal_wire[K], abs(arm._assist[K].b))
-    while arm.goal[K] is not None:
-        for i, (_, _, a, _, _, r, _) in enumerate(rigs):
-            r(DT)
-            sent[i].append(a.goal_sent[K])
-        dc, dw = arm.cmd[K] - prev[0], arm.goal_wire[K] - prev[1]
-        assert dw * dc >= 0                       # never backwards
-        assert abs(arm._assist[K].b) <= prev[2] + 1e-9
-        prev = (arm.cmd[K], arm.goal_wire[K], abs(arm._assist[K].b))
+    for deg in (-15, 15):
+        for _, _, a, _, _, _, _ in rigs:
+            a.set_speed(pct)
+            pose = [None] * 6
+            pose[K] = a.to_user(K, a.cmd[K]) + deg
+            a.set_target(pose)
+        arm = rigs[0][2]
+        c, w = arm.cmd[K], arm.goal_wire[K]
+        while arm.goal[K] is not None:
+            for i, rig in enumerate(rigs):
+                rig[5](DT)
+                sent[i].append(rig[2].goal_sent[K])
+            assert (arm.goal_wire[K] - w) * (arm.cmd[K] - c) >= 0
+            c, w = arm.cmd[K], arm.goal_wire[K]
+        for rig in rigs:
+            rig[5](1.0)
     assert sent[0] == sent[1]
-
-
-def test_overshoot_is_corrected_without_endless_hunting():
-    """Breaking free jumps 30 ticks: past the target. It turns round, a few times at most, and
-    then the goal written stays put."""
-    _, _, arm, _, _, run, _ = loaded(model={"sag": 0, "stick": 35, "kin": 5})
-    move(arm, run, 1.5)
-    run(12.0)
-    a = arm._assist[K]
-    assert a.flips <= MAX_FLIPS + 1 and a.mode in ("held", "done")
-    wire = []
-    for _ in range(100):
-        run(DT)
-        wire.append(arm.goal_wire[K])
-    assert len(set(wire)) == 1
 
 
 def test_a_blocked_joint_is_pushed_a_little_then_let_off():
     sim, _, arm, _, _, run, _ = ready()
-    sim.speed_override[SID] = 0.001               # something holds the elbow
+    sim.speed_override[SID] = 0.001                   # something holds the elbow
     move(arm, run, 3.0)
     lo, hi = arm.soft_range(K)
     extra = []
-    for _ in range(int((ASSIST_SETTLE_S + 0.2 + CAP / GROW_TPS + GIVEUP_S + CAP / BLEED_TPS + 0.5) / DT)):
+    for _ in range(int((0.3 + CAP / 150 + GIVEUP_S + CAP / BLEED_TPS) / DT)):
         run(DT)
         extra.append(abs(arm.goal_wire[K] - arm.goal_sent[K]))
         assert lo <= arm.goal_wire[K] <= hi
-    assert max(extra) <= CAP + 1 and max(extra) > CAP / 2
+    assert CAP / 2 < max(extra) <= CAP + 1
     for _ in range(250):
         run(DT)
         assert arm.goal_wire[K] == arm.goal_sent[K]
 
 
 def test_no_push_against_a_heavy_load_reading():
-    sim, _, arm, _, _, run, _ = loaded(on=True, model={"sag": 0, "stick": 15, "kin": 5})
+    sim, _, arm, _, _, run, _ = ready()
+    sim.speed_override[SID] = 0.001
     sim.load_override[SID] = 65.0
     move(arm, run, 1.0)
     run(3.0)
@@ -307,23 +378,37 @@ def test_no_push_against_a_heavy_load_reading():
 
 
 def test_stop_lets_go_of_the_push_until_the_next_move():
-    sim, _, arm, _, _, run, _ = loaded()
-    assert arm._assist[K].b > 10
+    _, _, arm, _, _, run, _ = ready(model={})
+    move(arm, run, -5)
+    run(2.0)
+    assert abs(arm._assist[K].b) > 10
     arm.freeze()
     run(DT)
     assert arm.goal_wire == arm.goal_sent
     run(5.0)
     assert all(a.b == 0 for a in arm._assist)
-    move(arm, run, 1.0)
-    run(3.0)
-    assert arm._assist[K].b > 10
+    move(arm, run, -1)
+    run(2.0)
+    assert abs(arm._assist[K].b) > 10
+
+
+def test_stop_in_the_middle_of_a_move_lets_go_too():
+    _, _, arm, _, _, run, _ = ready(model={})
+    arm.set_speed(20)
+    move(arm, run, -20)
+    run(0.2)
+    assert arm._assist[K].b
+    arm.freeze()
+    for _ in range(100):
+        run(DT)
+        assert arm.goal_wire == arm.goal_sent
 
 
 def test_an_overload_freeze_lets_go_too():
-    sim, _, arm, _, _, run, _ = ready(load_autofreeze=True, load_crit_pct=75, load_crit_secs=0.2)
-    sim.servo_model[SID] = dict(LOADED)
-    run(3.0)
-    assert arm._assist[K].b > 10
+    sim, _, arm, _, _, run, _ = ready(model={}, load_autofreeze=True, load_crit_pct=75, load_crit_secs=0.2)
+    move(arm, run, -5)
+    run(2.0)
+    assert abs(arm._assist[K].b) > 10
     sim.load_override[SID] = 90.0
     run(0.5)
     assert arm.state == "HOLDING" and arm.alerts
@@ -332,33 +417,54 @@ def test_an_overload_freeze_lets_go_too():
     assert arm._assist[K].b == 0 and arm.goal_wire == arm.goal_sent
 
 
+def test_arming_pushes_nothing_by_itself():
+    """Switched on, the arm holds where it is: what a pose needs is only known once it moves."""
+    sim, _, arm, _, _, run, _ = make_rig(dict(CONFIG))
+    sim.push(2, 2200)
+    sim.push(3, 2000)
+    for sid in range(1, 6):
+        sim.servo_model[sid] = {}
+    run(0.1)
+    arm.arm()
+    run(DT)
+    assert arm.goal_wire == arm.goal_sent
+
+
 def test_the_gripper_is_never_pushed():
-    sim, _, arm, _, _, run, _ = ready()
-    sim.servo_model[6] = {"sag": 40, "stick": 20, "kin": 10}     # closed on something
-    run(4.0)
-    assert arm._assist[5].b == 0 and arm.goal_wire[5] == arm.goal_sent[5]
+    sim, _, arm, _, _, run, _ = ready(model={})
+    sim.speed_override[6] = 0.001                     # closed on something
+    arm.set_target([None] * 5 + [80])
+    for _ in range(150):
+        run(DT)
+        assert arm._assist[5].b == 0 and arm.goal_wire[5] == arm.goal_sent[5]
 
 
 def test_a_joint_easing_in_is_never_pushed():
-    sim, _, arm, _, _, run, _ = make_rig(dict(CONFIG, stall_assist=True))
+    sim, _, arm, _, _, run, _ = make_rig(dict(CONFIG))
+    for sid in (2, 3):
+        sim.servo_model[sid] = {}
     run(0.1)
-    arm.arm()                                     # folded: shoulder and elbow ease in
-    sim.speed_override[2] = 0.001                 # and the shoulder can't
+    arm.arm()                                         # folded: shoulder and elbow ease in
+    sim.speed_override[2] = 0.001                     # and the shoulder can't
+    arm.set_target([None, 10, None, None, None, None])
     for _ in range(200):
         run(DT)
         assert arm._assist[1].b == 0 and arm.goal_wire[1] == arm.goal_sent[1]
 
 
 def test_a_missing_reading_freezes_the_push():
-    sim, _, arm, _, _, run, _ = loaded(model={"sag": 60, "stick": 15, "kin": 10})
-    move(arm, run, 1.0)
-    run(ASSIST_SETTLE_S + 0.4)
+    sim, _, arm, _, _, run, _ = ready()
+    sim.speed_override[SID] = 0.001
+    move(arm, run, 2.0)
+    run(0.2)
     b = arm._assist[K].b
     assert arm._assist[K].mode == "push"
     sim.offline.add(SID)
     run(2 * DT)
     assert arm._assist[K].b == b
     sim.offline.discard(SID)
+    run(2 * DT)
+    assert arm._assist[K].b > b
 
 
 def test_a_joint_outside_its_range_gets_no_push():
@@ -372,10 +478,12 @@ def test_a_joint_outside_its_range_gets_no_push():
 
 
 def test_switching_it_off_fades_the_push():
-    sim, _, arm, _, _, run, _ = loaded()
-    assert arm._assist[K].b > 10
+    _, _, arm, _, _, run, _ = ready(model={})
+    move(arm, run, -5)
+    run(2.0)
+    assert abs(arm._assist[K].b) > 10
     arm.cfg = dict(arm.cfg, stall_assist=False)
-    run(1.0)
+    run(1.5)
     assert arm._assist[K].b == 0 and arm.goal_wire == arm.goal_sent
 
 
@@ -384,35 +492,56 @@ def test_a_waiting_recording_is_not_started_by_the_push():
     sim, _, arm, _, _, run, _ = ready()
     arm.rec_start()
     run(0.5)
-    sim.servo_model[SID] = dict(LOADED)
+    for sid in range(1, 6):
+        sim.servo_model[sid] = {"load": 1.5, "mu": 0.2}     # little friction: it sags
     run(3.0)
-    assert arm._assist[K].b > 10
+    assert abs(arm._assist[SHOULDER].b) > 10
     assert arm.rec.phase == "waiting"
 
 
 def test_recordings_keep_the_commanded_goals():
-    _, _, arm, _, _, run, _ = loaded()
+    _, _, arm, _, _, run, _ = ready(model={})
     arm.rec_start()
     move(arm, run, -10.0)
-    run(3.0)
-    assert arm.rec.phase == "recording"
-    assert arm._assist[K].b > 10
+    run(2.0)
+    assert arm.rec.phase == "recording" and abs(arm._assist[K].b) > 10
     assert arm.rec.frames[-1][1][K] == pytest.approx(round(arm.to_user(K, arm.goal_sent[K]), 2))
 
 
+def test_a_locked_joint_is_held_at_its_lock():
+    _, _, arm, _, _, run, _ = ready(model={})
+    arm.set_lock(SHOULDER, True)
+    at = arm.locked[SHOULDER]
+    watch(arm, run, -25, ELBOW)
+    assert abs(arm.raw[SHOULDER] - at) <= REOPEN and arm.cmd[SHOULDER] == at
+
+
+def test_gravity_is_that_of_the_pose():
+    """Nothing on pan, roll and gripper; the most on the shoulder with the arm stretched out."""
+    _, _, arm, _, _, run, _ = ready(model={})
+    g = arm._assist_gravity()
+    assert g[0] == g[4] == g[5] == 0 and g[SHOULDER] < g[WRIST] < 0
+    shift = arm.model_shift()
+    arm.cmd = [arm.to_raw(k, -shift[k] + (-90 if k == ELBOW else 0)) for k in range(6)]
+    assert abs(arm._assist_gravity()[ELBOW]) < abs(g[ELBOW]) / 3      # forearm upright
+
+
 def test_the_push_is_reported():
-    _, _, arm, _, _, run, _ = loaded()
+    _, _, arm, _, _, run, _ = ready(model={})
+    move(arm, run, -5)
+    run(1.0)
     j = arm.snapshot()["joints"]
-    assert j[K]["assist"] > 0.5 and j[5]["assist"] == 0.0
+    assert j[K]["assist"] == pytest.approx(arm._assist[K].b / STEPS_PER_DEG, abs=0.01)
+    assert j[K]["assist"] < -0.5 and j[5]["assist"] == 0.0
     info = arm.servo_info()["assist"]
-    assert info == {"on": True, "max_deg": round(CAP / STEPS_PER_DEG, 2),
-                    "rate_dps": round(GROW_TPS / STEPS_PER_DEG, 1)}
+    assert info["on"] is True and info["max_deg"] == round(CAP / STEPS_PER_DEG, 2)
     arm.relax()
     run(DT)
     assert arm.snapshot()["joints"][K]["assist"] == 0.0
 
 
-@pytest.mark.parametrize("value, on, deg", [(0, False, 0.0), (20, True, 8.0), ("x", True, 4.0)])
+@pytest.mark.parametrize("value, on, deg", [(0, False, 0.0), (20, True, 8.0), ("x", True, ASSIST_MAX_DEG),
+                                            (math.nan, True, ASSIST_MAX_DEG)])
 def test_the_cap_setting_is_read_safely(value, on, deg):
     _, _, arm, _, _, _, _ = make_rig(dict(CONFIG, stall_assist_max_deg=value))
     info = arm.servo_info()["assist"]

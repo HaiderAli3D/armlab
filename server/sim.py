@@ -26,11 +26,10 @@ Model (good enough for UI work and tests, not a physics engine):
     single `plugged` slot in loose mode) answer.
   * move_by_hand(id, raw): a limp joint goes there at HAND_STEPS_PER_S, as if someone moved it (the
     virtual leader of the Arms menu, which has no drift).
-  * servo_model (tests only, empty by default): {id: {"sag", "stick", "kin"}} makes that powered
-    joint behave like a loaded one with a P-only position loop: it heads for goal - sag (it rests
-    sag ticks low), does not start from rest while within stick ticks of that, and once moving stops
-    kin (<= stick) ticks short of it. So a small move from rest never starts, and breaking free jumps
-    stick - kin ticks: real stick-slip (see stall_assist.py).
+  * servo_model (tests only, empty by default): {id: {...}} makes that powered joint a real, loaded
+    one: P-only position loop, motor lag, acceleration ramp, gravity and friction, with the values
+    measured on a real arm (SERVO_MODEL; the dict overrides them, "load": 2 = twice the weight).
+    Without it a joint goes exactly where it is told (`ideal`).
 Time advances with the wall clock (realtime=True) or only via step(dt) (realtime=False).
 """
 from __future__ import annotations
@@ -40,6 +39,7 @@ import time
 
 from .feetech import (BAUD_CODES, BROADCAST_ID, CODE_BAUDS, REG, TORQUE_ENABLE_ADDR as TORQUE_ADDR,
                       check_write, checksum, decode_sm, encode_sm, to_le)
+from .gravity import GRAVITY, hold_torques
 
 # id: (present_pos, min, max, homing_offset_raw)  -- measured on the workshop arm
 SEED = {
@@ -69,12 +69,20 @@ DRIFT_MAX_STEPS_PER_S = 1500.0   # drift never moves faster than this (smooth re
 DRIFT_PAUSE_S = 3.0              # push() pauses the drift on that servo this long
 HAND_STEPS_PER_S = 1024.0        # move_by_hand(): 90 deg/s
 WIGGLE_PERIOD_S = 0.8            # sim_wiggle(): one back-and-forth
-# Torque (N.m) that holds each link up = kc*cos(a) + ks*sin(a), a = its angle (the sum of the joint
-# angles from joint 2 on). From the URDF masses, wrist roll 0 and gripper 30 % open; a joint also
-# carries the links after it. test_telemetry.py checks this against the model in kinematics.js.
-GRAVITY = {2: (-0.0859, -0.4022), 3: (-0.3356, -0.0124), 4: (-0.1168, -0.0039)}
 STALL_NM = 2.942                 # STS3215 at 12 V: load 100 %
 CURRENT_PER_LOAD = 4.2           # Present_Current units (6.5 mA) per % load: torque / 1.079 N.m/A
+# A loaded STS3215 (P 16), fitted to 36 steps and ramps of a real SO-101's shoulder and elbow
+# (2026-12-15). Ticks: the position error that gives that torque.
+SERVO_MODEL = {
+    "duty": 0.00445,             # motor duty per tick of error
+    "per_nm": 38.5,              # ticks that hold 1 N.m of gravity
+    "f0": 0.3, "mu": 0.63,       # friction while moving: f0 + mu * (ticks of gravity)
+    "stick": 1.46,               # friction at rest, times that
+    "load": 1.0,                 # weight, times the bare arm's
+    "delay": 0.018,              # s from a goal on the wire to the motor acting on it
+    "v0": 4465.0, "tau": 0.0475, # no-load speed (ticks/s), motor time constant (s)
+    "kd": 0.045,                 # D term: ticks of error per tick/s off the motor's own ramp
+}
 LOAD_MAX = 45.0                  # %, below load_warn_pct: the sim never warns by itself
 SQUEEZE_PER_TICK = 0.5           # load % per tick a powered joint is held short of its goal by an
                                  # obstacle (P-only loop), up to its Torque_Limit
@@ -112,13 +120,13 @@ class SimBus:
         self._hold: dict[int, float] = {}           # id -> load % against gravity, set by step()
         self.temp_override: dict[int, int] = {}     # id -> deg C
         self.speed_override: dict[int, float] = {}  # id -> steps/s: a motor that can't go faster
-        self.servo_model: dict[int, dict] = {}      # id -> {"sag", "stick", "kin"} (see the top)
+        self.servo_model: dict[int, dict] = {}      # id -> SERVO_MODEL overrides (see the top)
         # id -> homed position it can't go below (something in the gripper): a powered joint
         # pushing on it reads a load that grows with how far its goal is past it, up to its
         # Torque_Limit (PROTOCOL.md "Grip")
         self.obstacle: dict[int, float] = {}
         self._squeeze: dict[int, float] = {}
-        self._model_moving: dict[int, bool] = {}
+        self._loaded: dict[int, dict] = {}          # its state: speed, ramp, goals on their way
         self.offline: set[int] = set()              # ids that do not answer
         self.fail = False                           # True -> every call raises OSError
         self.damping_supported = True               # False -> Torque_Enable=2 reads back 0
@@ -211,18 +219,19 @@ class SimBus:
         on = [s for s in GRAVITY if s in self.mem and self._get(s, "Torque_Enable") == 1]
         if not on:
             return
-        angle, part = 0.0, {}
-        for s, (kc, ks) in GRAVITY.items():
+        for s, tau in self._gravity().items():
+            if s in on:
+                self._hold[s] = tau / STALL_NM * 100.0
+
+    def _gravity(self) -> dict[int, float]:
+        """N.m that holds up joints 2-4 where they are now."""
+        angles = {}
+        for s in GRAVITY:
             mn, mx = self._limits(s)
             if mx <= mn:
                 mn, mx = 0, 4095
-            angle += (self._present(s) - (mn + mx) / 2.0) * 2 * math.pi / 4096
-            part[s] = kc * math.cos(angle) + ks * math.sin(angle)
-        tau = 0.0
-        for s in (4, 3, 2):
-            tau += part[s]
-            if s in on:
-                self._hold[s] = tau / STALL_NM * 100.0
+            angles[s] = (self._present(s) - (mn + mx) / 2.0) * 2 * math.pi / 4096
+        return hold_torques(angles)
 
     # -- physics ------------------------------------------------------------------------------
     def _drift_step(self, sid: int, dt: float) -> float:
@@ -276,7 +285,7 @@ class SimBus:
         if use["goal"] is None:
             use["goal"] = cur
         model = self.servo_model.get(sid)
-        if model:
+        if model is not None:
             return self._track_loaded(sid, cur, use["goal"], spd, dt, model)
         d = use["goal"] - cur
         stepmax = spd * dt
@@ -284,28 +293,46 @@ class SimBus:
         self._enc[sid] = (self._enc[sid] + move) % 4096
         return move / dt
 
+    def ideal(self, sid: int) -> bool:
+        """This joint needs no help against gravity and friction (no servo_model)."""
+        return sid not in self.servo_model
+
     def _track_loaded(self, sid: int, cur: float, goal: float, spd: float, dt: float,
                       model: dict) -> float:
-        """_track with servo_model: sag, static band (stick), kinetic band (kin)."""
-        eff = goal - float(model.get("sag", 0))
-        stick = float(model.get("stick", 0))
-        kin = min(stick, float(model.get("kin", 0)))
-        d = eff - cur
-        if not self._model_moving.get(sid):
-            if abs(d) <= stick:
-                return 0.0
-            self._model_moving[sid] = True
-        stop = eff - math.copysign(kin, d)       # where it sticks again
-        dd = stop - cur
-        if dd * d <= 0:
-            self._model_moving[sid] = False
-            return 0.0
-        stepmax = spd * dt
-        move = max(-stepmax, min(stepmax, dd))
-        if abs(dd) <= stepmax:
-            self._model_moving[sid] = False
-        self._enc[sid] = (self._enc[sid] + move) % 4096
-        return move / dt
+        """_track with servo_model: one step of the motor, 1 ms at a time."""
+        m = {**SERVO_MODEL, **model}
+        st = self._loaded.setdefault(sid, {"v": 0.0, "at": goal, "ramp": 0.0, "q": [], "goal": goal})
+        acc = max(1, self._use[sid]["accel"]) * 100.0
+        pull = self._gravity().get(sid, 0.0) * m["load"] * m["per_nm"]
+        fric = m["f0"] + m["mu"] * abs(pull)
+        st["q"].append((self._t + m["delay"], goal))
+        x, v, t = cur, st["v"], self._t - dt
+        n = max(1, int(round(dt / 0.001)))
+        h = dt / n
+        for _ in range(n):
+            t += h
+            while st["q"] and st["q"][0][0] <= t + dt:
+                st["goal"] = st["q"].pop(0)[1]
+            d = st["goal"] - st["at"]                          # the firmware's own ramp
+            want = math.copysign(min(spd, math.sqrt(2 * acc * abs(d))), d)
+            st["ramp"] += max(-acc * h, min(acc * h, want - st["ramp"]))
+            if abs(d) < 1.5 and abs(st["ramp"]) < 250:
+                st["at"], st["ramp"] = st["goal"], 0.0
+            else:
+                st["at"] += st["ramp"] * h
+            net = max(-1 / m["duty"], min(1 / m["duty"], st["at"] - round(x)
+                                             + m["kd"] * (st["ramp"] - v))) - pull
+            if abs(v) < 4 and abs(net) <= fric * m["stick"]:
+                v = 0.0
+                continue
+            way = math.copysign(1.0, v if abs(v) >= 4 else net)
+            f = fric * (1 + (m["stick"] - 1) * math.exp(-abs(v) / 40.0))
+            nv = v + m["v0"] / m["tau"] * ((net - way * f) * m["duty"] - v / m["v0"]) * h
+            v = 0.0 if v * nv < 0 else nv
+            x += v * h
+        st["v"] = v
+        self._enc[sid] = (self._enc[sid] + x - cur) % 4096
+        return v
 
     def _limp(self, sid: int, dt: float) -> float:
         """A joint without power stays where it is (ProgramBus lets it sink); returns its velocity."""

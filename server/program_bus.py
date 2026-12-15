@@ -24,7 +24,8 @@ from collections import deque
 
 from .feetech import (BROADCAST_ID, INST_PING, INST_READ, INST_SYNC_READ, INST_SYNC_WRITE,
                       INST_WRITE, REG, TORQUE_ENABLE_ADDR, checksum, decode_sm, encode_sm)
-from .sim import (FACTORY_MAX_ACCEL, FAST_STEPS_PER_S, GRAVITY, MOTION_REGS, SEED, SimBus)
+from .gravity import GRAVITY
+from .sim import FACTORY_MAX_ACCEL, FAST_STEPS_PER_S, MOTION_REGS, SEED, SimBus
 
 INST_REG_WRITE = 0x04
 INST_ACTION = 0x05
