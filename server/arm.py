@@ -26,8 +26,9 @@ from concurrent.futures import Future
 from typing import Callable, Protocol
 
 from .feetech import REG, decode_sm, encode_sm
+from .gravity import hold_torques
 from .recorder import Recorder
-from .stall_assist import GROW_TPS, JointAssist
+from .stall_assist import SPEED_MAX, TICKS_PER_NM, JointAssist
 
 STEPS_PER_DEG = 4096.0 / 360.0
 GRIPPER = 5
@@ -64,11 +65,11 @@ GRIP_SYNC_STALL_S = 0.6        # behind but not moving this long: it is blocked 
 GRIP_SYNC_SMOOTH_S = 0.08      # the clock rate changes smoothly (no jerk on the other joints)
 SERVO_STALE_CYCLES = 3         # a servo silent this many cycles: its reading is marked unknown
 NO_REPLY_FAULT_CYCLES = 15     # ~0.3 s with a servo (or all of them) not answering -> FAULT
-# Stall assist (stall_assist.py, PROTOCOL.md "Speed"): only once the arm's command is still.
+# Stall assist (stall_assist.py, PROTOCOL.md "Speed").
 ASSIST_JOINTS = (0, 1, 2, 3, 4)   # never the gripper: it holds things by stalling on purpose
 ASSIST_SETTLE_BAND = 3         # ticks: a command within this of where it was counts as still
-ASSIST_SETTLE_S = 0.30         # every joint's command still this long before any push grows
-ASSIST_MAX_DEG = 4.0           # default of config "stall_assist_max_deg" (0..8, 0 = off)
+ASSIST_SETTLE_S = 0.06         # every joint's command still this long: the assist closes the gap
+ASSIST_MAX_DEG = 7.0           # default of config "stall_assist_max_deg" (0..8, 0 = off)
 EEPROM_CONFIG = {              # applied to every servo on connect (only if different)
     "Return_Delay_Time": 0,
     "P_Coefficient": 16,
@@ -1099,7 +1100,7 @@ class Arm:
                 "accel": self._accel(), "rearm_accel": REARM_ACCEL,
                 "grip_effort_pct": self.grip_effort(),
                 "assist": {"on": on, "max_deg": round(cap / STEPS_PER_DEG, 2),
-                           "rate_dps": round(GROW_TPS / STEPS_PER_DEG, 1)}}
+                           "rate_dps": round(SPEED_MAX / STEPS_PER_DEG, 1)}}
 
     def _assist_cfg(self) -> tuple[bool, float]:
         """Config "stall_assist" (default on) and "stall_assist_max_deg" (0..8): (on, cap in ticks)."""
@@ -1928,33 +1929,34 @@ class Arm:
         self._as_anchor = [None] * N
         self._as_settled_at = self.clock()
 
+    def _assist_gravity(self) -> list[float]:
+        """Per joint: ticks of push that hold it up at its command (0 without gravity on it, or
+        while its zero is unknown: only calibration puts the model's zero at raw 2047)."""
+        if any(self.lim[k][1] - self.lim[k][0] > 3900 for k in (1, 2, 3)):
+            return [0.0] * N
+        shift = self.model_shift()
+        angles = {self.ids[k]: math.radians(self.to_user(k, self.cmd[k]) + shift[k]) for k in (1, 2, 3)}
+        tau = hold_torques({i + 2: a for i, a in enumerate(angles.values())})
+        ideal = getattr(self.bus, "ideal", None)      # simulated joints without any load
+        return [tau[k + 1] * TICKS_PER_NM if k in (1, 2, 3) and not (ideal and ideal(self.ids[k]))
+                else 0.0 for k in range(N)]
+
     def _assist_step(self, now: float, dt: float) -> None:
-        """Once per cycle with torque on, after _integrate: grow, keep or fade each joint's push.
-        A push only grows once every arm joint's command has been still ASSIST_SETTLE_S, so moves,
-        jogs, tricks and the leader drive exactly as without it. A moving command takes the push
-        down in proportion to its travel (never by time: the written goal always moves the way
-        the command does)."""
+        """Once per cycle with torque on, after _integrate: each joint's push (stall_assist.py).
+        While any arm joint's command moves, the push only follows what the pose needs; once all are
+        still it closes what is left."""
         on, cap = self._assist_cfg()
         with self._lock:
             jog = list(self.jog_vel)
         if any(v != 0.0 for v in jog):
             self._as_holdoff = False
-        moved = False
         for k in ASSIST_JOINTS:
             at = self._as_anchor[k]
-            if at is None:
-                self._as_anchor[k], moved = self.cmd[k], True
-            elif abs(self.cmd[k] - at) > ASSIST_SETTLE_BAND:
-                self._assist[k].fade(self.cmd[k] - at)
-                self._as_anchor[k], moved = self.cmd[k], True
-        if moved:
-            self._as_settled_at = now
-            for k in ASSIST_JOINTS:
-                self._assist[k].new_episode()
-        settled = now - self._as_settled_at >= ASSIST_SETTLE_S
-        allowed = (self.state in ("HOLDING", "MOVING", "PLAYING")
-                   or (self.state == "TELEOP" and self.tele_phase == "follow"))
-        grow = settled and allowed and not self._as_holdoff and dt > 0
+            if at is None or abs(self.cmd[k] - at) > ASSIST_SETTLE_BAND:
+                self._as_anchor[k], self._as_settled_at = self.cmd[k], now
+        still = now - self._as_settled_at >= ASSIST_SETTLE_S and not any(jog[k] for k in ASSIST_JOINTS)
+        push = not self._as_holdoff and dt > 0
+        gravity = self._assist_gravity() if on else [0.0] * N
         for k in range(N):
             a = self._assist[k]
             if k not in ASSIST_JOINTS or self._easing[k]:
@@ -1965,12 +1967,13 @@ class Arm:
                 continue
             r = self.raw[k]
             if r is None or self._miss[k] > 0:
-                continue                        # invariant 8: never act on a stale reading
+                a.forget_speed()                # invariant 8: never act on a stale reading
+                continue
             if abs(r - self.clamp_raw(k, r)) > REARM_SETTLE_TICKS:
                 a.bleed(dt)                     # out of its range (the wrist roll's seam)
-                a.hist.clear()
+                a.forget_speed()
                 continue
-            a.step(self.cmd[k], r, now, dt, grow and jog[k] == 0.0, self.load[k], cap,
+            a.step(self.cmd[k], r, now, dt, still, push, gravity[k], self.load[k], cap,
                    lambda x, k=k: self.clamp_raw(k, x))
 
     def _rearm_progress(self) -> None:

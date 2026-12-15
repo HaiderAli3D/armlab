@@ -637,7 +637,7 @@ function specs(m) {
       ['Control loop', val(c.loop_hz, ' Hz')], ['Screen updates', val(c.broadcast_hz, ' Hz')], ['Leader arm read', val(c.leader?.loop_hz, ' Hz')],
       ['Top joint speed', val(c.max_joint_speed_dps, ' °/s')], ['Top gripper speed', val(c.max_gripper_speed_pps, ' %/s')],
       ['Acceleration', servo.accel ? `${Math.round(servo.accel * 100 * 360 / SERVO.TICKS)} °/s²` : NONE],
-      ['Stall assist', servo.assist ? (servo.assist.on ? `up to ${fmt(servo.assist.max_deg, 1)}°, ${fmt(servo.assist.rate_dps, 1)} °/s` : 'off') : NONE],
+      ['Stall assist', servo.assist ? (servo.assist.on ? `up to ${fmt(servo.assist.max_deg, 1)}°, closes in at ${fmt(servo.assist.rate_dps, 0)} °/s` : 'off') : NONE],
       ['Soft limit margin', val(c.soft_margin_frac == null ? null : Math.round(c.soft_margin_frac * 100), ' %')],
       ['Jog stops after silence', val(c.heartbeat_timeout_s, ' s')], ['Motor bus', c.baud ? `${c.baud / 1e6} Mbit/s` : NONE],
     ]),
