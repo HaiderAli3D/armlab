@@ -1930,7 +1930,10 @@ class Arm:
         self._as_settled_at = self.clock()
 
     def _assist_gravity(self) -> list[float]:
-        """Per joint: ticks of push that hold it up at its command (0 without gravity on it)."""
+        """Per joint: ticks of push that hold it up at its command (0 without gravity on it, or
+        while its zero is unknown: only calibration puts the model's zero at raw 2047)."""
+        if any(self.lim[k][1] - self.lim[k][0] > 3900 for k in (1, 2, 3)):
+            return [0.0] * N
         shift = self.model_shift()
         angles = {self.ids[k]: math.radians(self.to_user(k, self.cmd[k]) + shift[k]) for k in (1, 2, 3)}
         tau = hold_torques({i + 2: a for i, a in enumerate(angles.values())})

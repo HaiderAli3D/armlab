@@ -10,8 +10,8 @@ import pytest
 
 from server.arm import ASSIST_MAX_DEG, STEPS_PER_DEG
 from server.feetech import REG
-from server.stall_assist import (BLEED_TPS, DONE, EPISODE_S, FRICTION, GIVEUP_S, GROW_MAX, KNOWN_TPS,
-                                 MAX_FLIPS, REACT_S, REOPEN, UNBLOCK, JointAssist, known_push)
+from server.stall_assist import (BLEED_TPS, EPISODE_S, EXTRA, GIVEUP_S, KNOWN_TPS, MAX_FLIPS, REOPEN,
+                                 UNBLOCK, JointAssist, known_push)
 from server.tests.test_teleop import CONFIG, make_rig
 
 GOAL = REG["Goal_Position"][0]
@@ -40,12 +40,15 @@ class Joint:
 def test_a_stalled_joint_is_pushed_soon_and_fast():
     j = Joint()
     assert j.feed([1970] * 5).b == 0                  # it may just not have reacted yet
-    j.feed([1970] * 10)                               # 0.3 s: the first version had not begun yet
-    assert 30 < j.a.b <= GROW_MAX * (0.3 - REACT_S) + 5 and j.a.mode == "push"
+    j.feed([1970] * 5)
+    assert 10 < j.a.b <= 21 and j.a.mode == "push"    # (200 ticks/s: a literal bound on purpose)
+    j.feed([1970] * 5)                                # 0.3 s: the first version had not begun yet
+    assert j.a.b == EXTRA == 25
 
 
 def test_what_the_pose_is_known_to_need_comes_without_waiting():
     j = Joint()
+    j.feed([2000])
     j.c -= 11                                         # one step up
     j.feed([2000], still=False, gravity=-20.0)
     j.feed([2000] * 5, gravity=-20.0)                 # 0.1 s, and not more than that
@@ -55,6 +58,7 @@ def test_what_the_pose_is_known_to_need_comes_without_waiting():
 def test_a_joint_that_breaks_free_gives_the_surplus_back():
     """It takes more push to start than to keep going: kept, it would carry the joint past."""
     j = Joint()
+    j.feed([2000])
     j.c -= 60
     j.feed([2000], still=False, gravity=-30.0)
     j.feed([2000] * 20, gravity=-30.0)
@@ -67,7 +71,7 @@ def test_a_joint_that_breaks_free_gives_the_surplus_back():
 def test_a_swing_after_arriving_is_not_fought():
     """Play in the gears: an arrived joint swings out of its band and back."""
     j = Joint()
-    j.feed([1970] * 12 + [2000] * 3)
+    j.feed([1970] * 12 + list(range(1970, 2000, 3)) + [2000] * 2)
     b = j.a.b
     j.feed([2000 + round(12 * math.sin(i * 2 * math.pi * 3 * DT)) for i in range(60)])
     assert j.a.b == b
@@ -87,7 +91,7 @@ def test_the_push_grows_less_the_faster_the_joint_closes_in():
 
 
 def test_a_joint_sliding_away_is_pushed():
-    assert Joint().feed([1970 - i // 5 for i in range(20)]).b > 30
+    assert Joint().feed([1970 - i // 5 for i in range(20)]).b == 25
 
 
 def test_no_push_when_it_may_not():
@@ -95,10 +99,13 @@ def test_no_push_when_it_may_not():
 
 
 def test_known_push_works_against_the_way_the_joint_travels():
-    assert known_push(-40, 0) == 0                    # nothing moved yet
-    assert known_push(-40, -1) == pytest.approx(-40 * (1 + FRICTION))   # lifting
-    assert known_push(-40, 1) == pytest.approx(-40 * (1 - FRICTION))    # lowering: friction helps
+    """Measured: ~52 ticks lifting and ~2 lowering with 27 of gravity; a little less on purpose."""
+    assert known_push(-40, -1) == pytest.approx(-60)  # lifting
+    assert known_push(-40, 1) == pytest.approx(-20)   # lowering: friction helps
+    assert known_push(-40, 0) == -40
     assert known_push(0, 1) == 0
+    j = Joint()
+    assert j.feed([2000] * 50, gravity=-40.0).b == 0  # never sent anywhere yet: nothing
 
 
 def test_the_known_push_comes_along_with_the_command():
@@ -121,26 +128,28 @@ def test_turning_round_never_makes_the_written_goal_run_backwards():
     j.a.b -= 20.0
     for _ in range(60):
         before = j.c + j.a.b
-        j.c -= 1                                      # same way on, with ever less gravity
-        j.feed([2000], still=False, gravity=0.0)
+        j.c -= 1                                      # same way on, suddenly without gravity
+        j.feed([j.c], still=False, gravity=0.0)
         assert j.c + j.a.b <= before + 1e-9
 
 
-def test_a_wobbling_command_is_no_turn():
-    """The leader's reading wobbles by a tick or two."""
-    j = Joint()
-    for _ in range(10):
+@pytest.mark.parametrize("amp, hz", [(2, 8), (4, 5), (4, 8), (5, 3)])
+def test_a_trembling_hand_on_the_leader_does_not_swing_the_push(amp, hz):
+    j, goals = Joint(), []
+    for _ in range(20):
         j.c -= 5
-        j.feed([2000], still=False, gravity=-30.0)
-    for i in range(20):
-        j.c += 2 if i % 2 else -2
-        j.feed([2000], still=False, gravity=-30.0)
-    assert j.a.way == -1
+        j.feed([j.c], still=False, gravity=-25.0)
+    c = j.c
+    for i in range(200):
+        j.c = c + amp * math.sin(i * DT * hz * 2 * math.pi)
+        j.feed([c], still=False, gravity=-25.0)
+        goals.append(j.c + j.a.b)
+    assert max(goals[50:]) - min(goals[50:]) <= 2 * 2 * amp + 1      # at most twice the hand's own
 
 
 def test_an_arrived_joint_keeps_its_push_and_ignores_noise():
     j = Joint()
-    b = j.feed([1970] * 10 + [2000] * 10).b
+    b = j.feed([1970] * 12 + [round(2000 - 30 * 0.9 ** i) for i in range(40)]).b
     assert b > 0 and j.a.mode == "held"
     j.feed([1998, 2001, 1999, 2002, 1997, 2000] * 30)
     assert j.a.b == b and j.a.mode == "held"
@@ -148,9 +157,9 @@ def test_an_arrived_joint_keeps_its_push_and_ignores_noise():
 
 def test_a_blocked_joint_gives_up_soon_and_the_push_fades():
     j = Joint()
-    j.feed([1970] * int((CAP / 180 + GIVEUP_S + 0.1) / DT))
+    j.feed([1970] * int((0.3 + GIVEUP_S + 0.1) / DT))
     assert j.a.mode == "blocked"
-    j.feed([1970] * int((CAP / BLEED_TPS + 0.1) / DT))
+    j.feed([1970] * int((EXTRA / BLEED_TPS + 0.1) / DT))
     assert j.a.b == 0
     j.feed([1970 + UNBLOCK + 2] * 3)                  # it moved by itself: try again
     assert j.a.mode != "blocked"
@@ -358,14 +367,143 @@ def test_a_blocked_joint_is_pushed_a_little_then_let_off():
     move(arm, run, 3.0)
     lo, hi = arm.soft_range(K)
     extra = []
-    for _ in range(int((0.3 + CAP / 150 + GIVEUP_S + CAP / BLEED_TPS) / DT)):
+    for _ in range(int((0.5 + GIVEUP_S + EXTRA / BLEED_TPS + 0.2) / DT)):
         run(DT)
         extra.append(abs(arm.goal_wire[K] - arm.goal_sent[K]))
         assert lo <= arm.goal_wire[K] <= hi
-    assert CAP / 2 < max(extra) <= CAP + 1
+    assert 20 <= max(extra) <= 26                     # 2.2 deg, and 1.9 s in all
     for _ in range(250):
         run(DT)
         assert arm.goal_wire[K] == arm.goal_sent[K]
+
+
+def hold(arm, sim, run, k, deg, secs, give=0):
+    """A hand stops joint k right after it was sent ``deg`` away and lets go after ``secs``, having
+    given way by ``give`` ticks. Returns (furthest past the target, ticks off in the end)."""
+    sid, s = k + 1, (1 if deg > 0 else -1)
+    at = arm.raw[k]
+    pose = [None] * 6
+    pose[k] = arm.to_user(k, arm.cmd[k]) + deg
+    arm.set_target(pose)
+    for i in range(int(secs / DT)):
+        sim.push(sid, at + (s * give if i * DT > 0.4 else 0))
+        sim._loaded.pop(sid, None)
+        run(DT)
+        sim.push(sid, at + (s * give if i * DT > 0.4 else 0))
+    past = 0.0
+    for _ in range(200):
+        run(DT)
+        past = max(past, (arm.raw[k] - arm.cmd[k]) * s)
+    return past, error(arm, k)
+
+
+@pytest.mark.parametrize("secs", [0.5, 0.8, 1.5])
+@pytest.mark.parametrize("k, deg", [(0, 5), (SHOULDER, 5), (SHOULDER, -5), (ELBOW, 5), (ELBOW, -5)])
+def test_a_joint_let_go_by_a_hand_does_not_lunge(k, deg, secs):
+    sim, _, arm, _, _, run, _ = ready(model={})
+    past, off = hold(arm, sim, run, k, deg, secs)
+    assert past <= 25 and off <= REOPEN               # 2.2 deg; it was 7 deg
+
+
+@pytest.mark.parametrize("secs", [1.5, 4.0])
+@pytest.mark.parametrize("k, deg", [(0, 5), (SHOULDER, 5), (ELBOW, -5)])
+def test_a_joint_does_not_stay_past_its_target_after_a_yielding_hand(k, deg, secs):
+    sim, _, arm, _, _, run, _ = ready(model={})
+    past, off = hold(arm, sim, run, k, deg, secs, give=10)
+    assert past <= 35 and off <= REOPEN + 1
+
+
+def test_small_moves_of_another_joint_do_not_keep_a_blocked_one_pushed():
+    """A trembling leader, or any other joint that keeps moving a little."""
+    sim, _, arm, _, _, run, _ = ready(model={})
+    at = arm.raw[ELBOW]
+    pan = arm.pose()[0]
+    arm.set_target([None, None, arm.pose()[ELBOW] + 3.5, None, None, None])
+    worst = []
+    for i in range(500):
+        if i % 15 == 0:
+            arm.set_target([pan + (0.7 if i % 30 else 0), None, None, None, None, None])
+        sim.push(SID, at)
+        sim._loaded.pop(SID, None)
+        run(DT)
+        worst.append(abs(arm.goal_wire[ELBOW] - arm.goal_sent[ELBOW]))
+    assert max(worst) <= 50 and max(worst[250:]) == 0
+
+
+def test_moving_another_joint_does_not_stir_one_that_arrived():
+    _, _, arm, _, _, run, _ = ready(model={})
+    for k, deg in ((SHOULDER, 7), (ELBOW, -9), (WRIST, 12), (SHOULDER, -11), (ELBOW, 6)):
+        watch(arm, run, deg, k)
+        rest = arm.raw[1:4]
+        for d in (20, -20):                           # the base: no gravity changes
+            watch(arm, run, d, 0, secs=1.5)
+            assert all(abs(a - b) <= 1 for a, b in zip(arm.raw[1:4], rest))
+
+
+@pytest.mark.parametrize("load, mu", [(2.5, 0.3), (2.0, 0.45), (1.5, 0.3)])
+def test_a_heavy_load_is_not_dropped_when_another_joint_moves(load, mu):
+    _, _, arm, _, _, run, _ = ready(model={"load": load, "mu": mu})
+    watch(arm, run, -15, SHOULDER, secs=4)
+    rest = arm.raw[SHOULDER]
+    for d in (20, -20, 20):
+        arm.set_target([arm.pose()[0] + d] + [None] * 5)
+        for _ in range(150):
+            run(DT)
+            assert abs(arm.raw[SHOULDER] - rest) <= REOPEN
+
+
+def test_an_uncalibrated_arm_gets_no_known_push():
+    """Its zero is unknown: gravity could be taken the wrong way round."""
+    _, _, arm, _, _, _, _ = ready(model={})
+    assert any(arm._assist_gravity())
+    arm.lim[SHOULDER] = (0, 4095)
+    assert not any(arm._assist_gravity())
+
+
+def test_what_was_learnt_is_kept_the_same_way_and_dropped_on_a_turn():
+    j = Joint()
+    j.feed([2000])
+    for _ in range(10):
+        j.c -= 5
+        j.feed([j.c], still=False, gravity=-20.0)
+    j.feed([lambda b: j.c + 48 + b] * 60, gravity=-20.0)           # needs 48, known are 30
+    learnt = j.a.b
+    assert j.a.mode == "held" and learnt < -40
+    for _ in range(10):
+        j.c -= 5
+        j.feed([j.c], still=False, gravity=-20.0)
+    assert j.a.b == pytest.approx(learnt)
+    for _ in range(20):
+        j.c += 5
+        j.feed([j.c], still=False, gravity=-20.0)
+    assert j.a.b == pytest.approx(known_push(-20, 1))
+
+
+def test_pushing_ends_after_four_seconds():
+    """A joint that creeps on and on without arriving."""
+    j = Joint(c=2060.0)
+    j.feed([2000 + i // 12 for i in range(int(4.4 / DT))])
+    assert j.a.mode == "done"
+
+
+def test_the_speed_starts_afresh_after_missing_readings():
+    j = Joint()
+    j.feed([1900])
+    j.a.forget_speed()
+    j.feed([1950])
+    assert j.a.v == 0
+
+
+def test_a_jog_after_a_freeze_brings_the_push_back():
+    _, _, arm, _, _, run, _ = ready(model={})
+    arm.freeze()
+    run(1.0)
+    for _ in range(25):
+        arm.jog([0, 0, -0.3, 0, 0, 0])
+        run(DT)
+    arm.jog([0] * 6)
+    run(1.0)
+    assert abs(arm._assist[K].b) > 10 and error(arm) <= REOPEN
 
 
 def test_no_push_against_a_heavy_load_reading():
@@ -468,9 +606,10 @@ def test_a_missing_reading_freezes_the_push():
 
 
 def test_a_joint_outside_its_range_gets_no_push():
-    """The wrist roll read past its soft end (its seam): no push for that."""
+    """The wrist roll read past its soft end (its seam): no push for that, and one it had fades."""
     sim, _, arm, _, _, run, _ = ready()
     lo, _ = arm.soft_range(4)
+    arm._assist[4].b = -30.0
     sim.speed_override[5] = 0.001
     sim.push(5, lo - 80)
     run(4.0)
